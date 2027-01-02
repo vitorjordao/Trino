@@ -27,8 +27,8 @@ use super::cvd::CvdKind;
 use super::family::{Family, Filler};
 use super::{MSAA_SAMPLES, SCENE_PIPES, WATER_PIPES, WaterGpu, scene_pipelines, upscale};
 use super::{
-    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cvd, depth_blit, gpu_tnl,
-    lamp_map, linear, post, shadow, shadow_map, stereo, surface, toon,
+    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cascades, cvd, depth_blit,
+    gpu_tnl, lamp_map, linear, post, shadow, shadow_map, stereo, surface, toon,
 };
 use web_time::Instant;
 
@@ -46,6 +46,11 @@ pub(crate) enum JobKind {
     Ao(bool),
     /// The shadow map's light and composite pipelines (`true`: MSAA).
     ShadowMap(bool),
+    /// The composite over cascades (ADR 0135): into the post stack's scene
+    /// (first `true`), over the multisampled depth (second).
+    Cascades(bool, bool),
+    /// The cascades' atlas: its light and clear pipelines.
+    CascadeAtlas,
     /// The atmosphere's passes (ADR 0048): over the HDR scene (first
     /// `true`) or the 8-bit one, over the multisampled depth (second).
     Atmosphere(bool, bool),
@@ -62,6 +67,8 @@ pub(crate) enum JobKind {
     HdrGpu(bool),
     /// The post stack's bloom chain and composite.
     Post,
+    /// Its two passes for a scaled, sharpened scene.
+    PostScaled,
     /// A composing stereo preview (the 3DS profile, issue #63).
     Stereo(StereoView),
     /// The GPU T&L path (with its MSAA twin when [`Inputs::gpu_ms`]).
@@ -91,6 +98,8 @@ pub(crate) enum JobKind {
 pub(crate) enum Effect {
     Ao,
     ShadowMap,
+    /// The composite over cascades.
+    Cascades,
     Atmosphere,
 }
 
@@ -103,6 +112,7 @@ impl JobKind {
             JobKind::Atmosphere(hdr, _) | JobKind::Blend(_, hdr, _) => hdr,
             JobKind::Linear(v) => v.hdr,
             JobKind::Toon(v) => v.hdr,
+            JobKind::Cascades(hdr, _) => hdr,
             JobKind::Surface(v) => v.hdr,
             // (Named one by one: a new kind has to say.)
             JobKind::Scene
@@ -110,6 +120,7 @@ impl JobKind {
             | JobKind::ShadowPipes(_)
             | JobKind::Ao(_)
             | JobKind::ShadowMap(_)
+            | JobKind::CascadeAtlas
             | JobKind::Upscale
             | JobKind::DepthBlit
             | JobKind::Cvd(..)
@@ -117,7 +128,8 @@ impl JobKind {
             | JobKind::GpuTnl
             | JobKind::GpuTnlMs
             | JobKind::WaterMs
-            | JobKind::LampMap => false,
+            | JobKind::LampMap
+            | JobKind::PostScaled => false,
         }
     }
 
@@ -139,11 +151,14 @@ impl JobKind {
             // (Named one by one: a new kind has to say.)
             JobKind::Ao(_)
             | JobKind::ShadowMap(_)
+            | JobKind::Cascades(..)
+            | JobKind::CascadeAtlas
             | JobKind::Atmosphere(..)
             | JobKind::Upscale
             | JobKind::DepthBlit
             | JobKind::Cvd(..)
             | JobKind::Post
+            | JobKind::PostScaled
             | JobKind::Stereo(_)
             | JobKind::LampMap
             | JobKind::Over(..) => false,
@@ -170,6 +185,10 @@ pub(crate) enum Built {
     /// With MSAA, the depth's copy comes along (ADR 0137).
     Ao(bool, Box<ao::AoPass>, Option<ao::DepthCopy>),
     ShadowMap(bool, Box<shadow_map::MapPass>),
+    Cascades(Box<shadow_map::CascadeMap>),
+    CascadeAtlas(Box<cascades::Atlas>),
+    /// For the composite of these samples and color format.
+    OverCascades(bool, wgpu::TextureFormat, Box<blend::Over>),
     Atmosphere(bool, bool, Box<atmosphere::AtmosPass>),
     Upscale(Box<upscale::Upscale>),
     DepthBlit(Box<depth_blit::DepthBlit>),
@@ -177,6 +196,7 @@ pub(crate) enum Built {
     Hdr(bool, Box<post::HdrSet>),
     HdrGpu(bool, Family<{ gpu_tnl::MESH_PIPES }>),
     Post(Box<post::PostPass>),
+    PostScaled(Box<post::ScaledPass>),
     Stereo(StereoView, wgpu::RenderPipeline),
     GpuTnl(Box<gpu_tnl::GpuTnl>),
     GpuTnlMs(Family<{ gpu_tnl::MESH_PIPES }>),
@@ -311,6 +331,15 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 i.webgl2 && !ms,
             )),
         ),
+        JobKind::Cascades(hdr, ms) => Built::Cascades(Box::new(shadow_map::CascadeMap::new(
+            d,
+            ms,
+            i.webgl2 && !ms,
+            if hdr { i.float } else { OFFSCREEN_FORMAT },
+        ))),
+        JobKind::CascadeAtlas => {
+            Built::CascadeAtlas(Box::new(cascades::Atlas::new(d, &i.tnl_groups[1])))
+        }
         JobKind::Atmosphere(hdr, ms) => Built::Atmosphere(
             hdr,
             ms,
@@ -346,6 +375,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             Built::HdrGpu(ms, pipes)
         }
         JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr.then_some(i.float)))),
+        JobKind::PostScaled => Built::PostScaled(Box::new(post::ScaledPass::new(d))),
         JobKind::Stereo(view) => {
             Built::Stereo(view, stereo::build_pipeline(d, &i.stereo_layout, view))
         }
@@ -366,7 +396,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         }
         JobKind::Linear(v) => {
             let src = (i.linear.as_ref()).expect("planned only with the linear tier asked for");
-            let shaders = src.shaders(d, v.terms, v.lamps);
+            let shaders = src.shaders(d, v.terms, v.maps);
             Built::Linear(
                 v,
                 Box::new(src.build(d, &shaders, v.format(i.float), v.samples())),
@@ -386,6 +416,10 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 Effect::ShadowMap => {
                     Built::OverShadowMap(ms, Box::new(shadow_map::over(d, ms, webgl2, i.float)))
                 }
+                Effect::Cascades => {
+                    let over = shadow_map::over_cascades(d, ms, webgl2, i.float);
+                    Built::OverCascades(ms, i.float, Box::new(over))
+                }
                 Effect::Atmosphere => {
                     Built::OverAtmosphere(ms, Box::new(atmosphere::over(d, ms, webgl2, i.float)))
                 }
@@ -398,7 +432,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         }
         JobKind::Surface(v) => {
             let src = (i.surface.as_ref()).expect("planned only with surfaces asked for");
-            let shaders = src.shaders(d, v.linear, v.blend);
+            let shaders = src.shaders(d, v.linear, v.blend, v.fill, v.relief);
             Built::Surface(v, Box::new(src.build(d, &shaders, v, i.float)))
         }
     }

@@ -1063,3 +1063,180 @@ fn scene_budget_draws_the_levels_of_each_platforms_master() {
     };
     assert_eq!(v[0]["lod"], serde_json::json!(want), "{v}");
 }
+
+#[test]
+fn scene_export_names_the_blobs_of_its_plants() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for folder in ["assets/shared", "assets/foliage", "scenes"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    let toml = "[project]\nname = \"yard\"\ntitle = \"Yard\"\nplatforms = [\"pc\"]\n";
+    write(dir, "trino.toml", toml);
+    write(
+        dir,
+        "assets/manifest.toml",
+        "version = 1\n\n[models.ground]\nfile = \"ground.prim.ron\"\n\n\
+         [models.tuft]\nfile = \"tuft.prim.ron\"\n\n\
+         [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\nblob = false\n",
+    );
+    write(
+        dir,
+        "assets/shared/ground.prim.ron",
+        "(shape: Plane(size: (8.0, 8.0)), color: (90, 90, 90, 255))",
+    );
+    write(
+        dir,
+        "assets/shared/tuft.prim.ron",
+        "(shape: Box(size: (0.2, 0.4, 0.2)), color: (60, 140, 40, 255))",
+    );
+    write(
+        dir,
+        "assets/foliage/lawn.foliage.ron",
+        "(species: [(model: \"models/tuft\", per_m2: 2.0)])",
+    );
+    write(
+        dir,
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "ground", model: Some((path: "models/ground"))),
+            (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Box((6.0, 2.0, 6.0))))),
+        ])"#,
+    );
+    let project = dir.to_str().unwrap();
+    let o = xtask(&[
+        "--project",
+        project,
+        "scene",
+        "export",
+        "scenes/yard.scene.ron",
+        "yard_gen.rs",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("yard_gen.rs")).unwrap();
+    assert!(
+        code.contains("pub static PLANTS: trino_core::foliage::PlantList")
+            && code.contains("trino_core::BlobId::from_path(\"scenes/yard/gen/foliage-")
+            && code.contains("cell: 255,"),
+        "{code}"
+    );
+    // A lawn that grows nothing keeps its list, empty: the game still builds.
+    write(
+        dir,
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "ground", model: Some((path: "models/ground"))),
+            (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Box((6.0, 2.0, 6.0)), density: 0.0))),
+        ])"#,
+    );
+    let o = xtask(&[
+        "--project",
+        project,
+        "scene",
+        "export",
+        "scenes/yard.scene.ron",
+        "empty_gen.rs",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("empty_gen.rs")).unwrap();
+    assert!(
+        code.contains("pub static PLANTS: trino_core::foliage::PlantList")
+            && !code.contains("BlobId::from_path(\"scenes/yard/gen/foliage-"),
+        "{code}"
+    );
+    // Without plants there is no list, and the module is as it was.
+    let bare = r#"(version: 18, name: "yard", entities: [
+        (name: "ground", model: Some((path: "models/ground"))),
+    ])"#;
+    write(dir, "scenes/yard.scene.ron", bare);
+    let o = xtask(&[
+        "--project",
+        project,
+        "scene",
+        "export",
+        "scenes/yard.scene.ron",
+        "bare_gen.rs",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let code = std::fs::read_to_string(dir.join("bare_gen.rs")).unwrap();
+    assert!(!code.contains("PLANTS"), "{code}");
+}
+
+/// `scene budget --camera` (issue #364): the frame from a camera entity or
+/// from an eye and a target, and not past a camera's `far`.
+#[test]
+fn scene_budget_looks_from_the_camera_it_is_given() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    project(p);
+    std::fs::create_dir_all(p.join("assets/shared")).unwrap();
+    write(
+        &p.join("assets"),
+        "manifest.toml",
+        "version = 1\n\n[models.box]\nfile = \"box.prim.ron\"\n",
+    );
+    write(
+        &p.join("assets/shared"),
+        "box.prim.ron",
+        "(shape: Box(size: (1.0, 1.0, 1.0)), color: (200, 120, 60, 255))",
+    );
+    write(
+        &p.join("scenes"),
+        "street.scene.ron",
+        "(version: 18, name: \"street\", environment: (camera: (eye: (0.0, 0.0, -6.0), \
+         target: (0.0, 0.0, 0.0), fov: 60.0)), entities: [\
+         (name: \"house\", model: Some((path: \"models/box\"))), \
+         (name: \"door\", transform: (pos: (0.0, 0.0, -4.0), rot: (0.0, 0.0, 0.0), \
+         scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0))), \
+         (name: \"back\", transform: (pos: (0.0, 0.0, -4.0), rot: (0.0, 180.0, 0.0), \
+         scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0))), \
+         (name: \"near-sighted\", transform: (pos: (0.0, 0.0, -6.0), rot: (0.0, 0.0, 0.0), \
+         scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0, far: Some(2.0))))])",
+    );
+    let budget = |more: &[&str]| {
+        let mut args = vec![
+            "--project",
+            p.to_str().unwrap(),
+            "scene",
+            "budget",
+            "scenes/street.scene.ron",
+            "--platform",
+            "pc",
+        ];
+        args.extend_from_slice(more);
+        xtask(&args)
+    };
+    let row = |more: &[&str]| -> serde_json::Value {
+        let o = budget(more);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        v[0].clone()
+    };
+    // A box in view is its 12 triangles, or the few that face the camera.
+    let seen = |v: &serde_json::Value| v["tris"].as_u64().unwrap() > 0;
+    let scene = row(&["--json"]);
+    assert!(seen(&scene), "{scene}");
+    assert!(scene.get("camera").is_none(), "{scene}");
+    // From a camera entity, and what it does not see.
+    let door = row(&["--json", "--camera", "door"]);
+    assert_eq!(door["camera"], "door");
+    assert!(seen(&door), "{door}");
+    let back = row(&["--json", "--camera", "back"]);
+    assert!(!seen(&back), "{back}");
+    // Past the camera's `far` the model is not drawn at all.
+    let short = row(&["--json", "--camera", "near-sighted"]);
+    assert_eq!(short["draws"], 0, "{short}");
+    // An eye and a target.
+    assert!(seen(&row(&["--json", "--camera", "0,0,-6:0,0,0"])));
+    assert!(!seen(&row(&["--json", "--camera", "0,0,-6:0,0,-12"])));
+    let said = budget(&["--camera", "door"]);
+    assert!(text(&said.stdout).contains("from the camera door"));
+    // A name that is no camera lists the ones there are.
+    let o = budget(&["--camera", "lookout"]);
+    assert!(!o.status.success());
+    let err = text(&o.stderr);
+    assert!(
+        err.contains("--camera lookout") && err.contains("door, back, near-sighted"),
+        "{err}"
+    );
+}

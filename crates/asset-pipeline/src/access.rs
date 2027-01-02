@@ -391,7 +391,9 @@ pub fn check_project(
 /// The icon hints of `check_project` (issue #96): every UI node whose
 /// color is a `distinct` group's (`ICON_NODE_DELTA_E`) and every sprite
 /// whose mean opaque color is one (`ICON_SPRITE_DELTA_E`), without a
-/// `cvd_icon`. The editor's UI tab and texture inspector ask the same
+/// `cvd_icon`. A data map (`kind = "normal"` and the like) is not looked at:
+/// its texels are no color, and the manifest refuses it an icon. Neither is a
+/// `palette_only` sprite, which is never drawn as one. The editor's UI tab and texture inspector ask the same
 /// functions per node and per sprite.
 pub fn icon_hints(
     root: &Path,
@@ -427,7 +429,7 @@ pub fn icon_hints(
     }
     let assets = root.join("assets");
     for (name, decl) in &manifest.sprites {
-        if decl.cvd_icon.is_some() {
+        if decl.cvd_icon.is_some() || decl.tex_kind().is_data() || decl.palette_only {
             continue;
         }
         let logical = format!("sprites/{name}");

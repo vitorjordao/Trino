@@ -4,6 +4,7 @@
 
 use trino_core::physics::{
     Aabb, CharacterController, ColliderPath, ControllerConfig, Shape, Solid, Surface, V3,
+    tcol_bytes, write_tcol,
 };
 use trino_core::{Mat34, Vec3};
 use trino_scene::kit::Kit;
@@ -75,6 +76,54 @@ fn wall(ground: &str) -> String {
 /// A slope along x: 4 m over 30.
 const SLOPE: &str = r#"(name: "hill", tags: ["ground"], transform: (pos: (15.0, 2.0, 15.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
     collider: Some((shape: Ramp(size: (36.0, 4.0, 40.0), dir: PosX))))"#;
+
+/// [`SLOPE`]'s top as a mesh: `models/hill`'s collision.
+const HILL: &str =
+    r#"(name: "hill", tags: ["ground"], collider: Some((shape: Mesh("models/hill"))))"#;
+
+fn hill(lib: &mut Library) {
+    let v = [
+        Vec3::new(-3.0, 0.0, -5.0),
+        Vec3::new(33.0, 4.0, -5.0),
+        Vec3::new(33.0, 4.0, 35.0),
+        Vec3::new(-3.0, 0.0, 35.0),
+    ];
+    let tris = [[0u16, 2, 1], [0, 3, 2]];
+    let mut bytes = vec![0; tcol_bytes(v.len(), tris.len())];
+    let n = write_tcol(&v, &tris, &mut [0; 2], &mut bytes).unwrap();
+    bytes.truncate(n);
+    lib.model_bounds
+        .insert("models/hill".into(), ([-3.0, 0.0, -5.0], [33.0, 4.0, 35.0]));
+    lib.collision
+        .insert(trino_core::asset_id("collision/hill"), bytes.into());
+}
+
+#[test]
+fn a_run_follows_a_mesh_ground_as_it_does_a_ramp() {
+    let mut lib = lib();
+    hill(&mut lib);
+    for follow in ["Slope", "Step"] {
+        let on = |ground: &str| resolve(&scene(&format!("{}, {ground}", wall(follow))), &lib, 0.0);
+        let (mesh, ramp) = (on(HILL), on(SLOPE));
+        assert!(mesh.warnings.is_empty(), "{:?}", mesh.warnings);
+        let (a, b) = (segments(&mesh), segments(&ramp));
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            for x in [-1.5, 1.5] {
+                let off = far(end(&a.matrix, x), end(&b.matrix, x));
+                assert!(off < 2e-3, "{follow} {}: {off} m from the ramp's", a.name);
+            }
+        }
+    }
+    // Without the triangles there is nothing to stand on, and it says so.
+    lib.collision.clear();
+    let r = resolve(&scene(&format!("{}, {HILL}", wall("Slope"))), &lib, 0.0);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("no ground under")),
+        "{:?}",
+        r.warnings
+    );
+}
 
 fn segments(r: &Resolved) -> Vec<&DrawItem> {
     r.items
@@ -494,4 +543,15 @@ fn a_platform_that_hides_a_run_or_a_loosened_part_collides_as_the_others() {
         format!("{:?}", solids(&pc)),
         "a wall is in one place on every platform"
     );
+}
+
+/// The fuzz `ron` target starts from a kit with a run, so its parser and the
+/// run's expansion are reached (`kits/old_town.kit.ron`, copied).
+#[test]
+fn the_fuzz_seed_is_a_kit_with_a_run() {
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/ron/kit_old_town");
+    let text = std::fs::read_to_string(&file).expect("the seed");
+    let kit = trino_scene::kit::Kit::from_ron(&text).unwrap();
+    assert!(!kit.runs.is_empty());
 }

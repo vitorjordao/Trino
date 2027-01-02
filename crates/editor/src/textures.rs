@@ -169,7 +169,7 @@ pub struct Textures {
     /// A sprite's `cvd_icon` as the manifest has it, and the key and
     /// sprite it was read at (issue #96; read apart from the format
     /// measurements).
-    icon: Option<(Key, String, Option<String>)>,
+    icon: Option<(Key, String, Option<Option<String>>)>,
 }
 
 impl Textures {
@@ -178,23 +178,25 @@ impl Textures {
     pub fn icon_shown(&self) -> Option<(&str, Option<&str>)> {
         self.icon
             .as_ref()
-            .map(|(_, l, i)| (l.as_str(), i.as_deref()))
+            .map(|(_, l, i)| (l.as_str(), i.as_ref().and_then(Option::as_deref)))
     }
 
     /// `logical`'s color-vision icon in the manifest under `assets`, re-read
     /// when the manifest changes.
-    pub fn icon(&mut self, assets: &Path, logical: &str, key: Key) -> Option<String> {
+    pub fn icon(&mut self, assets: &Path, logical: &str, key: Key) -> Option<Option<String>> {
         if !self
             .icon
             .as_ref()
             .is_some_and(|(k, l, _)| *k == key && l == logical)
         {
+            // `None`: a data map, which has no color to double.
             let icon = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml"))
                 .ok()
                 .and_then(|m| {
-                    let name = logical.strip_prefix("sprites/")?;
-                    m.sprites.get(name)?.cvd_icon.clone()
-                });
+                    let decl = m.sprites.get(logical.strip_prefix("sprites/")?)?;
+                    Some((!decl.tex_kind().is_data()).then(|| decl.cvd_icon.clone()))
+                })
+                .unwrap_or(Some(None));
             self.icon = Some((key, logical.to_string(), icon));
         }
         self.icon.as_ref().and_then(|(_, _, i)| i.clone())
@@ -211,13 +213,15 @@ impl Textures {
 
     /// The inspection of `logical`, (re)measured when the key moved.
     /// `None` while the worker runs (it repaints when done). Returns the
-    /// errors the Console hasn't shown yet too.
+    /// errors the Console hasn't shown yet too: those of the platforms the
+    /// project ships on (`ships`). The panel shows every platform's.
     pub fn inspect(
         &mut self,
         ctx: &egui::Context,
         assets: &Path,
         logical: &str,
         key: Key,
+        ships: crate::budget::Ships,
     ) -> (Option<&Inspection>, Vec<String>) {
         let mut new_errors = Vec::new();
         let fresh = self
@@ -242,7 +246,13 @@ impl Textures {
                 match rx.try_recv() {
                     Ok(insp) => {
                         let shown = upload(ctx, &insp, self.view);
-                        for c in &insp.columns {
+                        let shipped = |p: Platform| match p {
+                            Platform::Pc => true,
+                            Platform::N64 => ships.n64,
+                            Platform::N3ds => ships.n3ds,
+                            Platform::Web => ships.web,
+                        };
+                        for c in insp.columns.iter().filter(|c| shipped(c.platform)) {
                             if let Err(e) = &c.report
                                 && self.logged.insert(e.clone())
                             {
@@ -685,5 +695,46 @@ mod tests {
         // A font atlas measures too (its own source kind).
         let font = measure(&assets, "fonts/trino5x7");
         assert!(font.columns.iter().all(|c| c.width > 0), "atlas decoded");
+    }
+
+    /// A PC game's sprite with no N64 format is no error of the Console: the
+    /// project does not ship there.
+    #[test]
+    fn a_platform_not_shipped_is_not_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path();
+        std::fs::create_dir_all(assets.join("shared/sprites")).unwrap();
+        let file = std::fs::File::create(assets.join("shared/sprites/a.png")).unwrap();
+        let mut png = png::Encoder::new(file, 8, 8);
+        png.set_color(png::ColorType::Rgba);
+        let mut data = png.write_header().unwrap();
+        data.write_image_data(&[200; 8 * 8 * 4]).unwrap();
+        data.finish().unwrap();
+        let manifest = assets.join("manifest.toml");
+        std::fs::write(
+            &manifest,
+            "version = 1\n[sprites.a]\nfile = \"sprites/a.png\"\n",
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let of_n64 = |ships| {
+            let mut textures = Textures::new(0);
+            let key = key(&manifest, 0);
+            loop {
+                let (done, errors) = textures.inspect(&ctx, assets, "sprites/a", key, ships);
+                if done.is_some() {
+                    return errors.iter().any(|e| e.contains("for n64"));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        use crate::budget::Ships;
+        assert!(of_n64(Ships::ALL), "it is an error where the project ships");
+        let pc = Ships {
+            n64: false,
+            n3ds: false,
+            web: false,
+        };
+        assert!(!of_n64(pc));
     }
 }

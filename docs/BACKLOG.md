@@ -11,9 +11,20 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
-- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
-  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
-  named by materials so scenes can have them (#188), trim strip names (#369).
+- **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
+  bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
+  parallax on a skinned model with a strip (it marches whole and tears at grazing angles, ADR
+  0124 §6: the march's share needs a stream beside the joints); the shell on the edges
+  as a feature of its own, if the strip's edges are not enough (ADR 0124, "The comparison with C
+  and D"). From its review: many
+  separate stones hit the vertex and triangle limits with a message that does not name
+  `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
+  editor reads a relieved model's master a second time to count the strip. A palette model with
+  `relief_edges` and a parallax has a hard step at the strip (whole triangles march or not, ADR
+  0124 §6): the ramp needs the share in a stream a palette draw leaves free.
+
+- **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
+  look and its per-model targets (ADR 0119 §3), trim strip names (#369).
 
 ### P0 — blocks a real N64 release
 
@@ -43,11 +54,18 @@ shipping a 3D game first**, then by cost:
      - ~~**(d)** An RSP term in `N64_COST`~~: **done** (#69, ADR 0018 §7): RSP triangles,
        water surfaces priced apart (`RspWork`), and the RSP draws' CPU side in
        `scene budget`.
-     - **(e)** Merge the hub's static blocks (2b), deferred.
+     - **(e)** Merge the hub's static blocks (2b): authored scenes merge their `static` pieces since
+       #378 (ADR 0134); castle64's hub is Rust data, so it is left as it is.
 2. **Freeze `TSCN` v1 at the first release** (S). Until then the layout may still grow.
    Afterwards, every change bumps the version and adds a migration (ADR 0005 §3).
 
 ### P1 — the next quality and reach jump
+
+- **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change. In the editor's palette panel: renumbering a surface's `index` (the
+  file does that), and a warning when a scene's `palette_tint` names a tint group renamed or
+  removed there (`scene check` says it).
 
 - **Profiler follow-ups (#62, ADR 0030; #79, ADR 0038)** (S–M each).
   - A trace from a real N64 (SummerCart64) and a real 3DS (3dslink), and the hardware's
@@ -132,12 +150,12 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - A recap over the old street's load (#361) has one long frame on the PC: the group's
-    first load step takes about 83 ms of an 8 ms budget, with or without a story
-    (`story_priority.rs::the_recap_covers_the_old_street_load`). The loader needs a step it
-    can split. The street has no interior group of its own, and the consoles are measured
-    with a stand-in level group only.
-  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
+  - The first 3D frame of the old street (#361) is still 37–40 ms on the PC (about 11
+    after it): 11 MB of static shadow casters are sent then, and the level's first submit is
+    14–18 ms of CPU. Send the casters during the load, then split what is left
+    (`scene_player.rs::the_recap_covers_the_old_street_load`).
+  - The Web without block compression uploads one of the street's textures in a 53 ms
+    pump; the consoles' recap is measured with a stand-in level group only.
   - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
@@ -234,25 +252,57 @@ shipping a 3D game first**, then by cost:
     vertex today; its GPU could do it per fragment with normals passed through the
     citro3d shim (the PC's lit pipeline needs the same data).
 
-- **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
-  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
-  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
-  one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
+- **Building helpers follow-ups (#371, ADR 0127)** (S each). The engine has no underground
+  flag, so a density tool there (#363) needs one or takes faces below `y = 0`; `bake_maps` is
+  Python, too slow for 1024 px maps.
 
 ### P2 — when a game asks for it
 
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: flutter masks painted on the
+  engine's own plants, paint on a prefab part's lawn, console plants with models of their own,
+  measured budgets (the triangle ceilings are estimates), and
+  a cheaper far field: merge far patches or draw a clump per cell (impostors would save under a
+  millisecond, ADR 0130 §13).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
-  - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
-    `QualitySettings`, and the presets hold it.
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
-  cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
-  usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
-  leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
-  warning out.
+- **Parallax: what is left** (ADR 0122, GitHub #366):
+  - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
+  - The base tier's sun map follows the flat face without `write_depth`.
+  - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
+    1 ms more at High, if a grazing surface ever shows the blur.
+- **The old street on the N64, the last 3.2 ms** (M, #450). The walk takes 53.2 ms a frame in ares (67.0
+  at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
+  the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
+  render stages it did not touch. What is left, by measured cost (`docs/OLD_STREET.md`):
+  - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
+    (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
+  - A turned camera rebuilds every RSP draw (493 of the walk's 835 measured frames): the memo's
+    generation changes with the view's rotation. A textured draw that only moved is moved from the
+    memo since 2027-01-02 (ADR 0018 §7). Patching a turned one needs its matrix made again and the
+    short-edge test run again; the ceiling is the ~4.4 ms a frame of textured rebuilds left, less
+    the patch's own cost, not measured.
+  - The simulation: the update takes 5.3 ms mean, 11.1 p95. Two thirds of it are the controller's
+    queries on the ground's collision mesh. In a sampled build, the update's samples are 30% in
+    `MeshInstance::support`, 10% in `triangle` (three vertices moved to world space), 10% in `blocks`,
+    9% in the BVH's box test (`touches`) and 6% in the blob's readers. A copy of the triangles near the
+    body, in world space, would take the reads and the transforms; not built or measured.
+  - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
+- **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
+  (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content
+  changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes). The way out is item 15, textured
+  meshes on the GPU path.
+- **The old street's draw calls on the Web** (S–M, #450). 348 WebGL2 draw calls a frame with every pass,
+  390 at p95, against 300, and 18.4 ms at p95 (10.8 mean) against 16.6 at Medium. Static merging (#378) does not
+  help: the street's repeating parts already draw as instanced calls (ADR 0134 › Measured).
+- **The old street at 1080p High, the last 2.3 ms** (M, #450). The `street` camera takes 18.9 ms of
+  GPU on the reference integrated GPU against 16.6; `wall`, `threshold` and `inside` are inside. By what
+  each saves when it is off: 4x MSAA 5.5 ms, ambient occlusion 3.7, the filter of the sun's shadow 0.7,
+  bloom 0.7. Ways in: a 2x MSAA step (there is 1x and 4x), fewer triangles at mid distance (339,000, the
+  roofs have no levels), a preset between Medium and High for such a GPU.
+- **`access shot` bakes every asset at each call** (S, #364): `bake_all_with`, not
+  `bake_if_stale`.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
   and the Web; the N64 and the 3DS take the trait's default (nothing) and
   `Caps::max_dynamic_vertices` is 0 there. The way in: the console renderers' CPU T&L over a
@@ -345,7 +395,17 @@ shipping a 3D game first**, then by cost:
 19. **Shadows follow-ups** (S–M each, from #57, ADR 0025 §10 and Consequences).
     - Baked static shadows into static receivers' vertex colors (with item 15's
       per-instance bake): free at run time on the consoles.
-    - Cascades for the PC map on Ultra, for long views past the shadow distance.
+    - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
+      (the preset chooses); the linear tier has no contact hardening (as with one map);
+      underground foundation faces are left out once #370 marks them in the bake.
+    - Cascades' cost (ADR 0135, Measured): with the still layers, walking, a character and
+      12 walkers meet #379's 1.5; a moving sun 1.9, swaying bushes 2.0 to 2.4 and a big mover
+      or crowd 1.5 to 2.0 do not.
+    - A layer's copy or its still casters drawn: choose by their measured costs (a truck's
+      cascade 0: 1.56 ms copying most of a tile, 1.24 drawing its casters).
+    - With one map, light leaks along creases (an eave against a wall): the offset and
+      bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
+      picture's top row and left column unshadowed.
     - Receivers other than horizontal box tops in the editor (slopes, ramps); the API
       already takes any plane.
     - An RSP shadow command if an N64 game ever needs more than two projected shapes (a
@@ -371,14 +431,31 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+## Left by projected decals (GitHub #373, ADR 0129)
+
+- The Inspector's component reset puts a starter mark's decal back to 1 × 1 m with no `rect`:
+  only a drop and Add component take the strip.
+- The N64's marks are 32 × 64 in all, with one-bit alpha: hard dithered edges.
+- The editor cuts a dragged decal with the whole product job, so the picture is a job
+  behind the box (about 21 ms of job on 10,000 entities).
+- Overlapping decals of different `order` can swap on the painter-sorted targets.
+- A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
+- A decal does not follow its receiver's LODs or carry its receiver's surface maps.
+- A decal marches a parallax over one height map alone (M, ADR 0129 §8): under layers or a
+  palette it would need the mask, the slots and the vertex weights of the receiver, which its
+  draw neither binds nor carries.
+- A project's own game on a scene the manifest does not list shows no decals or plants (M):
+  the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
+  products, upload their meshes and hand over their blobs.
+- Textured marks that blend take the CPU T&L on the PC (`why=texture_alpha`): the old street's
+  3,032 triangles of damp, leaks and moss cost 1.0 to 2.4 ms of CPU a frame (1920x1080,
+  2027-01-02) and no GPU time. Their edges are soft, so a cutout would change the picture; the
+  GPU path (ADR 0016 §15) takes a blending draw only where no two of its triangles share a
+  pixel, which marks on several walls merged into one mesh do (M).
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
-    - The old street (#361) built with `kits/old_town.kit.ron`.
     - Parts inside a prefab instance offer no sockets in the editor's Kit tab.
-    - Runs that follow a mesh terrain (today: box and ramp colliders tagged or layered
-      `ground`), with the ground service of #375.
     - A corner part placed by itself where a run bends past `max_turn` (today it is
       reported).
-    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
 
 ## Engineering hygiene (ongoing)
 
@@ -386,26 +463,62 @@ shipping a 3D game first**, then by cost:
   an ADR line.
 - Console performance changes cite the `cargo xtask test n64` scene table (emulated N64
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
+- **`ui export`'s link trap (S, #361):** Solid Eleven's exported UI screens are compiled into
+  `xtask`, which depends on the game for headless replays. A field added to a UI struct keeps
+  xtask from building, and `ui export` is what writes them again. Do what the walk did for
+  `scene export`: the screens behind a feature xtask leaves off, and `xtask/tests/dep_graph.rs`
+  holding it.
 
 ---
 
+## Done — static merging and proxies (2027-01-01, GitHub #378, part of #381, ADR 0134)
+
+`static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
+building from its distance with one mesh of what can be seen of it.
+
+Follow-ups: a palette's asset group (S, #367: `[palettes.<name>]` takes no `groups`, so its arrays
+load with every game on the manifest; the old street's door and window walls would save 12 draws);
+`proxy` on the old street (#361: its pieces are `static` and `merge: Never`, with no
+proxy), with its times in Azahar; N64 cells that split a cluster near the camera (the bake cannot know
+the near plane);
+the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
+budget keeps apart overlaps its proxy for its distance from the proxy's origin; a large face seen only through
+an empty doorway can be missing from a proxy (four sample points a face: more on large ones would mend it).
+
+## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
+
+The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
+painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
+
+- A painted instance is a draw of its own; a model without a palette takes it on the CPU
+  T&L (the mesh pipelines use all sixteen vertex attributes).
+- The PC and Web draws of a painted instance under a material that weighs surface layers by
+  vertex color show no paint: a second stream would let both.
+- A stroke over hundreds of instances at once builds each reached mask on the UI thread
+  each frame; split it over workers if a scene needs it.
+- Review lows on palette models: the GPU path's debug views miss the wet; black stays black
+  under paint on a burned console copy; the bake and the brush read a model's own surfaces by
+  two rules; under an upload budget a draw waits for its mask stream even where it could take
+  the CPU path, and a preload does not warm it; the editor's kept palette meshes can be older
+  than the products' key, which holds no grading LUT; the Web budget can count a call too many.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,
-sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left: the shipped
-materials do not draw the normal map (the color has the relief); the doorway is not in the
-old street scene (#361).
+sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left:
+`materials/trim-stone` and `trim-wood` do not name the normal map (the color has the relief).
+The old street's dressed stone wears the same layout with it.
 ## Done — debug views and a material's preview at its real size (2027-01-01, GitHub #362, ADR 0119)
 
 | What | Where it is checked |
 |---|---|
-| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before; a wall with maps in `surface_maps.rs`, a liquid in `liquid.rs` |
+| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views (13 since #363 and #366) on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before; a wall with maps in `surface_maps.rs`, a liquid in `liquid.rs` |
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-Left for the issues that bring them: `density` (#363), `steps` (#366), the
-dirt and index channels of `masks` (#367).
-## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
+`density` came with #363's views and `steps` with #366's parallax. Left: `masks` on a palette
+draw has no look for the entry index (#367).
+## Done — levels of detail made by the bake (2027-01-01, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
 (`asset-pipeline/src/simplify.rs`); `lod: Auto` draws each from where its error is one pixel; a level
@@ -413,8 +526,7 @@ once drawn starts 10 % nearer; the PC and the Web take a quarter of a second bet
 maps too; impostors are drawn with their model's texture. What was left out is in the ADR.
 
 Follow-ups: a per-sample coverage mask for the change of level under MSAA (each pixel belongs to one
-level now, so an edge inside the change has one sample's worth of it); a material's own texture on an
-impostor; an impostor of a prefab; the editor's Model page and LOD section start a console's levels by
+level now, so an edge inside the change has one sample's worth of it); an impostor of a prefab; the editor's Model page and LOD section start a console's levels by
 the PC's mesh even where the console has a master of its own (`model inspect` and `scene budget` don't);
 `simplify` has no cancel, which a bake of large merged meshes will want (#378); a small open part may
 go whole even where its borders are locked.
@@ -426,8 +538,8 @@ go whole even where its borders are locked.
 
 The owner's to decide: whether the terrain stays "not planned" (ADR 0131 proposes it does). Left: the
 height field, brushes, tiles with levels of detail and holes of #375 are not built; the helpers have no
-editor button; the consoles' ground is a second mesh they are not run on; scene and material files cannot
-name the layers the weights are for (#188).
+editor button; the consoles' ground is a second mesh they are not run on; the street's ground names no
+material with `layers:` for its weights (#188).
 
 ## Running — environment art (epic GitHub #381), step 1: the old street (2027-01-01, #361, ADR 0118)
 
@@ -435,11 +547,12 @@ name the layers the weights are for (#188).
 |---|---|
 | The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
 
-Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
-elsewhere), and the time by pass is not measured yet; the consoles and the browser have no host that plays the scene, so the N64's and the 3DS's frames are
-estimates and WebGL2 is not measured; nobody walks through the door yet (#377); a person has not compared
-the targets' pictures. Found on the way: the scene
-player (`TRINO_SCENE`) never loads the asset groups a scene `requires`, so this scene is empty there; and the PC's bake encodes the 3DS preview of a texture from the PC's
+Left (`docs/OLD_STREET.md` has the numbers): on the reference integrated GPU the PC misses 16.6 ms at
+1080p High at `street` alone (18.9 ms of GPU); that and the walk's misses on the consoles and WebGL2 are
+under P2 (#450); a person has not compared the targets' pictures. Left by the walk: it walks on its own ground cut from the
+drawn cobbles and walls written beside it, not the scene's colliders, because the street's walls have
+none; one sun map leaks at a shut door past 12 m (the street sets three cascades); the engine never swings
+a leaf, each game does; the scene has no collider on the house's steps. Found on the way: the PC's bake encodes the 3DS preview of a texture from the PC's
 master even where `assets/3ds/` has its own (the N64's format already follows the N64's).
 
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
@@ -689,8 +802,8 @@ a bake of the difference for the consoles, the frame cost on an integrated GPU a
 | `SurfaceLayers::vertex_weighted()` (vertex R, G, B times the control's) and `SurfaceLayers::painted()` (no control); `layers::shade_weighted`, the CPU reference; `ModelParams` still 140 bytes | `core/src/layers.rs` |
 | The PC and the Web on both T&L paths, every kind of draw | `platform-pc/tests/surface_layers.rs`: the reference within 2/255, the paths against each other, the golden `surface_layers_vertex.png` |
 
-Not done: the other items of #188. The consoles draw no layers, so a mesh painted with weights
-needs a platform variant with its own colors there.
+The other items of #188 came with #367 (ADR 0123 › Ground layers). The consoles draw no layers, so a
+mesh painted with weights needs a platform variant with its own colors there.
 
 ---
 
@@ -903,7 +1016,7 @@ run.
 | The PC renderer and the Web: its own `TexKey` (the core's `TexBind` and the slot of the draw's set in an interned table); group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (7, `the_renderer_interns_layers_by_value`): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
 
 Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
-triplanar and parallax.
+triplanar (parallax over layers came with ADR 0122).
 
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 
@@ -1432,7 +1545,8 @@ loader (the engine's own `fonts/i18n` stays in boot).
 | Editor: Inspector › Shadows, the Shadow component, each platform's tier in the Game view, the Scene view's as tier / off / debug (receivers and casters outlined), `TRINO_EDITOR_SHADOWS`, `TRINO_EDITOR_INSPECT=shadows` | `shadows_panel_components_tiers_and_view_modes`, `platform_lines_list_each_tiers_shadows`, the layout audit at 960×600 and 1600×940 |
 | castle64 and Solid Eleven on engine shadows; the `c64_shadow` disc, `player_shadow.glb` and `blob.glb` gone | `the_match_matches_its_goldens_on_every_look`, `the_match_frame_cost_is_pinned`, `castle64_tnl_work_matches_the_baseline`; ares `castle64_hub.png`, the football template's `match.png` |
 
-Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades;
+Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades (since
+done, ADR 0135);
 the N64 projects at most two shapes a frame (the rest cast nothing); Phases 4 (an RSP
 shadow command) and 5 (baked static shadows) were evaluated and left as follow-ups.
 

@@ -357,12 +357,24 @@ impl MeshQuery<Fx> for FxMesh<'_> {
             }
             let n = t.n.fx();
             let p = t.v[0].fx();
-            let x = Fx(if t.n.x < 0 { fmax.x } else { fmin.x });
-            let z = Fx(if t.n.z < 0 { fmax.z } else { fmin.z });
+            // The footprint's uphill corner, kept within the triangle's
+            // XZ bounds (as `MeshInstance::support`).
+            let [a, b, c] = &t.v;
+            let x = Fx(if t.n.x < 0 {
+                fmax.x.min(a.x.max(b.x).max(c.x))
+            } else {
+                fmin.x.max(a.x.min(b.x).min(c.x))
+            });
+            let z = Fx(if t.n.z < 0 {
+                fmax.z.min(a.z.max(b.z).max(c.z))
+            } else {
+                fmin.z.max(a.z.min(b.z).min(c.z))
+            });
             let y = p.y - (n.x * (x - p.x) + n.z * (z - p.z)) / n.y;
             let top = Fx(t.v[0].y.max(t.v[1].y).max(t.v[2].y));
             let low = Fx(t.v[0].y.min(t.v[1].y).min(t.v[2].y));
             let y = Scalar::clamp(y, low, top);
+            let y = super::mesh::under_foot(y, t.v.map(|v| v.fx()), foot.min, foot.max);
             if y <= up_to
                 && best.is_none_or(|b| y > b.height || (y == b.height && (ti as u32) < b.tri))
             {

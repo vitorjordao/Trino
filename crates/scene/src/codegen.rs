@@ -62,6 +62,33 @@ pub fn to_rust_graded(
     to_rust_of(scene, lib, &resolved, target)
 }
 
+/// The constant `PLANTS` of a scene with lawns, to append to its module:
+/// `names` is its areas' `TFOL` blobs (the PC's and the Web's; none on a
+/// console or with every lawn bare), which the baked scene's `FOLI` chunk
+/// holds too (there in the areas' order, here by name: only the draw order
+/// differs), and `cell` the exterior room they grow in. A game draws them
+/// with `trino_core::foliage::draw_plants`.
+pub fn plants_rust(names: &[&str], cell: Option<u8>) -> String {
+    let mut out = String::from(
+        "\n/// The plants of the scene: `trino_core::foliage::draw_plants` after its nodes.\n\
+         pub static PLANTS: trino_core::foliage::PlantList = trino_core::foliage::PlantList {\n    \
+         blobs: &[\n",
+    );
+    for name in names {
+        let _ = writeln!(
+            out,
+            "        trino_core::BlobId::from_path(\"{}\"),",
+            esc(name)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "    ],\n    cell: {},\n}};",
+        cell.unwrap_or(trino_core::vis::NO_CELL)
+    );
+    out
+}
+
 /// [`to_rust_for`] of a scene already resolved (and changed by its
 /// products, issue #381). `scene` is the one it came from, graded when the
 /// export grades.
@@ -195,7 +222,7 @@ pub fn to_rust_of(
     // `set_shadow_receivers(RECEIVERS)` every frame.
     let shadows = match env.core_shadows() {
         Some(s) => format!(
-            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n}})",
+            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n    cascades: {},\n    cascade_split: {},\n}})",
             s.tier_max,
             s.map_size,
             f(s.distance),
@@ -209,6 +236,8 @@ pub fn to_rust_of(
                 f(s.fade_distance)
             },
             f(s.normal_bias),
+            s.cascades,
+            f(s.cascade_split),
         ),
         None => "None".into(),
     };
@@ -264,6 +293,23 @@ pub fn to_rust_of(
         None => "None".into(),
     };
     let _ = writeln!(out, "pub const POST: Option<PostSettings> = {post};\n");
+    // The wind (issue #374), only for a scene that has one:
+    // `Renderer::set_wind(time, WIND.as_ref())` every frame.
+    if let Some(w) = env.core_wind() {
+        let _ = writeln!(
+            out,
+            "pub const WIND: Option<trino_core::wind::Wind> = Some(trino_core::wind::Wind {{\n    \
+             direction: trino_core::Vec2 {{ x: {}, y: {} }},\n    strength: {},\n    gust: {},\n    \
+             gust_size: {},\n    gust_speed: {},\n    flutter: {},\n}});\n",
+            f(w.direction.x),
+            f(w.direction.y),
+            f(w.strength),
+            f(w.gust),
+            f(w.gust_size),
+            f(w.gust_speed),
+            f(w.flutter)
+        );
+    }
     let receivers: Vec<String> = resolved
         .receivers()
         .iter()
@@ -471,7 +517,7 @@ pub fn to_rust_of(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n        light: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n        light: {},\n        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),

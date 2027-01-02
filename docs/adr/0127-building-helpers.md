@@ -21,7 +21,9 @@ answers a report; each is deterministic by seed.
   `random` or `mathutils.noise`.
 - After a topology change the mesh is rebuilt with its vertices, faces and loops in an order
   that depends only on geometry, so two runs export the same bytes. `arch-smoke` runs twice
-  and compares every file.
+  and compares every file (`xtask/tests/arch_tools.rs::arch_smoke_passes_with_the_same_bytes_twice`,
+  a gate run by hand: `#[ignore]`, since CI has no Blender; verified on 2027-01-01 on Linux
+  with Blender 5.2.3, 22 output files byte-identical across the two runs).
 - A helper that changes topology removes the vertex masks; `masks` runs last.
 
 ### 2. Masks travel as `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`
@@ -102,9 +104,13 @@ shared between objects is copied before it is written.
 
 ## Consequences
 
-- `model inspect` does not list the masks until #367 adds the `SURF` section. Until then the
-  smoke test reads the exported `.glb`.
-- `kit check` (#370) does not exist yet. The smoke test holds `age` to the same rule: the
-  open edges of two joining parts keep the same profile.
+- `model inspect` lists the masks of an exported file, with or without a palette
+  (`xtask/tests/model_masks.rs`). The smoke test reads the exported `.glb` itself.
+- `kit check` (#370, ADR 0126) joins two pieces `age` bent with their borders locked and
+  refuses them aged with nothing locked (`xtask/tests/kit.rs`, and the smoke test on its own
+  exports).
+- The engine reads the helpers' output as they meant it (`crates/platform-pc/tests/blender_bake.rs`,
+  over small exports of the smoke test): `soft_edges`' normals survive the bake, and a square with
+  `bake_maps`' normal map is lit like the relief it was baked from.
 - Vertex masks need vertices: `loops` first, or the dirt at the foot of a tall wall is a
   straight gradient.

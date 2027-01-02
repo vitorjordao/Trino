@@ -1250,6 +1250,76 @@ fn a_new_material_goes_in_any_folder_there_is() {
     leave_temp_project(&repo);
 }
 
+/// A material that says `decal`, dropped on a surface, is a projector on it
+/// (issue #373): the model keeps its own.
+#[test]
+#[ignore = "headless GPU UI test; run serially with --ignored --test-threads=1"]
+fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let stone = "materials/stone";
+    let def = h.state_mut().lib.materials.get_mut(stone).unwrap();
+    def.decal = true;
+    // (A texture of a group that is not `boot`'s.)
+    def.texture = Some("sprites/decal_marks".into());
+    h.run_steps(3);
+    let requires = |h: &Harness<'static, App>| h.state().doc.scene.requires.clone();
+    let loaded = requires(&h);
+    assert!(!loaded.iter().any(|g| g == "decal_marks"), "{loaded:?}");
+    let before = h.state().doc.scene.entities.len();
+    let on_slab = on_screen(&h, -1.0, 60.0, 0.0);
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::NONE);
+    let scene = &h.state().doc.scene;
+    assert_eq!(scene.entities.len(), before + 1);
+    let mark = scene.entities.last().unwrap();
+    let decal = mark.decal.as_ref().expect("a decal");
+    assert_eq!(decal.material, stone);
+    assert_eq!(mark.fixed, Some(true));
+    // It looks down into the top of the slab, and sits on it.
+    assert_eq!(mark.transform.rot, [-90.0, 0.0, 0.0]);
+    assert!(
+        (mark.transform.pos[1] - 60.0).abs() < 1e-3,
+        "{:?}",
+        mark.transform.pos
+    );
+    assert_eq!(model(&h, "slab").material, None);
+    // The slab was not static, and a decal is cut from static surfaces: it
+    // is now, in the same step.
+    let slab = |h: &Harness<'static, App>| {
+        let found = h
+            .state()
+            .doc
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.name == "slab");
+        found.unwrap().fixed
+    };
+    assert_eq!(slab(&h), Some(true));
+    // And the scene loads the group of the mark's texture.
+    assert!(requires(&h).iter().any(|g| g == "decal_marks"));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(4);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
+    assert_eq!(slab(&h), None);
+    assert_eq!(requires(&h), loaded);
+    // With Shift it is the model's material, as any other.
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::SHIFT);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
+    // (The submesh's, or the whole model's where it has one.)
+    let put = format!("{:?}", model(&h, "slab"));
+    assert!(put.contains(stone), "{put}");
+    // On a door's leaf there is no mark to make: it would stay behind.
+    let scene = &mut h.state_mut().doc.scene;
+    let slab = scene.entities.iter_mut().find(|e| e.name == "slab");
+    slab.unwrap().tags = vec!["leaf:front".into()];
+    h.run_steps(4);
+    drag_tile(&mut h, "stone", on_slab, egui::Modifiers::NONE);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
+    leave_temp_project(&repo);
+}
+
 /// Issue #369: a model on a trim sheet offers its layout's other sheets and
 /// no other texture; picking one is a material change, and on a prefab
 /// instance the usual override.
@@ -1379,6 +1449,29 @@ fn a_first_trim_layout_reaches_an_open_editor() {
     wait_for(&mut h, "a second layout", |app| {
         app.project.trims.len() == 2
     });
+    leave_temp_project(&repo);
+}
+
+/// Issue #367: so does a project's first surface palette.
+#[test]
+#[ignore = "GPU + cwd/env mutation; run with --ignored --test-threads=1"]
+fn a_first_surface_palette_reaches_an_open_editor() {
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        let _ = std::fs::remove_dir_all(project.join("assets/surfaces"));
+    };
+    let Some((mut h, tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 940.0), setup) else {
+        return;
+    };
+    let palette = r#"(version: 1,
+        entries: [(index: 0, name: "plaster", color: "sprites/p")], tints: [])"#;
+    let folder = tmp.path().join("assets/surfaces");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("late.palette.ron"), palette).unwrap();
+    let has = |app: &App, name: &str| app.lib.surface_palettes.contains_key(name);
+    wait_for(&mut h, "the new palette", |app| has(app, "surfaces/late"));
+    // And its folder is watched from then on.
+    std::fs::write(folder.join("more.palette.ron"), palette).unwrap();
+    wait_for(&mut h, "a second palette", |app| has(app, "surfaces/more"));
     leave_temp_project(&repo);
 }
 

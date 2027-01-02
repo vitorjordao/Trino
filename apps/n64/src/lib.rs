@@ -12,6 +12,9 @@
 //! rendering forever (the harness kills the emulator on match or timeout).
 
 #![cfg_attr(target_os = "none", no_std)]
+// `--features old-street` boots the walk instead: castle64's self-test is not
+// in that ROM.
+#![cfg_attr(feature = "old-street", allow(dead_code, unreachable_code, unused))]
 
 #[cfg(target_os = "none")]
 mod n64 {
@@ -54,6 +57,23 @@ mod n64 {
         let input = N64Input::new();
         let mut platform = N64Platform::new();
         N64Assets::load_all(&mut renderer, &mut audio, &mut platform);
+
+        // `TRINO_N64_GAME=old-street`: the walk into house A
+        // (`examples/old-street`, issue #361), replaying `/replay.trec` when
+        // the ROM has one. It never returns, so castle64 is not in that ROM.
+        // (Not a function of its own for castle64: moving the renderer and
+        // the platform into one cost 9 KB of the 64 KB stack.)
+        #[cfg(feature = "old-street")]
+        {
+            let mut walk = old_street::OldStreetGame::new(Vec2::new(320.0, 240.0));
+            let mut host = trino_platform_n64::N64Host {
+                renderer,
+                audio,
+                input,
+                platform,
+            };
+            host.run_named(&mut walk, "n64-old-street")
+        }
 
         let mut game = castle64::Castle64Game::new(Vec2::new(320.0, 240.0));
 
@@ -220,6 +240,74 @@ mod n64 {
         }
         host.renderer.dump_framebuffer();
         castle64::story_check::release(host.platform);
+    }
+
+    /// The `decals` step's corner (issue #373), kept as the `decals_corner`
+    /// golden.
+    #[inline(never)]
+    fn decals_golden(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
+        runtime::log("TRINO_STEP:decals golden frame\n");
+        let mut host = GroupHost {
+            renderer,
+            audio,
+            platform,
+        };
+        if let Err(e) = castle64::selftest::decals_picture(&mut host) {
+            runtime::log(&format!("TRINO_TEST_FAIL:{e}\n"));
+            return;
+        }
+        host.renderer.dump_framebuffer();
+        decals_cost(host.renderer);
+        trino_core::Platform::unload_group(host.platform, castle64::selftest::DECALS_GROUP);
+    }
+
+    /// The palette wall in its entries' mean colors (issue #367), probed
+    /// and kept as the `palette_mean` golden.
+    #[inline(never)]
+    fn palette_golden(
+        renderer: &mut N64Renderer,
+        audio: &mut N64Audio,
+        platform: &mut N64Platform,
+    ) {
+        runtime::log("TRINO_STEP:palette mean golden frame\n");
+        let mut host = GroupHost {
+            renderer,
+            audio,
+            platform,
+        };
+        if let Err(e) = castle64::palette_mean::picture(&mut host) {
+            runtime::log(&format!("TRINO_TEST_FAIL:{e}\n"));
+            return;
+        }
+        host.renderer.dump_framebuffer();
+        trino_core::Platform::unload_group(host.platform, castle64::palette_mean::GROUP);
+    }
+
+    /// What the corner's mark adds to its frame, on the console's clock, less
+    /// the vsync wait (`TRINO_DECAL_COST:`, ADR 0129).
+    #[inline(never)]
+    fn decals_cost(renderer: &mut N64Renderer) {
+        const CALLS: u32 = 8;
+        let mut measure = |mark: bool| {
+            castle64::selftest::decals_frames(renderer, mark);
+            renderer.start_profile();
+            let t0 = runtime::now_us();
+            for _ in 0..CALLS {
+                castle64::selftest::decals_frames(renderer, mark);
+            }
+            let total = runtime::now_us().wrapping_sub(t0);
+            let wait = renderer.take_profile().map_or(0, |p| p.stages.begin);
+            let stats = trino_core::Renderer::stats(renderer);
+            // (Three frames a call.)
+            let us = total.saturating_sub(wait) / (3 * CALLS);
+            (us, stats.tris + stats.tnl.rsp_tris)
+        };
+        let (off, walls) = measure(false);
+        let (on, all) = measure(true);
+        runtime::log(&format!(
+            "TRINO_DECAL_COST: tris={} frame_us={off}->{on}\n",
+            all.saturating_sub(walls)
+        ));
     }
 
     /// The animation steps with the strider's group (issue #65).
@@ -1075,6 +1163,8 @@ mod n64 {
                         // 10) The cross-platform replay (issue #67): also a
                         // group load, so after every big allocation (#110).
                         replay_step(game, renderer, audio, platform);
+                        decals_golden(renderer, audio, platform);
+                        palette_golden(renderer, audio, platform);
                         // The demo story (issue #380): its panels' groups
                         // in and out, and a golden frame.
                         #[cfg(feature = "story-check")]

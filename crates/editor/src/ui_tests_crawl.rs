@@ -141,9 +141,10 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     let models: Vec<String> = h.state().project.models.keys().cloned().collect();
     let sprites: Vec<String> = h.state().project.sprites.keys().cloned().collect();
     let sounds: Vec<String> = h.state().project.sounds.clone();
+    let palettes: Vec<String> = h.state().lib.surface_palettes.keys().cloned().collect();
     c.note(format!(
         "project {}: opens {}, {} scene(s), {} prefab(s), {} material(s), {} model(s) \
-         ({} animated), {} sprite(s), {} sound(s)",
+         ({} animated), {} sprite(s), {} sound(s), {} palette(s)",
         root.display(),
         start.display(),
         scenes.len(),
@@ -152,32 +153,14 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
         models.len(),
         animated.len(),
         sprites.len(),
-        sounds.len()
+        sounds.len(),
+        palettes.len()
     ));
     c.check(h, "start", true);
 
     // ---- every tab ------------------------------------------------------
-    for tab in [
-        Tab::Scene,
-        Tab::Game,
-        Tab::Animation,
-        Tab::Ui,
-        Tab::Localization,
-        Tab::Project,
-        Tab::Profiler,
-        Tab::Net,
-        Tab::Saves,
-        Tab::Story,
-        Tab::Level,
-        Tab::Assets,
-        Tab::Mixer,
-        Tab::Quality,
-        Tab::Memory,
-        Tab::Accessibility,
-        Tab::Console,
-        Tab::Hierarchy,
-        Tab::Inspector,
-    ] {
+    // Every tab there is: one added later is crawled too.
+    for tab in Tab::ALL {
         if !tab.offered() {
             c.note(format!("tab {tab:?}: not offered in this project"));
             continue;
@@ -273,6 +256,9 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     }
     for (i, s) in sample(&sounds, 4).into_iter().enumerate() {
         pick(h, c, AssetSel::Audio(s), i == 0);
+    }
+    for (i, p) in sample(&palettes, 4).into_iter().enumerate() {
+        pick(h, c, AssetSel::Palette(p), i == 0);
     }
 
     // ---- the Animation tab follows the model picked in Assets -----------
@@ -370,9 +356,12 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
             ));
         }
         c.check(h, "play for real", true);
-        run(h, Cmd::TogglePlay, 6);
+        // (A game that did not run is not playing: a toggle would start it.)
         if h.state().play.is_some() {
-            c.problem("play for real: Stop left the game running");
+            run(h, Cmd::TogglePlay, 6);
+            if h.state().play.is_some() {
+                c.problem("play for real: Stop left the game running");
+            }
         }
     }
     run(h, Cmd::FocusTab(Tab::Scene), 6);

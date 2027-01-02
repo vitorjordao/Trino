@@ -120,11 +120,16 @@ pub struct ModelAsset {
     pub ao: Option<pipeline::AoBake>,
     /// Manifest `lods` (the levels of detail the bake makes of it).
     pub lods: Option<pipeline::simplify::LodGenDecl>,
+    /// Manifest `relief_edges`, and the triangles of its strip (issue #368).
+    pub relief: Option<pipeline::relief::ReliefEdgesDecl>,
+    pub relief_triangles: usize,
     /// The LUT the consoles' bake grades its colors through (the manifest's
     /// `grading`, issue #64), and that graded twin: what the Game view's
     /// console profiles draw.
     pub grading: Option<String>,
     pub graded: Option<Vec<u8>>,
+    /// The 3DS profile's, where its relief strip is not the N64's.
+    pub graded_3ds: Option<Vec<u8>>,
     /// The sprite each submesh samples unless a material says otherwise (one
     /// entry for a model without submeshes): what the bake stored.
     pub slot_textures: Vec<Option<String>>,
@@ -136,13 +141,15 @@ pub struct ModelAsset {
 }
 
 impl ModelAsset {
-    /// The mesh `r`'s profile draws: the console-graded twin on the
-    /// console profiles, else the model as baked.
+    /// The mesh `r`'s profile draws: that console's twin where its bake
+    /// differs (graded colors, relief strip), else the model as baked.
     pub fn tmdl_for(&self, r: &PcRenderer) -> Vec<u8> {
-        match (r.profile(), &self.graded) {
-            (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g.clone(),
-            _ => self.tmdl.to_vec(),
-        }
+        let twin = match r.profile() {
+            SimProfile::N64 => self.graded.as_ref(),
+            SimProfile::N3ds => self.graded_3ds.as_ref().or(self.graded.as_ref()),
+            _ => None,
+        };
+        twin.map_or_else(|| self.tmdl.to_vec(), Clone::clone)
     }
 
     pub fn is_proxy(&self) -> bool {
@@ -185,6 +192,9 @@ pub struct Project {
     /// The grading LUTs (`luts/x` -> (id, TLUT), issue #64), and the scene
     /// files the consoles' bake grades (`bake_grading` on `[scenes.*]`).
     pub luts: BTreeMap<String, (u32, Vec<u8>)>,
+    /// The surface palettes' tables and textures (issue #367), by logical
+    /// path.
+    pub palette_blobs: BTreeMap<String, (u32, Vec<u8>)>,
     pub bake_grading: Vec<String>,
     /// Baked collision meshes (`TCOL`, issue #66) by blob id
     /// (`collision/<name>`; `Shape::Mesh::mesh`).
@@ -212,6 +222,7 @@ impl Project {
             tmem: BTreeMap::new(),
             n64_formats: BTreeMap::new(),
             luts: BTreeMap::new(),
+            palette_blobs: BTreeMap::new(),
             bake_grading: Vec::new(),
             collision: BTreeMap::new(),
             trims: Default::default(),
@@ -416,6 +427,7 @@ impl Project {
             let opts = decl.map(|d| d.options()).unwrap_or_default();
             let ao = opts.ao.clone();
             let asked = decl.and_then(|d| d.lods.clone());
+            let relief = decl.and_then(|d| d.relief_edges.clone());
             let grading = decl.and_then(|d| d.grading.clone());
             let src_path = self.resolve_source(&source);
             let proxy = if source.ends_with(".prim.ron") {
@@ -460,6 +472,14 @@ impl Project {
                         .collect()
                 }
             };
+            // What the strip added: the master's own triangles are without.
+            let relief_triangles = match (&opts.relief, &src_path) {
+                (Some(_), Some(p)) => pipeline::model::load_mesh_with(p, &opts)
+                    .map_or(0, |plain| {
+                        (mesh.index_count / 3).saturating_sub(plain.indices.len() / 3)
+                    }),
+                _ => 0,
+            };
             let sprite = |id: trino_core::SpriteId| {
                 let mut all = self.sprites.values();
                 all.find(|s| s.id == id.0).map(|s| s.logical.clone())
@@ -497,9 +517,12 @@ impl Project {
                 proxy,
                 ao,
                 lods: asked,
+                relief,
+                relief_triangles,
                 grading,
                 slot_textures,
                 graded: m.graded,
+                graded_3ds: m.graded_3ds,
                 root_motion: opts.root_motion,
                 events: opts.events,
                 thumb: None,
@@ -513,7 +536,12 @@ impl Project {
             self.fonts.insert(f.logical, (f.id, f.table));
         }
         for b in assets.blobs {
-            if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
+            if b.bytes.starts_with(&trino_core::palette::PALETTE_MAGIC)
+                || b.bytes.starts_with(b"TBCS")
+            {
+                n += 1;
+                self.palette_blobs.insert(b.logical, (b.id, b.bytes));
+            } else if b.bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
                 n += 1;
                 self.luts.insert(b.logical, (b.id, b.bytes));
             } else if b.bytes.starts_with(trino_core::physics::TCOL_MAGIC) {
@@ -561,6 +589,17 @@ impl Project {
         for (id, lut) in self.luts.values() {
             r.take_lut_blob(*id, lut);
         }
+        let ids: Vec<u32> = self.palette_blobs.values().map(|(id, _)| *id).collect();
+        self.upload_palettes(r, &ids);
+    }
+
+    pub(crate) fn upload_palettes(&self, r: &mut PcRenderer, ids: &[u32]) {
+        let blob = |id| {
+            let mut all = self.palette_blobs.values();
+            all.find(|(b, _)| *b == id)
+                .map(|(_, bytes)| bytes.as_slice())
+        };
+        crate::surface_upload::upload_palettes(r, blob, ids);
     }
 
     /// The `TLUT` blob of `logical` (`luts/x`), when the bake has it.
@@ -612,6 +651,8 @@ impl Project {
 
     /// Upload only the given logical paths.
     pub fn upload_some(&self, r: &mut PcRenderer, logicals: &[String]) {
+        let palettes = logicals.iter().filter_map(|l| self.palette_blobs.get(l));
+        self.upload_palettes(r, &palettes.map(|(id, _)| *id).collect::<Vec<_>>());
         for l in logicals {
             if let Some(s) = self.sprites.get(l) {
                 let format = self.n64_formats.get(&s.id).copied();
@@ -642,6 +683,12 @@ impl Project {
                 .values()
                 .filter(|m| ids.contains(&m.id))
                 .map(|m| m.logical.clone()),
+        );
+        out.extend(
+            self.palette_blobs
+                .iter()
+                .filter(|(_, (id, _))| ids.contains(id))
+                .map(|(l, _)| l.clone()),
         );
         out.extend(
             self.luts
@@ -795,6 +842,19 @@ impl Project {
         })
     }
 
+    /// Cut and move a strip along a model's sharp edges (`Some`) or stop
+    /// (`None`): its manifest `relief_edges` line (live: the watcher rebakes).
+    pub fn set_model_relief_edges(
+        &self,
+        name: &str,
+        edges: Option<&pipeline::relief::ReliefEdgesDecl>,
+    ) -> Result<(), String> {
+        let value = edges.map(|e| e.to_toml());
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_relief_edges(t, name, value.as_deref())
+        })
+    }
+
     /// Have the bake make levels of detail of a model (`Some`) or none: its
     /// manifest `lods` line (live: the watcher rebakes).
     pub fn set_model_lods(
@@ -830,9 +890,11 @@ impl Project {
         changed
     }
 
-    /// The models somebody made: without the levels of detail the bake did.
+    /// The models somebody made: without the levels of detail the bake did,
+    /// and the meshes it cut for a scene (`scenes/<scene>/gen/...`: a decal).
     pub fn own_models(&self) -> impl Iterator<Item = &ModelAsset> {
-        self.models.values().filter(|m| m.lod.is_none())
+        let made = |m: &&ModelAsset| m.lod.is_none() && !m.logical.starts_with("scenes/");
+        self.models.values().filter(made)
     }
 
     /// A clip's timeline events (Animation tab): its manifest
@@ -1077,8 +1139,16 @@ impl Thumbnailer {
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
     }
 
-    pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
+    /// The palette a model is drawn with, if any (issue #367).
+    fn dress(&mut self, tmdl: &[u8], project: &Project) {
+        if let Some(id) = Mesh::from_tmdl(tmdl).ok().and_then(|m| m.surf_palette()) {
+            project.upload_palettes(self.renderer(), &[id.0]);
+        }
+    }
+
+    pub fn model(&mut self, m: &ModelAsset, project: &Project) -> egui::ColorImage {
         let id = ModelId(m.id);
+        self.dress(&m.tmdl, project);
         self.renderer().upload_mesh(id, m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
         let picture = self.render(id, c, m.radius.max(0.01), &ModelParams::DEFAULT);
@@ -1110,6 +1180,9 @@ impl Thumbnailer {
         items: &[trino_scene::DrawItem],
         project: &Project,
     ) -> egui::ColorImage {
+        // A doorway's `stand_in` card is the game's, while its room is not
+        // loaded: the picture is of what is there.
+        let items: &Vec<_> = &items.iter().filter(|i| !i.stand_in()).collect();
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for item in items {
@@ -1132,6 +1205,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
+            self.dress(&m.tmdl, project);
             self.renderer().upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
@@ -1173,6 +1247,28 @@ impl Thumbnailer {
             }
         }
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
+    }
+
+    /// A surface palette's ball (`mesh` has its `SURF`), in its own tints.
+    pub fn palette(
+        &mut self,
+        project: &Project,
+        palette: u32,
+        mesh: Vec<u8>,
+        tints: [Color; 4],
+    ) -> egui::ColorImage {
+        let id = ModelId(trino_core::asset_id("__editor/palette"));
+        let r = self.renderer();
+        project.upload_palettes(r, &[palette]);
+        r.upload_mesh(id, mesh);
+        let params = ModelParams {
+            palette: Some(tints),
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        let picture = self.render(id, Vec3::ZERO, 1.0, &params);
+        self.renderer().remove_mesh(id);
+        picture
     }
 
     pub fn material(&mut self, params: &ModelParams) -> egui::ColorImage {

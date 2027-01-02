@@ -7,6 +7,10 @@ Agents follow the same stages in the
 traps; its [decision tables](../.agents/skills/environment-art/references/decisions.md) are worth
 reading whoever you are.
 
+The engine's reference place is a crooked street of seven houses,
+`scenes/old-street.scene.ron`. [OLD_STREET.md](OLD_STREET.md) has its cameras, its budgets and what
+each feature cost on it.
+
 To place things in the editor, read [EDITING_LEVELS.md](EDITING_LEVELS.md). For files, textures and
 the manifest, [ASSETS.md](ASSETS.md).
 
@@ -36,6 +40,10 @@ the manifest, [ASSETS.md](ASSETS.md).
 
 Most places that look wrong were wrong at stage 4. Go back there before adding anything.
 
+![Four views of the same crooked street: plain grey boxes under a sun; the finished stone and timber houses on a bare road; the same with a handcart, ivy, grass, bushes and stains; and the same under a low warm sun with long shadows](media/environment-art/stages.jpg)
+
+*The old street's `street` camera at stages 4, 6, 8 and 9, each derived from the finished scene.*
+
 ## Far, edge, near
 
 - **Far:** the player never gets close. A flat face and a texture, or a plain color.
@@ -44,6 +52,10 @@ Most places that look wrong were wrong at stage 4. Go back there before adding a
 - **Near:** the player stands against it. Model it: the door frame, the step, the table.
 
 Mark surfaces, not houses. The side of a house by the road is near, and its back is far.
+
+![The old street from above in three colors: the ground, the kerbs, the garden walls and the ground floors facing the road red; roofs, chimneys, corner stones and upper floors yellow; the backs of the houses, the trees and the land behind blue](media/environment-art/far-edge-near.jpg)
+
+*The `birdseye` camera by this rule: red is near, yellow is edge, blue is far. The ground is one mesh and has one color.*
 
 ## Build a house
 
@@ -70,6 +82,10 @@ from one that works:
 blender -b --factory-startup -P .agents/skills/environment-art/references/cottage.py -- <engine folder> <project folder>
 ```
 
+![On the left a line drawing of a cottage front with a person 1.75 m tall, a door, a window, posts, stone below and plaster above; on the right the same front as the engine draws it, with the door, the window and the posts in the same places](media/environment-art/cottage.jpg)
+
+*The cottage's front: the drawing from the script's own measures, and the model it builds.*
+
 **In the manifest** (`assets/manifest.toml`): `mirror_x = true`, or the door is drawn on the other
 side; `submeshes = true` and `textures = { stone = "sprites/stone", .. }` for a house with several
 textures. Each of its materials is a draw, so three or four are plenty.
@@ -86,6 +102,7 @@ textures. Each of its materials is a draw, so three or four are plenty.
 3. Copy it along the street and break the copies: turn, height, color of the roof, a prefab variant
    with the door on the other side.
 4. For a wall, a kerb or a fence, make one segment and repeat it (**GameObject › Arrange › Array**).
+   Parts that many houses share are a **kit**: **Window › Kit** places them on their sockets.
 5. Add cameras where a player stands. They photograph the same view at every stage:
 
 ```sh
@@ -93,6 +110,15 @@ cargo trino scene shot scenes/village.scene.ron --camera street --out target/str
 ```
 
 (`cargo xtask scene shot` in the engine's own repository.)
+
+## Marks, damp and plants
+
+- **A leak, a crack, a stain, a poster** is a *decal*: drop a decal material on a surface in the
+  editor. It is cut from the wall as it is, crooked or not, on every target. The wall must be
+  **static** (the editor makes it so).
+- **Damp and moss that differ from house to house** are painted on each copy (the brush, **B**) or
+  worked out from the surroundings.
+- **Grass and ivy** are scattered by a rules file (**Add component › Foliage**).
 
 ## What looks wrong, and where to look
 
@@ -106,7 +132,7 @@ cargo trino scene shot scenes/village.scene.ron --camera street --out target/str
 | A house in the air | The camera may be under the ground (it is not drawn from below), or the foundation is short |
 | A door high over the grass | The floor is level with the highest corner of the slope. Put the door on the uphill side, or build steps |
 | The grass lit from inside the house | A lamp shines through walls: make its radius smaller |
-| A mark that vanished from a crooked wall | A flat decal inside a wall that bends. Cut the mark from the wall's own faces |
+| A mark that vanished from a crooked wall | A flat quad inside a wall that bends. Use a decal, which is cut from the wall |
 | Dull, though nothing is wrong | No difference of height, of light, or no reason for the place to be there |
 
 ## What each target gets
@@ -116,26 +142,57 @@ Platforms).
 
 | | PC and Web | Nintendo 3DS | Nintendo 64 |
 |---|---|---|---|
-| Textures on one house | Up to 8, a draw each | The same, and a textured model costs the CPU | The same; 4 KB for a texture |
+| Textures on one house | Up to 8, a draw each; or a palette, one draw | The same, and a textured model costs the CPU; a palette is flat colors | The same; 4 KB for a texture |
+| Normal and roughness maps, parallax | Yes | No | No |
+| Stones that break a corner's outline (`relief_edges`) | Yes, on a few pieces | Only if asked for | Only if asked for |
 | Mipmaps | Yes (`mipmaps = true`) | No | No |
-| The sun's shadow | A shadow map, 40 m unless you say more | Flat shadows, on flat ground only | Round shadows, on flat ground only |
+| The sun's shadow | A shadow map, 40 m unless you say more; up to 4 maps for a long street | Flat shadows, on flat ground only | Round shadows, on flat ground only |
 | Shade in corners | On the screen, or baked | Baked (`ao` on the model) | Baked |
-| A decal | Yes | Yes | Yes; plan for 8 in view at 60 frames a second |
+| A decal | Yes | Yes | Yes, but each costs the CPU: few, or painted into the colors |
+| Plants | Every plant | Merged patches, from models made for it | The same with the Expansion Pak; none without |
 
-## What is not there yet
+![The old street's street camera on PC, 3DS and N64](media/old-street/targets.jpg)
+
+The old street's `street` camera: PC, 3DS and N64, each drawn by the PC renderer in that target's
+look (not an ares or Azahar frame).
+
+## What is there, and what is not
 
 Trino draws a wall with a color texture, vertex colors and the sun's light per vertex or per pixel.
-These are planned, in the epic [#381](https://github.com/vitorjordao/Trino/issues/381), and
-**do not work today**: normal and roughness maps
-([#365](https://github.com/vitorjordao/Trino/issues/365)), parallax
-([#366](https://github.com/vitorjordao/Trino/issues/366)), kits with sockets and their check
-([#370](https://github.com/vitorjordao/Trino/issues/370)), decals thrown over any shape
-([#373](https://github.com/vitorjordao/Trino/issues/373)), plants
-([#374](https://github.com/vitorjordao/Trino/issues/374)), terrain
-([#375](https://github.com/vitorjordao/Trino/issues/375)), lighter copies made for you
-([#376](https://github.com/vitorjordao/Trino/issues/376)) and doors that hide a room
-([#377](https://github.com/vitorjordao/Trino/issues/377)). Plan a place for what exists, and keep the
-drawing: a wall made for today takes the maps later.
+These work today, each with its limits:
+
+- On the PC and the Web: normal and roughness maps
+  ([ADR 0121](adr/0121-surface-maps.md)), parallax, which gives depth inside the outline
+  ([ADR 0122](adr/0122-parallax-occlusion.md)), palettes and layered pictures
+  ([ADR 0123](adr/0123-surface-palettes.md)), and sun shadows in up to four maps
+  ([ADR 0135](adr/0135-sun-shadow-cascades.md)).
+- Edges that break the outline ([ADR 0124](adr/0124-relief-that-breaks-the-outline.md)). They cost
+  thousands of triangles a model, so keep them for a few pieces the player stands near.
+- Kits with sockets, trim sheets, decals, paint on each copy
+  ([ADRs 0125 to 0129](README.md)).
+- Lighter copies for distance, made by the bake, merging of small pieces and one stand-in for a
+  far building ([ADR 0132](adr/0132-levels-of-detail-made-by-the-bake.md),
+  [ADR 0134](adr/0134-static-merging-and-proxies.md)). Merging earns little on the PC.
+- Rooms behind doors that open and shut ([ADR 0133](adr/0133-house-interiors.md)).
+- Plants scattered by rules, moved by the wind ([ADR 0130](adr/0130-foliage.md)). The base N64
+  grows none. The wind is written in the scene and moves them on the PC and the Web. A lawn can
+  also be painted by hand.
+
+**Not there:** terrain. The ground is a mesh made in Blender, and whether the engine gets a terrain
+of its own is still undecided ([ADR 0131](adr/0131-ground-in-blender.md)).
+
+## A second house, from the skill alone
+
+A fresh agent got the skill and a front and a side drawing, and built a candle maker's house for
+the old street (GitHub #364). The pictures are the PC renderer's, the last one in its N64 look.
+
+![The model half over its two drawings; the house from the street, from before its door and in the N64 look](media/environment-art/second-house.jpg)
+
+From the `street` camera it costs 9 PC draw calls (286 to 295) and 5,316 triangles, and in the N64
+look 6 draws and 292 triangles. It is not in the street's scene: with its lawn the street draws 294
+of its 300, and the house would pass them. What it taught went into the skill: count a draw per
+material before modelling (its first try cost 21), the street is also a game with exported code,
+colliders of its own and goldens, and a console's copy of a house takes no PC map.
 
 ## Other people's work
 

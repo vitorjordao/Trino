@@ -1803,6 +1803,69 @@ fn a_link_to_a_level_is_that_level_only_with_the_same_parts() {
     assert_eq!(tag[0].levels.len(), 2, "{:#?}", tag[0]);
 }
 
+/// Scenes with products share one bake of a model per platform (issue #381):
+/// N scenes cost no N bakes.
+#[test]
+fn a_model_is_baked_once_for_all_the_scenes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.wall]\nfile = \"wall.prim.ron\"\n",
+    );
+    write(
+        root,
+        "assets/shared/wall.prim.ron",
+        "(version: 1, shape: Box(size: (4.0, 3.0, 0.2)))",
+    );
+    write(root, "assets/materials/mark.material.ron", "(version: 1)");
+    let scene = r#"(version: 18, name: "s", entities: [
+        (name: "wall", static: true, model: Some((path: "models/wall"))),
+        (name: "mark", decal: Some((material: "materials/mark", size: (1.0, 1.0, 1.0)))),
+    ])"#;
+    write(root, "scenes/one.scene.ron", scene);
+    let lib = Library::load(root);
+    let mut check = Checker::new(root, &lib);
+    check.scene_file(&root.join("scenes/one.scene.ron"));
+    let one = check.baked_models();
+    // The PC's, the Web's, the N64's and the 3DS's.
+    assert_eq!(one, 4, "{:?}", check.report.problems);
+    write(root, "scenes/two.scene.ron", scene);
+    check.scene_file(&root.join("scenes/two.scene.ron"));
+    assert_eq!(check.baked_models(), one);
+}
+
+/// A project that ships a console is told which surfaces it draws flat
+/// (issue #366); one that ships none is told nothing.
+#[test]
+fn a_parallax_is_said_to_be_flat_on_the_consoles() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let material = "(version: 1, maps: (height: \"sprites/stone_h\"), \
+                    parallax: (depth_mm: 30))";
+    write(root, "assets/materials/stone.material.ron", material);
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[sprites.stone_h]\nfile = \"stone_h.png\"\nkind = \"height\"\n",
+    );
+    let said = |platforms: &str| {
+        write(
+            root,
+            "trino.toml",
+            &format!("[project]\nname = \"p\"\nplatforms = {platforms}\n"),
+        );
+        let problems = check(root).problems;
+        let all: Vec<_> = problems.into_iter().map(|p| p.message).collect();
+        let flat = all.iter().filter(|m| m.contains("without the parallax"));
+        (flat.count(), all)
+    };
+    let (flat, all) = said("[\"pc\", \"n64\"]");
+    assert_eq!(flat, 1, "{all:?}");
+    assert_eq!(said("[\"pc\", \"web\"]").0, 0);
+}
+
 /// A portal name that fits two cells is said, with the portal's name, and
 /// refuses nothing (issue #360).
 #[test]
@@ -2126,4 +2189,270 @@ fn a_room_that_stops_short_of_its_doorway_is_said() {
             "{turn}: {inside:?}"
         );
     }
+}
+
+/// A `keep_off` name that nothing in the scene answers to keeps plants off
+/// nothing (#374): `scene check` warns.
+#[test]
+fn a_keep_off_name_that_matches_nothing_is_warned_of() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/foliage/lawn.foliage.ron",
+        r#"(species: [(model: "models/tuft", per_m2: 1.0)], keep_off: ["wall", "road"])"#,
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 18, name: "yard", entities: [
+            (name: "kerb", tags: ["road"]),
+            (name: "lawn", foliage: Some((rules: "foliage/lawn", area: Box((4.0, 2.0, 4.0))))),
+        ])"#,
+    );
+    let r = check(root);
+    let said: Vec<_> = r
+        .problems
+        .iter()
+        .filter(|p| p.message.contains("keep_off"))
+        .collect();
+    assert!(
+        said.len() == 1
+            && said[0].level == Level::Warning
+            && said[0].entity == Some(vec![1])
+            && said[0].message.contains("`wall`"),
+        "{:#?}",
+        r.problems
+    );
+}
+
+/// A skinned model with `relief_edges` writes no `RLFW` march weights (ADR 0124
+/// §6), so drawing it under a material with `parallax` tears its edges and
+/// `scene check` warns; unskinned relieved models or materials without
+/// `parallax` do not warn.
+#[test]
+fn a_skinned_relieved_model_under_parallax_is_warned_of() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let skin_dir = root.join("assets/shared/sprites");
+    std::fs::create_dir_all(&skin_dir).unwrap();
+    {
+        let f = std::fs::File::create(skin_dir.join("h.png")).unwrap();
+        let mut e = png::Encoder::new(f, 2, 2);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header()
+            .unwrap()
+            .write_image_data(&[200u8; 16])
+            .unwrap();
+    }
+    // A minimal two-node glTF box with a skin (one joint) and UVs, plus the
+    // same box without a skin.
+    let mut bin = Vec::new();
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
+        (
+            [0.0, 0.0, 1.0],
+            [
+                [-0.5, 0.0, 0.5],
+                [0.5, 0.0, 0.5],
+                [0.5, 1.0, 0.5],
+                [-0.5, 1.0, 0.5],
+            ],
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [
+                [0.5, 0.0, -0.5],
+                [-0.5, 0.0, -0.5],
+                [-0.5, 1.0, -0.5],
+                [0.5, 1.0, -0.5],
+            ],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [
+                [0.5, 0.0, 0.5],
+                [0.5, 0.0, -0.5],
+                [0.5, 1.0, -0.5],
+                [0.5, 1.0, 0.5],
+            ],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [
+                [-0.5, 0.0, -0.5],
+                [-0.5, 0.0, 0.5],
+                [-0.5, 1.0, 0.5],
+                [-0.5, 1.0, -0.5],
+            ],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [
+                [-0.5, 1.0, 0.5],
+                [0.5, 1.0, 0.5],
+                [0.5, 1.0, -0.5],
+                [-0.5, 1.0, -0.5],
+            ],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [
+                [-0.5, 0.0, -0.5],
+                [0.5, 0.0, -0.5],
+                [0.5, 0.0, 0.5],
+                [-0.5, 0.0, 0.5],
+            ],
+        ),
+    ];
+    for (_, ps) in &faces {
+        for p in ps {
+            for v in p {
+                bin.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    let norm_off = bin.len();
+    for (n, _) in &faces {
+        for _ in 0..4 {
+            for v in n {
+                bin.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    let uv_off = bin.len();
+    for _ in 0..6 {
+        for uv in [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+            for v in uv {
+                bin.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    let joints_off = bin.len();
+    for _ in 0..24 {
+        bin.extend_from_slice(&[0u16, 0, 0, 0].map(u16::to_le_bytes).concat());
+    }
+    let weights_off = bin.len();
+    for _ in 0..24 {
+        for v in [1.0f32, 0.0, 0.0, 0.0] {
+            bin.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let idx_off = bin.len();
+    for f in 0..6u16 {
+        let b = f * 4;
+        for i in [b, b + 1, b + 2, b, b + 2, b + 3] {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
+    }
+    let ibm_off = bin.len();
+    let ibm: [f32; 16] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    for v in ibm {
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+    let models_dir = root.join("assets/shared/models");
+    std::fs::create_dir_all(&models_dir).unwrap();
+    std::fs::write(models_dir.join("box.bin"), &bin).unwrap();
+    let gltf = |skinned: bool| {
+        let skin_attr = if skinned {
+            r#", "JOINTS_0": 3, "WEIGHTS_0": 4"#
+        } else {
+            ""
+        };
+        let skin_node = if skinned {
+            r#"[{"name": "bone"}, {"name": "mesh", "mesh": 0, "skin": 0}], "skins": [{"joints": [0], "inverseBindMatrices": 6}]"#
+        } else {
+            r#"[{"name": "mesh", "mesh": 0}]"#
+        };
+        format!(
+            r#"{{
+  "asset": {{"version": "2.0"}},
+  "buffers": [{{"uri": "box.bin", "byteLength": {total}}}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": {norm_off}}},
+    {{"buffer": 0, "byteOffset": {norm_off}, "byteLength": {norm_len}}},
+    {{"buffer": 0, "byteOffset": {uv_off}, "byteLength": {uv_len}}},
+    {{"buffer": 0, "byteOffset": {joints_off}, "byteLength": {joints_len}}},
+    {{"buffer": 0, "byteOffset": {weights_off}, "byteLength": {weights_len}}},
+    {{"buffer": 0, "byteOffset": {idx_off}, "byteLength": {idx_len}}},
+    {{"buffer": 0, "byteOffset": {ibm_off}, "byteLength": 64}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [-0.5, 0.0, -0.5], "max": [0.5, 1.0, 0.5]}},
+    {{"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"}},
+    {{"bufferView": 2, "componentType": 5126, "count": 24, "type": "VEC2"}},
+    {{"bufferView": 3, "componentType": 5123, "count": 24, "type": "VEC4"}},
+    {{"bufferView": 4, "componentType": 5126, "count": 24, "type": "VEC4"}},
+    {{"bufferView": 5, "componentType": 5123, "count": 36, "type": "SCALAR"}},
+    {{"bufferView": 6, "componentType": 5126, "count": 1, "type": "MAT4"}}
+  ],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2{skin_attr}}}, "indices": 5}}]}}],
+  "nodes": {skin_node},
+  "scenes": [{{"nodes": {root_nodes}}}],
+  "scene": 0
+}}"#,
+            total = bin.len(),
+            norm_len = uv_off - norm_off,
+            uv_len = joints_off - uv_off,
+            joints_len = weights_off - joints_off,
+            weights_len = idx_off - weights_off,
+            idx_len = ibm_off - idx_off,
+            root_nodes = if skinned { "[0, 1]" } else { "[0]" },
+        )
+    };
+    write(root, "assets/shared/models/rigged.gltf", &gltf(true));
+    write(root, "assets/shared/models/still.gltf", &gltf(false));
+    write(
+        root,
+        "trino.toml",
+        "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\"]\n",
+    );
+    write(
+        root,
+        "assets/materials/stone.material.ron",
+        r#"(version: 1, texture: Some("sprites/h"), maps: (height: "sprites/h", relief_mm: 40))"#,
+    );
+    write(
+        root,
+        "assets/materials/deep.material.ron",
+        r#"(version: 1, texture: Some("sprites/h"), maps: (height: "sprites/h", relief_mm: 40), parallax: (depth_mm: 40))"#,
+    );
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\
+         [sprites.h]\nfile = \"sprites/h.png\"\nkind = \"height\"\n\
+         [models.rigged]\nfile = \"models/rigged.gltf\"\ntexture = \"sprites/h\"\n\
+         relief_edges = { material = \"materials/stone\", width = 0.15, divisions = 3 }\n\
+         [models.rigged_plain]\nfile = \"models/rigged.gltf\"\ntexture = \"sprites/h\"\n\
+         [models.still]\nfile = \"models/still.gltf\"\ntexture = \"sprites/h\"\n\
+         relief_edges = { material = \"materials/stone\", width = 0.15, divisions = 3 }\n",
+    );
+    write(
+        root,
+        "scenes/s.scene.ron",
+        r#"(version: 18, name: "s", entities: [
+            (name: "bad", model: Some((path: "models/rigged", material: Some("materials/deep")))),
+            (name: "no_parallax", model: Some((path: "models/rigged", material: Some("materials/stone")))),
+            (name: "no_relief", model: Some((path: "models/rigged_plain", material: Some("materials/deep")))),
+            (name: "unskinned", model: Some((path: "models/still", material: Some("materials/deep")))),
+        ])"#,
+    );
+    let r = check(root);
+    let tears: Vec<_> = r
+        .problems
+        .iter()
+        .filter(|p| p.message.contains("march weights"))
+        .collect();
+    assert!(
+        tears.len() == 1
+            && tears[0].level == Level::Warning
+            && tears[0].entity == Some(vec![0])
+            && tears[0].message.starts_with("bad:")
+            && tears[0].message.contains("models/rigged"),
+        "{:#?}",
+        r.problems
+    );
 }

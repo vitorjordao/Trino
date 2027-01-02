@@ -2,6 +2,7 @@
 //! (ADR 0129, design §1.4). Every stage reads these, never a mesh an earlier
 //! stage made, so stages do not depend on each other's rounding.
 
+use super::foliage::{is_leaf, within};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -18,6 +19,9 @@ pub const GRID_CELL: f32 = 4.0;
 /// What [`World::triangles`] calls: positions, normals and colors of the
 /// corners, and the submesh.
 pub type TriangleSink<'a> = dyn FnMut([Vec3; 3], [Vec3; 3], [[u8; 4]; 3], u8) + 'a;
+
+/// A [`TriangleSink`] that takes the corners' texture coordinates too.
+pub type MappedSink<'a> = dyn FnMut([Vec3; 3], [Vec3; 3], [[u8; 4]; 3], [[f32; 2]; 3], u8) + 'a;
 
 /// The one way a product places a vertex of an original: a decal cut from a
 /// mesh and a cluster that holds it end at the same bits.
@@ -73,6 +77,8 @@ pub struct World<'a> {
     grid: BTreeMap<(i32, i32), Vec<u32>>,
     /// The items over more of the grid than it holds: asked of every query.
     wide: Vec<u32>,
+    /// Per item, once asked: whether it goes when a door opens.
+    doors: OnceLock<Vec<bool>>,
 }
 
 impl<'a> World<'a> {
@@ -118,7 +124,15 @@ impl<'a> World<'a> {
             boxes,
             grid,
             wide,
+            doors: OnceLock::new(),
         }
+    }
+
+    /// Per item, whether it goes when a door opens: a doorway's card or a
+    /// door's leaf, and what is on them.
+    pub(super) fn doors(&self) -> &[bool] {
+        self.doors
+            .get_or_init(|| within(&self.resolved.items, |i| i.stand_in() || is_leaf(i)))
     }
 
     pub fn resolved(&self) -> &'a Resolved {
@@ -183,6 +197,12 @@ impl<'a> World<'a> {
     /// Each triangle of the item's mesh in the world: positions, normals,
     /// colors and its submesh.
     pub fn triangles(&self, item: u32, f: &mut TriangleSink<'_>) {
+        self.triangles_mapped(item, &mut |p, n, c, _, sub| f(p, n, c, sub));
+    }
+
+    /// [`World::triangles`] with each corner's texture coordinate (zero for
+    /// a mesh without).
+    pub fn triangles_mapped(&self, item: u32, f: &mut MappedSink<'_>) {
         let (Some(it), Some(mesh)) = (self.resolved.items.get(item as usize), self.mesh(item))
         else {
             return;
@@ -203,7 +223,8 @@ impl<'a> World<'a> {
             let p = i.map(|v| place(&m, vec3(mesh.positions[v])));
             let n = i.map(|v| normals.apply(vec3(mesh.normals[v])).normalized());
             let c = i.map(|v| mesh.colors[v]);
-            f(p, n, c, sub as u8);
+            let uv = i.map(|v| mesh.uvs.get(v).copied().unwrap_or_default());
+            f(p, n, c, uv, sub as u8);
         }
     }
 

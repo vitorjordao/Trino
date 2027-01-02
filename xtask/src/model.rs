@@ -124,8 +124,12 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut palette = None;
     let (path, mut opts, mut topo_cfg) = match declared {
-        Some((p, o, cfg)) => (p, o, cfg),
+        Some(d) => {
+            palette = d.palette;
+            (d.source, d.opts, d.topology)
+        }
         None => {
             let p = if Path::new(file).is_absolute() {
                 Path::new(file).to_path_buf()
@@ -166,8 +170,13 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             if compressed {
                 r.add_compression(&path, &opts);
             }
+            match &palette {
+                Some(p) => r.add_surf(&path, &opts, p),
+                None => r.add_masks(&path),
+            }
             r.add_trim(root, &path, &opts, flag_trim.as_deref());
             r.add_levels(root, file);
+            r.add_relief(root, file, &path, &opts);
             r
         })
         .and_then(|mut r| {
@@ -267,13 +276,25 @@ fn texel_json(surfaces: &[ModelSurface]) -> String {
     serde_json::Value::Array(list).to_string()
 }
 
+/// A model the manifest declares, as `model inspect` bakes it.
+struct Declared {
+    source: std::path::PathBuf,
+    opts: ModelOptions,
+    topology: TopologyConfig,
+    palette: Option<DeclaredPalette>,
+}
+
+/// The surface palette a model names: its logical path and entry names.
+struct DeclaredPalette {
+    logical: String,
+    warnings: Vec<String>,
+    entries: Vec<(u8, String)>,
+}
+
 /// `models/<name>` → its master (PC source), manifest bake options and
 /// validated topology config. Returns `Err` when the manifest itself fails to
 /// load/validate (e.g. unknown topology check or missing reason).
-fn declared_model(
-    root: &Path,
-    file: &str,
-) -> Result<Option<(std::path::PathBuf, ModelOptions, TopologyConfig)>, String> {
+fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
     let Some(short) = file.strip_prefix("models/") else {
         return Ok(None);
     };
@@ -295,7 +316,135 @@ fn declared_model(
         &decl.file,
     )?;
     let cfg = decl.topology.config(short)?;
-    Ok(Some((source, decl.options(), cfg)))
+    let mut opts = decl.options();
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+    opts.palette =
+        manifest.palette_bake(&assets, trino_asset_pipeline::Platform::Pc, decl, &palettes)?;
+    let palette = decl
+        .palette
+        .as_ref()
+        .map(|logical| {
+            let (def, _) = trino_asset_pipeline::palette::load_def(&assets, &manifest, logical)?;
+            Ok::<_, String>(DeclaredPalette {
+                warnings: trino_asset_pipeline::palette::warnings(&assets, &manifest, logical)?,
+                logical: logical.clone(),
+                entries: def
+                    .by_index()
+                    .iter()
+                    .map(|e| (e.index, e.name.clone()))
+                    .collect(),
+            })
+        })
+        .transpose()?;
+    Ok(Some(Declared {
+        source,
+        opts,
+        topology: cfg,
+        palette,
+    }))
+}
+
+/// A palette model's surface values (`SURF`).
+pub struct SurfReport {
+    /// `None`: the file's masks, which no palette reads (entries by number).
+    pub palette: Option<String>,
+    /// Each surface of the palette, by index, and the vertices that are it.
+    pub entries: Vec<(u8, String, usize)>,
+    /// Least and most dirt, and the vertices with any (bytes).
+    pub dirt: (u8, u8, usize),
+    /// Least and most occlusion (255: none).
+    pub occlusion: (u8, u8),
+    /// Vertices with a free value.
+    pub free: usize,
+    pub facts: trino_asset_pipeline::SurfFacts,
+}
+
+impl SurfReport {
+    /// The counts over `values`. Without a palette, `entries` starts empty and
+    /// gets one for each number the values have.
+    fn of(
+        palette: Option<String>,
+        entries: Vec<(u8, String, usize)>,
+        values: impl Iterator<Item = [u8; 4]>,
+        facts: trino_asset_pipeline::SurfFacts,
+    ) -> SurfReport {
+        let mut out = SurfReport {
+            palette,
+            entries,
+            dirt: (u8::MAX, 0, 0),
+            occlusion: (u8::MAX, 0),
+            free: 0,
+            facts,
+        };
+        for [entry, dirt, occlusion, free] in values {
+            match out.entries.iter_mut().find(|e| e.0 == entry) {
+                Some((.., n)) => *n += 1,
+                None if out.palette.is_none() => out.entries.push((entry, String::new(), 1)),
+                None => {}
+            }
+            out.dirt = (
+                out.dirt.0.min(dirt),
+                out.dirt.1.max(dirt),
+                out.dirt.2 + usize::from(dirt > 0),
+            );
+            out.occlusion = (
+                out.occlusion.0.min(occlusion),
+                out.occlusion.1.max(occlusion),
+            );
+            out.free += usize::from(free > 0);
+        }
+        if out.palette.is_none() {
+            out.entries.sort_by_key(|e| e.0);
+        }
+        out
+    }
+
+    fn json(&self) -> String {
+        let entries: Vec<String> = self
+            .entries
+            .iter()
+            .map(|(i, name, n)| {
+                format!(
+                    "{{\"entry\":{i},\"name\":{},\"vertices\":{n}}}",
+                    quote(name)
+                )
+            })
+            .collect();
+        format!(
+            "{{\"palette\":{},\"entries\":[{}],\"dirt\":{{\"min\":{},\"max\":{},\"vertices\":{}}},\"occlusion\":{{\"min\":{},\"max\":{}}},\"free_vertices\":{},\"from\":{{\"attributes\":{},\"color1\":{},\"none\":{}}},\"fractions\":{}}}",
+            (self.palette.as_deref()).map_or_else(|| "null".to_string(), quote),
+            entries.join(","),
+            self.dirt.0,
+            self.dirt.1,
+            self.dirt.2,
+            self.occlusion.0,
+            self.occlusion.1,
+            self.free,
+            self.facts.attributes,
+            self.facts.color1,
+            self.facts.none,
+            self.facts.fractions,
+        )
+    }
+
+    fn text(&self) -> String {
+        let mut s = match &self.palette {
+            Some(palette) => format!("  surfaces of `{palette}`:\n"),
+            None => "  surface masks (no palette declared):\n".to_string(),
+        };
+        for (i, name, n) in &self.entries {
+            s += &match &self.palette {
+                Some(_) => format!("    {i} `{name}`: {n} vertices\n"),
+                None => format!("    entry {i}: {n} vertices\n"),
+            };
+        }
+        s += &format!(
+            "  dirt {} to {} ({} vertices), occlusion {} to {} (255: none), free value on {} \
+             vertices\n",
+            self.dirt.0, self.dirt.1, self.dirt.2, self.occlusion.0, self.occlusion.1, self.free
+        );
+        s
+    }
 }
 
 pub struct Report {
@@ -314,6 +463,8 @@ pub struct Report {
     /// Vertices per color slot 0..=4 (TMDL `SLOT`, glTF `_SLOT`); `None`
     /// when the model has no slots.
     pub slots: Option<[usize; 5]>,
+    /// A palette model's surfaces (`SURF`, issue #367); `None` without one.
+    pub surf: Option<SurfReport>,
     pub clips: Vec<(String, f32, usize, bool)>,
     pub size: [f32; 3],
     pub min: [f32; 3],
@@ -355,6 +506,27 @@ pub struct Report {
     /// The levels of detail the bake makes of it (the manifest's `lods`,
     /// issue #376). Empty for a file, and for a model without any.
     pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
+    /// The strip along the sharp edges (the manifest's `relief_edges`, issue
+    /// #368). `None` for a model without one.
+    pub relief: Option<ReliefReport>,
+    /// The vertices and triangles the N64 draws, where they are not the
+    /// measured mesh's (its relief strip, issue #368).
+    pub n64: Option<(usize, usize)>,
+}
+
+/// What `relief_edges` did to the model `model inspect` baked.
+pub struct ReliefReport {
+    /// Triangles the strip added to the PC's bake.
+    pub added: usize,
+    /// The model's triangles without it.
+    pub without: usize,
+    /// What it added on each console that names `divisions`.
+    pub added_on: Vec<(&'static str, usize)>,
+    /// White over black of the material's height, in metres.
+    pub depth: f32,
+    pub width: f32,
+    /// The strip's cuts per platform; 0: none there.
+    pub divisions: Vec<(&'static str, u8)>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -430,6 +602,107 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// What the strip of `relief_edges` added: the model baked once more
+    /// without it.
+    pub fn add_relief(&mut self, root: &Path, file: &str, path: &Path, opts: &ModelOptions) {
+        use trino_asset_pipeline::{Manifest, Platform};
+        let (Some(relief), Some(name)) = (&opts.relief, file.strip_prefix("models/")) else {
+            return;
+        };
+        let manifest = Manifest::load(&root.join("assets/manifest.toml"));
+        let Ok(manifest) = manifest else { return };
+        let Some(edges) = manifest
+            .models
+            .get(name)
+            .and_then(|d| d.relief_edges.as_ref())
+        else {
+            return;
+        };
+        let plain = ModelOptions {
+            relief: None,
+            ..opts.clone()
+        };
+        // The N64 line is the N64's mesh: its own strip, or none.
+        let decl = manifest.models.get(name);
+        let n64_strip = decl.and_then(|d| d.options_for(Platform::N64, name).relief);
+        let n64 = ModelOptions {
+            relief: n64_strip,
+            ..opts.clone()
+        };
+        match bake_model(path, &n64) {
+            Ok(blob) => match trino_core::render3d::Mesh::from_tmdl(&blob) {
+                Ok(mesh) => self.set_n64(mesh.vertex_count, mesh.index_count / 3),
+                Err(e) => self.errors.push(format!("relief_edges: {e:?}")),
+            },
+            Err(e) => self.errors.push(format!("relief_edges: {e}")),
+        }
+        if let Ok(mesh) = trino_asset_pipeline::model::load_mesh_with(path, &plain) {
+            let groove = trino_asset_pipeline::relief::grooves(&mesh, relief);
+            self.warnings.extend(groove.map(str::to_string));
+            if mesh.skeleton.is_some() {
+                let mat = root
+                    .join("assets")
+                    .join(format!("{}.material.ron", edges.material));
+                if trino_scene::MaterialDef::load(&mat).is_ok_and(|d| d.parallax.is_some()) {
+                    self.warnings.push(
+                        "relief_edges: the model is skinned, so it writes no march weights and \
+                         tears under a material with `parallax`"
+                            .into(),
+                    );
+                }
+            }
+        }
+        match bake_model(path, &plain) {
+            Ok(blob) => {
+                let without = trino_asset_pipeline::model::tmdl_tris(&blob);
+                let mut added_on = Vec::new();
+                for platform in [Platform::N64, Platform::N3ds] {
+                    if edges.divisions_on(platform) == 0 {
+                        continue;
+                    }
+                    let strip = decl.and_then(|d| d.options_for(platform, name).relief);
+                    let opts = ModelOptions {
+                        relief: strip,
+                        ..opts.clone()
+                    };
+                    match bake_model(path, &opts) {
+                        Ok(blob) => {
+                            let tris = trino_asset_pipeline::model::tmdl_tris(&blob);
+                            added_on.push((platform.key(), tris.saturating_sub(without)));
+                        }
+                        Err(e) => self.errors.push(format!("relief_edges: {e}")),
+                    }
+                }
+                self.relief = Some(ReliefReport {
+                    added: self.tris.saturating_sub(without),
+                    without,
+                    added_on,
+                    depth: relief.depth(),
+                    width: relief.width,
+                    divisions: Platform::ALL
+                        .into_iter()
+                        .map(|p| (p.key(), edges.divisions_on(p)))
+                        .collect(),
+                });
+            }
+            Err(e) => self.errors.push(format!("relief_edges: {e}")),
+        }
+    }
+
+    /// What the N64 draws is not what was measured: price that.
+    fn set_n64(&mut self, vertices: usize, triangles: usize) {
+        self.n64 = Some((vertices, triangles));
+        self.warnings.retain(|w| !w.starts_with(HEAVY));
+        self.warnings
+            .extend(heavy_draw(n64_draw_us(vertices, triangles)));
+    }
+
+    /// The N64's estimate for one draw.
+    fn n64_us(&self) -> u32 {
+        let (vertices, triangles) = self.n64.unwrap_or((self.verts, self.tris));
+        n64_draw_us(vertices, triangles)
+    }
+
     /// The levels the manifest asks for of `models/<name>`.
     pub fn add_levels(&mut self, root: &Path, file: &str) {
         let Some(name) = file.strip_prefix("models/") else {
@@ -474,6 +747,56 @@ impl Report {
         match trino_asset_pipeline::compression_report(path, opts, &bounds) {
             Ok(r) => self.compression = Some(r),
             Err(e) => self.warnings.push(format!("compression: {e}")),
+        }
+    }
+
+    /// List a palette model's surfaces, dirt and occlusion.
+    fn add_surf(&mut self, path: &Path, opts: &ModelOptions, palette: &DeclaredPalette) {
+        let read = bake_model(path, opts)
+            .and_then(|blob| Ok((blob, trino_asset_pipeline::surf_facts(path, opts)?)));
+        let (blob, facts) = match read {
+            Ok(r) => r,
+            Err(e) => {
+                self.errors.push(e);
+                return;
+            }
+        };
+        let Ok(mesh) = Mesh::from_tmdl(&blob) else {
+            return;
+        };
+        let entries = (palette.entries.iter())
+            .map(|(i, n)| (*i, n.clone(), 0))
+            .collect();
+        let values = (0..mesh.vertex_count).filter_map(|i| mesh.surf(i));
+        let out = SurfReport::of(Some(palette.logical.clone()), entries, values, facts);
+        self.warnings.extend(palette.warnings.iter().cloned());
+        if facts.none > 0 {
+            self.warnings.push(format!(
+                "{} vertices have no surface value (`_ENTRY`, `_SURF` or `COLOR_1`): entry 0",
+                facts.none
+            ));
+        }
+        if facts.fractions > 0 {
+            self.warnings.push(format!(
+                "{} vertices have a `COLOR_1` green between two surfaces; the fraction is dropped",
+                facts.fractions
+            ));
+        }
+        self.surf = Some(out);
+    }
+
+    /// The surface masks of a glTF that no palette reads.
+    fn add_masks(&mut self, path: &Path) {
+        if !path.extension().is_some_and(|e| e == "glb" || e == "gltf") {
+            return;
+        }
+        match trino_asset_pipeline::file_masks(path) {
+            Ok(Some((values, facts))) => {
+                let values = values.into_iter();
+                self.surf = Some(SurfReport::of(None, Vec::new(), values, facts));
+            }
+            Ok(None) => {}
+            Err(e) => self.warnings.push(format!("surface masks: {e}")),
         }
     }
 
@@ -570,6 +893,21 @@ fn quote(s: &str) -> String {
     )
 }
 
+/// How [`heavy_draw`]'s warning starts.
+const HEAVY: &str = "one draw costs";
+
+/// The warning for a draw of `us` on the N64 that takes too much of a frame.
+fn heavy_draw(us: u32) -> Option<String> {
+    (us > FRAME_30FPS_US / 4).then(|| {
+        format!(
+            "{HEAVY} ~{:.1} ms on the N64 ({:.0}% of a 30 fps frame, calibrated \
+             estimate) — decimate it, or add a low-poly `lod` level for distance",
+            us as f32 / 1000.0,
+            us as f32 / FRAME_30FPS_US as f32 * 100.0
+        )
+    })
+}
+
 /// Estimated emulated-N64 microseconds of one draw (T&L + sort + submit).
 fn n64_draw_us(vertices: usize, triangles: usize) -> u32 {
     trino_core::perf::N64_COST.mesh_draw_us(vertices as u32, triangles as u32)
@@ -621,6 +959,30 @@ impl Report {
             })
             .collect();
         let levels = levels.join(",");
+        let relief = match &self.relief {
+            Some(r) => {
+                let divisions: Vec<String> = r
+                    .divisions
+                    .iter()
+                    .map(|(p, n)| format!("\"{p}\":{n}"))
+                    .collect();
+                let consoles: Vec<String> = r
+                    .added_on
+                    .iter()
+                    .map(|(p, n)| format!("\"{p}\":{n}"))
+                    .collect();
+                format!(
+                    "\"relief_edges\":{{\"added_triangles\":{},\"added_on\":{{{}}},\"triangles_without\":{},\"width_m\":{},\"depth_m\":{},\"divisions\":{{{}}}}},",
+                    r.added,
+                    consoles.join(","),
+                    r.without,
+                    r.width,
+                    r.depth,
+                    divisions.join(",")
+                )
+            }
+            None => String::new(),
+        };
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -763,12 +1125,17 @@ impl Report {
                 findings.join(","),
             )
         };
+        // Only for a palette model, like `humanoid`.
+        let surf = self
+            .surf
+            .as_ref()
+            .map_or(String::new(), |s| format!(",\"surf\":{}", s.json()));
         let trim = self.trim_json();
         let texel = self.texel.as_ref().map_or(String::new(), |t| {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid}{surf},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],{relief}\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]{trim}}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -810,8 +1177,8 @@ impl Report {
                 })
                 .collect::<Vec<_>>()
                 .join(","),
-            n64_draw_us(self.verts, self.tris),
-            n64_draw_us(self.verts, self.tris) as f32 / FRAME_30FPS_US as f32 * 100.0,
+            self.n64_us(),
+            self.n64_us() as f32 / FRAME_30FPS_US as f32 * 100.0,
             list(&self.warnings),
             list(&self.errors),
         )
@@ -829,7 +1196,7 @@ impl Report {
             "  size {:.3} × {:.3} × {:.3} m (min y {:.3}), bounding radius {:.3}\n",
             self.size[0], self.size[1], self.size[2], self.min[1], self.radius
         );
-        let us = n64_draw_us(self.verts, self.tris);
+        let us = self.n64_us();
         s += &format!(
             "  N64 cost estimate: ~{:.1} ms per draw ({:.0}% of a 30 fps frame; \
              trino_core::perf::N64_COST)\n",
@@ -838,6 +1205,9 @@ impl Report {
         );
         if let Some(t) = &self.texel {
             s += &texel_text(t);
+            if self.surf.as_ref().is_some_and(|s| s.palette.is_some()) {
+                s += "    palette surfaces: not measured (`span_m` is their size)\n";
+            }
         }
         s += &format!(
             "  topology: {}\n",
@@ -865,6 +1235,28 @@ impl Report {
                     "warning"
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
+        if let Some(r) = &self.relief {
+            let divisions: Vec<String> = r
+                .divisions
+                .iter()
+                .map(|(p, n)| match n {
+                    0 => format!("{p} none"),
+                    n => format!("{p} {n}"),
+                })
+                .collect();
+            s += &format!(
+                "  relief edges: +{} triangles ({} without it), {:.2} m wide, {:.0} mm deep; \
+                 divisions: {}\n",
+                r.added,
+                r.without,
+                r.width,
+                r.depth * 1000.0,
+                divisions.join(", ")
+            );
+            for (p, n) in &r.added_on {
+                s += &format!("    on the {p}: +{n} triangles\n");
             }
         }
         if !self.levels.is_empty() {
@@ -979,6 +1371,9 @@ impl Report {
                  (recolored per draw by ModelParams::palette)\n",
                 c[0], c[1], c[2], c[3], c[4]
             );
+        }
+        if let Some(surf) = &self.surf {
+            s += &surf.text();
         }
         for (n, d, f, l) in &self.clips {
             s += &format!(
@@ -1103,15 +1498,7 @@ pub fn inspect_with_topology(
     // The N64 budget is CPU time, not a triangle count: the calibrated
     // cost model says what one draw costs (Caps::max_tris_per_frame is the
     // rasterizer's cap, which the T&L never gets near).
-    let us = n64_draw_us(mesh.vertex_count, tris);
-    if us > FRAME_30FPS_US / 4 {
-        warnings.push(format!(
-            "one draw costs ~{:.1} ms on the N64 ({:.0}% of a 30 fps frame, calibrated \
-             estimate) — decimate it, or add a low-poly `lod` level for distance",
-            us as f32 / 1000.0,
-            us as f32 / FRAME_30FPS_US as f32 * 100.0
-        ));
-    }
+    warnings.extend(heavy_draw(n64_draw_us(mesh.vertex_count, tris)));
     if min[1] < -0.01 && max[1] > 0.01 && min[1].abs() > 0.25 * (max[1] - min[1]) {
         warnings.push(format!(
             "origin is not at the base (min y = {:.2}): props and characters usually stand on y = 0",
@@ -1199,6 +1586,7 @@ pub fn inspect_with_topology(
             }
             c
         }),
+        surf: None,
         clips,
         markers: mesh
             .markers()
@@ -1232,6 +1620,8 @@ pub fn inspect_with_topology(
         strict,
         trim: Vec::new(),
         levels: Vec::new(),
+        relief: None,
+        n64: None,
     })
 }
 
@@ -1277,7 +1667,7 @@ fn parse_view_token(tok: &str) -> Result<(String, f32, f32), String> {
     }
 }
 
-fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
+pub(crate) fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
         return Err(format!("{label}: expected x,y,z (got `{s}`)"));
@@ -1532,7 +1922,8 @@ fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                 ));
             }
             let src = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)?;
-            let mut opts = decl.options_for(platform, short);
+            let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
+            let mut opts = m.model_options(&assets, platform, short, decl, &palettes)?;
             opts.grading = m.console_grading(&assets, platform, decl.grading.as_deref())?;
             let blob = bake_model(&src, &opts)?;
             (file.clone(), src, blob, Vec::new())

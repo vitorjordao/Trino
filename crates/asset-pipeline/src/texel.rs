@@ -13,9 +13,17 @@
 //!   is also what a trim or an atlas on its own submesh is;
 //! - the detail texture, at its `2^n` repeats per base repeat (reported, not
 //!   judged: it is meant to be denser);
-//! - each `SurfaceLayers` layer at its repeats per base repeat (judged). A
-//!   material can't name layers yet (they are set in game code), so a scene
-//!   file has none to measure.
+//! - each `SurfaceLayers` layer at its repeats per base repeat (judged): a
+//!   scene's are those its materials name (`layers`, ADR 0047), the whole
+//!   model's or a submesh's own, on the platforms that draw them (PC and
+//!   Web). A layer's control picture and a material's maps are data, not
+//!   surfaces;
+//! - on the PC and the Web, each surface of a palette model (`SURF`, ADR
+//!   0123) in the place of all of the above: its color texture over the
+//!   triangles that name it, on the model's UVs times its `uv_scale`, or on
+//!   the world's plane nearest the triangle at `span_m / uv_scale` meters a
+//!   repeat. A triangle of several surfaces counts a third of its area for
+//!   each corner. An instance's paint (`paint:`) is not read.
 //!
 //! The bind pose of a skinned model, its full mesh (no LOD level), and the
 //! UVs' own tiling; scrolling moves a texture and doesn't change its size.
@@ -27,6 +35,7 @@ use std::path::Path;
 use serde::Deserialize;
 use trino_core::math::{Vec2, Vec3};
 use trino_core::math3d::Mat34;
+use trino_core::palette::{MAX_ENTRIES, nearest_plane};
 use trino_core::render3d::{Camera3, Mesh};
 use trino_core::texel_density::{self, Verdict};
 use trino_core::{ModelId, ModelParams, SpriteId, SubmeshSurface, SurfaceLayers};
@@ -47,6 +56,10 @@ pub struct ArtDecl {
     /// n64 = 32 }`. The Web without its own takes the PC's.
     #[serde(default)]
     pub texel_density: Option<PerPlatform<f32>>,
+    /// The asset groups whose models `texel_density` holds. Empty: every
+    /// model. Another model is judged only by its own `texel_density`.
+    #[serde(default)]
+    pub groups: Vec<String>,
     /// How far over or under is still on target (0.25 without it).
     #[serde(default)]
     pub tolerance: Option<f32>,
@@ -179,12 +192,17 @@ impl Manifest {
     /// when the project declares no `[art] texel_density` or none for it.
     pub fn texel_target(&self, model: &str, platform: Platform) -> Option<f32> {
         let project = self.art.as_ref()?.texel_density.as_ref()?;
-        let own = model
+        let decl = model
             .strip_prefix("models/")
-            .and_then(|m| self.models.get(m))
+            .and_then(|m| self.models.get(m));
+        let own = decl
             .and_then(|d| d.texel_density.0.as_ref())
             .and_then(|v| v.get(platform));
-        own.or_else(|| project.get(platform))
+        let groups = &self.art.as_ref()?.groups;
+        // (`groups_of`: a model that names no group is in `boot`.)
+        let held = groups.is_empty()
+            || decl.is_some() && self.groups_of(model).iter().any(|g| groups.contains(g));
+        own.or_else(|| project.get(platform).filter(|_| held))
     }
 
     /// Whether the project declares `[art] texel_density`: without it no
@@ -196,6 +214,14 @@ impl Manifest {
     pub(crate) fn check_art(&self) -> Result<(), String> {
         if let Some(a) = &self.art {
             a.check()?;
+            // A group no model is in holds nothing: a typo would read as
+            // "every surface is on target".
+            let held: Vec<String> = (self.models.keys())
+                .flat_map(|m| self.groups_of(&format!("models/{m}")))
+                .collect();
+            if let Some(g) = a.groups.iter().find(|g| !held.contains(g)) {
+                return Err(format!("[art] groups: no model is in `{g}`"));
+            }
         }
         for (name, decl) in &self.models {
             decl.texel_density.check(name)?;
@@ -211,6 +237,8 @@ pub enum Use {
     Detail,
     /// `SurfaceLayers::layers[n]`.
     Layer(u8),
+    /// The palette surface of index `n`.
+    Entry(u8),
 }
 
 impl Use {
@@ -219,6 +247,7 @@ impl Use {
             Use::Base => "base".into(),
             Use::Detail => "detail".into(),
             Use::Layer(n) => format!("layer {}", n + 1),
+            Use::Entry(n) => format!("surface {n}"),
         }
     }
 
@@ -240,32 +269,61 @@ pub struct Drawn<'a> {
     /// The submesh alone.
     pub mesh: Mesh<'a>,
     pub double_sided: bool,
+    /// A palette's surface: only the triangles that name it are this one.
+    pub entry: Option<EntryRead>,
 }
 
-/// The textured surfaces of one draw of `mesh`, as a backend splits it:
-/// `params` with `materials` (one per submesh, empty for one material over
-/// the model) and `layers`. A submesh without a texture has none.
-pub fn drawn<'a>(
+/// How a palette surface is read on its mesh.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntryRead {
+    /// What the vertices name it by.
+    pub index: u8,
+    /// Read on the world's plane nearest the triangle, and not by the
+    /// model's UVs: the palette's `span_m`, meters a repeat before
+    /// [`Drawn::uv_scale`].
+    pub projected_m: Option<f32>,
+}
+
+/// The submeshes of one draw as a backend splits it: each with its index, its
+/// part of the mesh and what it is drawn with.
+fn parts<'a>(
     mesh: Mesh<'a>,
     params: &ModelParams,
     materials: &[SubmeshSurface],
-    layers: Option<&SurfaceLayers>,
-) -> Vec<Drawn<'a>> {
+) -> (bool, Vec<(usize, Mesh<'a>, ModelParams)>) {
     let split = params.submesh == 0 && mesh.submesh_count() > 0;
     let count = match (split, materials.is_empty()) {
         (false, _) => 1,
         (true, true) => mesh.submesh_count(),
         (true, false) => materials.len().min(mesh.submesh_count()),
     };
-    let mut out = Vec::new();
-    for i in 0..count {
-        let (submesh, part, p) = if split {
+    let parts = (0..count).map(|i| {
+        if split {
             let base = materials.get(i).map_or(*params, |s| s.over(params));
             (i, mesh.with_submesh(i as u8 + 1), base)
         } else {
             let i = (params.submesh as usize).saturating_sub(1);
             (i, mesh.with_submesh(params.submesh), *params)
-        };
+        }
+    });
+    (split, parts.collect())
+}
+
+/// The textured surfaces of one draw of `mesh`, as a backend splits it:
+/// `params` with `materials` (one per submesh, empty for one material over
+/// the model), `layers` over the whole model and `sets`, the maps and layers
+/// of each submesh that has its own (`DrawItem::sets`). A submesh without a
+/// texture has none. A palette model's surfaces are [`Textures::drawn`]'s.
+pub fn drawn<'a>(
+    mesh: Mesh<'a>,
+    params: &ModelParams,
+    materials: &[SubmeshSurface],
+    layers: Option<&SurfaceLayers>,
+    sets: &[Option<trino_core::Surface>],
+) -> Vec<Drawn<'a>> {
+    let (split, parts) = parts(mesh, params, materials);
+    let mut out = Vec::new();
+    for (submesh, part, p) in parts {
         let Some(texture) = part.texture_for(&p) else {
             continue;
         };
@@ -277,13 +335,19 @@ pub fn drawn<'a>(
                 uv_scale,
                 mesh: part,
                 double_sided: p.double_sided,
+                entry: None,
             })
         };
         add(Use::Base, texture, 1.0);
         if let Some(d) = p.detail {
             add(Use::Detail, d.sprite, (1u32 << d.scale_log2.min(15)) as f32);
         }
-        for (n, layer) in layers
+        // A submesh's own set takes the place of the model's.
+        let own = match sets.get(submesh) {
+            Some(Some(set)) if split => set.layers,
+            _ => layers.copied(),
+        };
+        for (n, layer) in own
             .iter()
             .flat_map(|l| l.layers.iter().enumerate())
             .filter_map(|(n, l)| l.map(|l| (n, l)))
@@ -294,16 +358,87 @@ pub fn drawn<'a>(
     out
 }
 
-/// The corners of triangle `t` of `d` in the world, and its texture
-/// coordinates.
-fn triangle_of(d: &Drawn, matrix: &Mat34, t: usize) -> ([Vec3; 3], [Vec2; 3]) {
+/// What a reading needs of a palette: where each surface's color is and how it
+/// lies on a mesh.
+struct PaletteSurfaces {
+    /// `surfaces/<name>`.
+    logical: String,
+    span_m: f32,
+    /// By index: the color texture, `uv_scale` and `project`.
+    entries: [Option<(SpriteId, f32, bool)>; MAX_ENTRIES],
+}
+
+impl PaletteSurfaces {
+    /// The surfaces each part of `mesh` names.
+    fn drawn<'a>(
+        &self,
+        mesh: Mesh<'a>,
+        params: &ModelParams,
+        materials: &[SubmeshSurface],
+    ) -> Vec<Drawn<'a>> {
+        let mut out = Vec::new();
+        for (submesh, part, p) in parts(mesh, params, materials).1 {
+            let mut named = [false; MAX_ENTRIES];
+            for t in 0..part.index_count {
+                named[surface_at(&part, part.index(t) as usize) as usize] = true;
+            }
+            for (index, entry) in self.entries.iter().enumerate() {
+                let Some((texture, uv_scale, project)) = entry.filter(|_| named[index]) else {
+                    continue;
+                };
+                out.push(Drawn {
+                    submesh,
+                    use_: Use::Entry(index as u8),
+                    texture,
+                    uv_scale,
+                    mesh: part,
+                    double_sided: p.double_sided,
+                    entry: Some(EntryRead {
+                        index: index as u8,
+                        projected_m: project.then_some(self.span_m),
+                    }),
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The palette surface vertex `i` names (the renderer's rule).
+fn surface_at(mesh: &Mesh, i: usize) -> u8 {
+    mesh.surf(i).map_or(0, |s| s[0] & 15)
+}
+
+/// Triangle `t` of `d`: its corners in the world, its texture coordinates and
+/// the share of its area that is `d`'s (1, or the corners that name a
+/// palette's surface over 3). `None` when none of it is.
+fn triangle_of(d: &Drawn, matrix: &Mat34, t: usize) -> Option<([Vec3; 3], [Vec2; 3], f32)> {
     let at = [0, 1, 2].map(|k| d.mesh.index(t * 3 + k) as usize);
+    let share = match d.entry {
+        None => 1.0,
+        Some(e) => {
+            let named = at.iter().filter(|&&i| surface_at(&d.mesh, i) == e.index);
+            match named.count() {
+                0 => return None,
+                n => n as f32 / 3.0,
+            }
+        }
+    };
     let world = at.map(|i| matrix.transform_point(d.mesh.position(i)));
-    let uv = at.map(|i| {
-        let uv = d.mesh.uv(i);
-        Vec2::new(uv.x * d.uv_scale, uv.y * d.uv_scale)
-    });
-    (world, uv)
+    let uv = match d.entry.and_then(|e| e.projected_m) {
+        // (The renderer picks the plane by the pixel's smooth normal: they
+        // differ only where a surface stands near 45 degrees.)
+        Some(span) => {
+            let n = (world[1] - world[0]).cross(world[2] - world[0]);
+            world.map(|p| {
+                let [u, v] = nearest_plane([p.x, p.y, p.z], [n.x, n.y, n.z]);
+                Vec2::new(u / span, v / span)
+            })
+        }
+        None => at.map(|i| d.mesh.uv(i)),
+    };
+    let uv = uv.map(|uv| Vec2::new(uv.x * d.uv_scale, uv.y * d.uv_scale));
+    Some((world, uv, share))
 }
 
 /// A surface's density over its area.
@@ -340,13 +475,15 @@ pub fn spread(d: &Drawn, matrix: &Mat34, size: (u32, u32)) -> Option<Spread> {
     let mut density = Vec::new();
     let mut stretch = Vec::new();
     for t in 0..d.mesh.index_count / 3 {
-        let (world, uv) = triangle_of(d, matrix, t);
+        let Some((world, uv, share)) = triangle_of(d, matrix, t) else {
+            continue;
+        };
         let Some(m) = texel_density::triangle(world, uv, size) else {
             continue;
         };
-        density.push((m.px_per_m, m.area));
+        density.push((m.px_per_m, m.area * share));
         if m.stretch() > 0.0 {
-            stretch.push((m.stretch(), m.area));
+            stretch.push((m.stretch(), m.area * share));
         }
     }
     if density.is_empty() {
@@ -369,14 +506,18 @@ pub fn spread(d: &Drawn, matrix: &Mat34, size: (u32, u32)) -> Option<Spread> {
 // ---------------------------------------------------------------------------
 // Models (`model inspect`).
 
-/// A platform's textures by handle: logical path and size.
+/// A platform's textures by handle: logical path and size, and the surfaces
+/// of the project's palettes.
 #[derive(Default)]
-pub struct Textures(BTreeMap<u32, (String, (u32, u32))>);
+pub struct Textures {
+    sprites: BTreeMap<u32, (String, (u32, u32))>,
+    palettes: BTreeMap<u32, PaletteSurfaces>,
+}
 
 impl Textures {
     /// Every sprite of `manifest` as `platform` resolves it (its override
-    /// over the shared master). A master that can't be read is left out:
-    /// the bake is what reports it.
+    /// over the shared master) and every palette. One that can't be read is
+    /// left out: the bake is what reports it.
     pub fn load(assets_root: &Path, manifest: &Manifest, platform: Platform) -> Textures {
         let mut out = Textures::default();
         for (name, decl) in &manifest.sprites {
@@ -387,16 +528,58 @@ impl Textures {
                 out.insert(format!("sprites/{name}"), size);
             }
         }
+        for name in manifest.palettes.keys() {
+            let logical = format!("surfaces/{name}");
+            let Ok((def, _)) = crate::palette::load_def(assets_root, manifest, &logical) else {
+                continue;
+            };
+            let mut entries = [None; MAX_ENTRIES];
+            for e in def.by_index() {
+                let color = SpriteId(trino_core::asset_id(&e.color));
+                entries[e.index as usize] = Some((color, e.uv_scale, e.project));
+            }
+            out.palettes.insert(
+                trino_core::asset_id(&logical),
+                PaletteSurfaces {
+                    logical,
+                    span_m: def.span_m,
+                    entries,
+                },
+            );
+        }
         out
     }
 
+    /// [`drawn`], and for a palette mesh (a PC or Web bake) its surfaces.
+    pub fn drawn<'a>(
+        &self,
+        mesh: Mesh<'a>,
+        params: &ModelParams,
+        materials: &[SubmeshSurface],
+        layers: Option<&SurfaceLayers>,
+        sets: &[Option<trino_core::Surface>],
+    ) -> Vec<Drawn<'a>> {
+        match mesh.surf_palette() {
+            // The surfaces take the place of the draw's own textures.
+            Some(id) => (self.palettes.get(&id.0))
+                .map_or_else(Vec::new, |p| p.drawn(mesh, params, materials)),
+            None => drawn(mesh, params, materials, layers, sets),
+        }
+    }
+
+    /// The palette a mesh's surfaces come from, by its logical path.
+    fn palette_of(&self, mesh: &Mesh) -> Option<&str> {
+        let palette = self.palettes.get(&mesh.surf_palette()?.0)?;
+        Some(&palette.logical)
+    }
+
     pub fn insert(&mut self, logical: String, size: (u32, u32)) {
-        self.0
+        self.sprites
             .insert(trino_core::asset_id(&logical), (logical, size));
     }
 
     pub fn get(&self, id: SpriteId) -> Option<(&str, (u32, u32))> {
-        self.0.get(&id.0).map(|(n, s)| (n.as_str(), *s))
+        self.sprites.get(&id.0).map(|(n, s)| (n.as_str(), *s))
     }
 }
 
@@ -440,16 +623,18 @@ pub fn model(
         .as_ref()
         .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance);
     let mut out = Vec::new();
+    let palettes = crate::palette::PaletteMemo::default();
     for platform in Platform::ALL {
         let target = Target::from(platform);
         if !decl.bakes_for(target) {
             continue;
         }
         let source = resolve_source(assets_root, platform, &decl.file)?;
-        let blob = crate::bake_model(&source, &decl.options_for(platform, name))?;
+        let opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
+        let blob = crate::bake_model(&source, &opts)?;
         let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("models/{name}: {e:?}"))?;
         let textures = Textures::load(assets_root, manifest, platform);
-        for d in drawn(mesh, &ModelParams::DEFAULT, &[], None) {
+        for d in textures.drawn(mesh, &ModelParams::DEFAULT, &[], None, &[]) {
             let Some((texture, size)) = textures.get(d.texture) else {
                 continue;
             };
@@ -598,6 +783,8 @@ pub struct Surface {
     pub use_: Use,
     pub texture: String,
     pub size: (u32, u32),
+    /// The palette (`surfaces/<name>`) a [`Use::Entry`] is a surface of.
+    pub palette: Option<String>,
     pub spread: Spread,
     pub target: Option<f32>,
     pub verdict: Option<Verdict>,
@@ -614,16 +801,20 @@ pub struct Surface {
 }
 
 /// The extent of `d`'s texture coordinates, in repeats.
-fn tiles(d: &Drawn) -> f32 {
+fn tiles(d: &Drawn, matrix: &Mat34) -> f32 {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for t in 0..d.mesh.index_count {
-        let uv = d.mesh.uv(d.mesh.index(t) as usize);
-        for (k, v) in [uv.x, uv.y].into_iter().enumerate() {
-            lo[k] = lo[k].min(v);
-            hi[k] = hi[k].max(v);
+    for t in 0..d.mesh.index_count / 3 {
+        let Some((_, uv, _)) = triangle_of(d, matrix, t) else {
+            continue;
+        };
+        for uv in uv {
+            for (k, v) in [uv.x, uv.y].into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
         }
     }
-    ((hi[0] - lo[0]).max(hi[1] - lo[1]) * d.uv_scale).max(0.0)
+    (hi[0] - lo[0]).max(hi[1] - lo[1]).max(0.0)
 }
 
 /// Every textured surface of a scene on one platform.
@@ -658,25 +849,62 @@ impl SceneSurfaces {
         out
     }
 
+    /// [`off_target`](Self::off_target) gathered by what one change would
+    /// fix: a model's submesh, its texture and on which side of the target
+    /// it falls. Worst group first, each group's worst surface first.
+    pub fn off_target_by_model(&self) -> Vec<Vec<&Surface>> {
+        let mut at = BTreeMap::new();
+        let mut out: Vec<Vec<&Surface>> = Vec::new();
+        for s in self.off_target() {
+            let over = s.verdict == Some(Verdict::Over);
+            let key = (&s.model, s.submesh, s.use_, &s.texture, over);
+            let i = *at.entry(key).or_insert_with(|| {
+                out.push(Vec::new());
+                out.len() - 1
+            });
+            out[i].push(s);
+        }
+        out
+    }
+
     /// The first `limit` of [`off_target`](Self::off_target) with each one's
-    /// line and resizing help, as `scene check` and `scene budget` print
-    /// them. `periods` answers how often a texture's picture repeats within
-    /// itself ([`Periods`]); it is asked once per texture, and only for a
-    /// surface above its target.
+    /// line and resizing help. `periods` answers how often a texture's picture
+    /// repeats within itself ([`Periods`]); it is asked once per texture, and
+    /// only for a surface above its target.
     pub fn report_lines(&self, limit: usize, periods: &dyn Fn(&str) -> (u32, u32)) -> Vec<String> {
+        let some = self.off_target().into_iter().take(limit);
+        self.lines(some.map(|s| (s, 1)), periods)
+    }
+
+    /// The first `limit` of [`off_target_by_model`](Self::off_target_by_model),
+    /// one line each, as `scene check` and `scene budget` print them: the
+    /// worst surface's [line](Self::report_lines), and how many it stands for.
+    pub fn model_lines(&self, limit: usize, periods: &dyn Fn(&str) -> (u32, u32)) -> Vec<String> {
+        let groups = self.off_target_by_model().into_iter().take(limit);
+        self.lines(groups.map(|g| (g[0], g.len())), periods)
+    }
+
+    fn lines<'s>(
+        &'s self,
+        surfaces: impl Iterator<Item = (&'s Surface, usize)>,
+        periods: &dyn Fn(&str) -> (u32, u32),
+    ) -> Vec<String> {
         let mut asked = BTreeMap::<&str, (u32, u32)>::new();
-        self.off_target()
-            .into_iter()
-            .take(limit)
-            .map(|s| {
+        surfaces
+            .map(|(s, n)| {
                 let p = match s.verdict {
-                    Some(Verdict::Over) => *asked
+                    // (A palette's surface is not cut down on its own.)
+                    Some(Verdict::Over) if s.palette.is_none() => *asked
                         .entry(s.texture.as_str())
                         .or_insert_with(|| periods(&s.texture)),
                     _ => (1, 1),
                 };
                 let help = s.advice(p, self.tolerance, self.max_texture);
-                format!("{}; {help}", s.describe(self.tolerance))
+                let line = format!("{}; {help}", s.describe(self.tolerance));
+                match n {
+                    1 => line,
+                    n => format!("{line} (the worst of {n} surfaces)"),
+                }
             })
             .collect()
     }
@@ -725,8 +953,9 @@ struct Measured {
     spread: Spread,
     tiles: f32,
     /// Each triangle's texels per meter along its sparser axis (0 when it
-    /// has none).
-    along: Vec<f32>,
+    /// has none) and its share ([`triangle_of`]; 0 when none of it is the
+    /// surface's).
+    along: Vec<(f32, f32)>,
 }
 
 fn measure_spread(d: &Drawn, matrix: &Mat34, size: (u32, u32)) -> Option<Measured> {
@@ -737,13 +966,15 @@ fn measure_spread(d: &Drawn, matrix: &Mat34, size: (u32, u32)) -> Option<Measure
     let spread = spread(d, &linear, size)?;
     let along = (0..d.mesh.index_count / 3)
         .map(|t| {
-            let (world, uv) = triangle_of(d, &linear, t);
-            texel_density::triangle(world, uv, size).map_or(0.0, |m| m.along_u.min(m.along_v))
+            triangle_of(d, &linear, t).map_or((0.0, 0.0), |(world, uv, share)| {
+                let m = texel_density::triangle(world, uv, size);
+                (m.map_or(0.0, |m| m.along_u.min(m.along_v)), share)
+            })
         })
         .collect();
     Some(Measured {
         spread,
-        tiles: tiles(d),
+        tiles: tiles(d, &linear),
         along,
     })
 }
@@ -803,7 +1034,14 @@ fn measure<'m>(
         };
         let m = item.matrix.m;
         let linear: [u32; 9] = std::array::from_fn(|i| m[i / 3][i % 3].to_bits());
-        for d in drawn(mesh, &item.params, &item.surfaces, None) {
+        let layers = item.surface.and_then(|s| s.layers);
+        for d in textures.drawn(
+            mesh,
+            &item.params,
+            &item.surfaces,
+            layers.as_ref(),
+            &item.sets,
+        ) {
             let Some((texture, size)) = textures.get(d.texture) else {
                 continue;
             };
@@ -830,12 +1068,14 @@ fn measure<'m>(
             let mut area = vec![0.0f32; seeing.len()];
             let mut px_per_texel = 0.0f32;
             if !seeing.is_empty() {
-                for (t, &along) in own.along.iter().enumerate() {
-                    let (world, _) = triangle_of(&d, &item.matrix, t);
+                for (t, &(along, share)) in own.along.iter().enumerate() {
+                    let Some((world, _, _)) = triangle_of(&d, &item.matrix, t) else {
+                        continue;
+                    };
                     for (&v, sum) in seeing.iter().zip(&mut area) {
                         let v = &views[v];
                         if let Some((px, depth)) = v.cover(world, d.double_sided) {
-                            *sum += px;
+                            *sum += px * share;
                             if along > 0.0 {
                                 px_per_texel = px_per_texel.max(v.focal / depth / along);
                             }
@@ -853,6 +1093,10 @@ fn measure<'m>(
                 use_: d.use_,
                 texture: texture.to_string(),
                 size,
+                palette: d
+                    .entry
+                    .and_then(|_| textures.palette_of(&d.mesh))
+                    .map(str::to_string),
                 spread: own.spread,
                 target,
                 verdict: target.map(|t| texel_density::verdict(own.spread.median, t, tolerance)),
@@ -869,8 +1113,9 @@ impl Surface {
     /// `crate (models/crate submesh 0, base sprites/planks 32x32): 16 px/m,
     /// target 64 (±25 %), under, 1234 px on screen`.
     pub fn describe(&self, tolerance: f32) -> String {
+        let of = (self.palette.as_ref()).map_or_else(String::new, |p| format!(" of {p}"));
         format!(
-            "{} ({} submesh {}, {} {} {}x{}): {:.0} px/m, target {:.0} (±{:.0} %), {}, \
+            "{} ({} submesh {}, {}{of} {} {}x{}): {:.0} px/m, target {:.0} (±{:.0} %), {}, \
              {:.0} px on screen, overdraw included",
             self.entity,
             self.model,
@@ -898,6 +1143,11 @@ impl Surface {
         let (w, h) = self.size;
         let px = self.spread.median;
         let tiles = self.tiles > 1.05;
+        if let Some(palette) = &self.palette
+            && px > 0.0
+        {
+            return self.surface_advice(palette, target, tolerance, max_texture);
+        }
         match texel_density::verdict(px, target, tolerance) {
             Verdict::Ok => String::new(),
             Verdict::Over => {
@@ -948,6 +1198,50 @@ impl Surface {
                         "it needs {bw}x{bh}, past max_texture {limit}: split it over more \
                          textures, or give the model its own texel_density"
                     ),
+                }
+            }
+        }
+    }
+}
+
+impl Surface {
+    /// [`advice`](Self::advice) for a palette's surface: its textures have
+    /// the size of every other, and its `uv_scale` is its own.
+    fn surface_advice(
+        &self,
+        palette: &str,
+        target: f32,
+        tolerance: f32,
+        max_texture: Option<u32>,
+    ) -> String {
+        let px = self.spread.median;
+        match texel_density::verdict(px, target, tolerance) {
+            Verdict::Ok => String::new(),
+            Verdict::Over => {
+                let mut out = format!("lower its `uv_scale` {:.1} times", px / target);
+                if let Some(((w, h), got)) = smaller_size(self.size, px, target) {
+                    out.push_str(&format!(
+                        ", or make every texture of {palette} {w}x{h} ({got:.0} px/m here)"
+                    ));
+                }
+                out
+            }
+            Verdict::Under => {
+                let raise = format!(
+                    "raise its `uv_scale` {:.1} times (no new memory)",
+                    target / px
+                );
+                let mut bigger = 2u32;
+                while px * (bigger as f32) < target * (1.0 - tolerance) && bigger < 1 << 16 {
+                    bigger *= 2;
+                }
+                let (w, h) = (
+                    self.size.0.saturating_mul(bigger),
+                    self.size.1.saturating_mul(bigger),
+                );
+                match max_texture.filter(|&limit| w.max(h) > limit) {
+                    Some(_) => raise,
+                    None => format!("{raise}, or make every texture of {palette} {w}x{h}"),
                 }
             }
         }
@@ -1005,13 +1299,15 @@ impl ProjectArt {
     /// A model that fails to bake is left out: the bake reports it.
     pub fn load(assets_root: &Path, manifest: &Manifest, target: Target) -> ProjectArt {
         let platform = Platform::of(target);
+        let palettes = crate::palette::PaletteMemo::default();
         let models = manifest
             .models
             .iter()
             .filter(|(_, d)| d.bakes_for(target))
             .filter_map(|(name, d)| {
                 let source = resolve_source(assets_root, platform, &d.file).ok()?;
-                let blob = crate::bake_model(&source, &d.options_for(platform, name)).ok()?;
+                let opts = manifest.model_options(assets_root, platform, name, d, &palettes);
+                let blob = crate::bake_model(&source, &opts.ok()?).ok()?;
                 Some((trino_core::asset_id(&format!("models/{name}")), blob))
             })
             .collect();
@@ -1090,7 +1386,8 @@ pub struct Oversize {
 }
 
 /// A texture on 3D surfaces whose top mip level no camera of the scenes
-/// samples: it could be smaller.
+/// samples: it could be smaller. A palette's surfaces are one here, by the
+/// palette's name: its textures have one size.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unseen {
     pub platform: Platform,
@@ -1191,7 +1488,8 @@ pub fn art_report(
                     if !s.use_.judged() {
                         continue;
                     }
-                    let c = closest.entry(s.texture).or_insert((s.size, 0.0));
+                    let name = s.palette.unwrap_or(s.texture);
+                    let c = closest.entry(name).or_insert((s.size, 0.0));
                     c.1 = c.1.max(s.px_per_texel);
                 }
             }

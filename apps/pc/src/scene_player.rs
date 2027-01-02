@@ -16,13 +16,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use trino_asset_pipeline::Manifest;
-use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
+use trino_asset_pipeline::products::{self, DirMeshes, MeshSource, Products, Request, Stages};
 
 use trino_asset_pipeline::model::ModelFacts;
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
+use trino_core::foliage::{Foliage, FoliageView};
+use trino_core::quality::QualitySettings;
 use trino_core::{
-    Button, Camera3, CellGroups, Color, GroupId, InputState, ModelId, Renderer, SpriteId,
-    SpriteParams, Vec2, Vec3,
+    Button, Camera3, CellGroups, Color, GroupId, InputState, LinearPasses, ModelId,
+    PrecompileRequest, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -57,6 +59,12 @@ pub struct ScenePlayer {
     /// does not have yet.
     products: Option<Products>,
     uploads: Vec<(ModelId, Vec<u8>)>,
+    /// Painted masks (`TPNM`) the renderer is to register with them.
+    masks: Vec<(u32, Vec<u8>)>,
+    /// The masks the scene as it was made last has, and those it no longer
+    /// has, for the renderer to let go.
+    registered: Vec<u32>,
+    gone: Vec<u32>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -76,6 +84,8 @@ pub struct ScenePlayer {
     select: bool,
     /// The quality's, over each effect's cap.
     particle_scale: f32,
+    /// The quality preset's plant density and LOD bias.
+    quality: QualitySettings,
     groups: SceneGroups,
     doors: Doors,
 }
@@ -151,6 +161,7 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     let folders = [
         "prefabs",
         "assets/materials",
+        "assets/surfaces",
         "assets/anim",
         "assets/foliage",
         "paint",
@@ -241,13 +252,19 @@ fn load_library(root: &Path, facts: &ModelFacts) -> Library {
 }
 
 impl ScenePlayer {
-    /// The scene at `path`, of the project in the working folder.
+    /// The scene at `path`, of the project in the working folder. What its
+    /// environment fields ask for is made from the bake: call
+    /// [`make_products`](Self::make_products) once the assets are baked.
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        Self::load_in(Path::new(""), path)
+        Self::load_with(Path::new(""), path, &read)
     }
 
+    /// A scene of a project already baked.
+    #[cfg(test)]
     fn load_in(root: &Path, path: PathBuf) -> Result<Self, String> {
-        Self::load_with(root, path, &read)
+        let mut player = Self::load_with(root, path, &read)?;
+        player.make_products();
+        Ok(player)
     }
 
     fn load_with(root: &Path, path: PathBuf, read: Read) -> Result<Self, String> {
@@ -275,7 +292,7 @@ impl ScenePlayer {
             c.eye[2] - c.target[2],
         );
         let dist = d.dot(d).sqrt().max(1.0);
-        let mut player = ScenePlayer {
+        let player = ScenePlayer {
             root: root.to_path_buf(),
             files,
             path,
@@ -299,6 +316,9 @@ impl ScenePlayer {
             reported: Vec::new(),
             products: None,
             uploads: Vec::new(),
+            masks: Vec::new(),
+            registered: Vec::new(),
+            gone: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -308,16 +328,26 @@ impl ScenePlayer {
             through: None,
             select: false,
             particle_scale: 1.0,
+            quality: QualitySettings::HIGH,
             groups: SceneGroups::default(),
             doors: Doors::default(),
         };
         player.report();
-        player.make_products();
         Ok(player)
     }
 
-    /// Make what the scene's environment fields ask for, from the PC bake.
-    fn make_products(&mut self) {
+    /// Make what the scene's environment fields ask for, from the PC bake:
+    /// after every bake, the first of a project included.
+    pub fn make_products(&mut self) {
+        self.masks = Vec::new();
+        self.build_products();
+        let now: Vec<u32> = self.masks.iter().map(|m| m.0).collect();
+        self.gone.append(&mut self.registered);
+        self.gone.retain(|id| !now.contains(id));
+        self.registered = now;
+    }
+
+    fn build_products(&mut self) {
         self.products = None;
         let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
         if !products::wanted(&resolved) {
@@ -348,12 +378,74 @@ impl ScenePlayer {
             eprintln!("scene: {}", p.message);
         }
         self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.masks = (made.blobs.iter())
+            .filter(|b| b.format == "TPNM")
+            .map(|b| (b.id, b.bytes.clone()))
+            .collect();
+        // The plants of its foliage are drawn by no item: their meshes too.
+        let plants: std::collections::BTreeSet<u32> = made
+            .blobs
+            .iter()
+            .filter(|b| b.format == "TFOL")
+            .filter_map(|b| Foliage::parse(&b.bytes).ok())
+            .flat_map(|f| f.models().map(|m| m.0).collect::<Vec<_>>())
+            .collect();
+        for name in manifest.models.keys() {
+            let logical = format!("models/{name}");
+            let id = trino_core::asset_id(&logical);
+            if plants.contains(&id)
+                && let Some(tmdl) = meshes.tmdl(&logical)
+            {
+                self.uploads.push((ModelId(id), tmdl.into_owned()));
+            }
+        }
         self.products = made.problems.is_empty().then_some(made);
     }
 
     /// The meshes the renderer is to register before the next frame.
+    /// What this level's frames draw with, to ask `Renderer::precompile` for
+    /// when its load starts (a recap holds for it,
+    /// `StoryPlayer::set_hold`). Plain `EVERYTHING` leaves the linear tier
+    /// and the post stack's 32 bits to the first frame that needs them.
+    pub fn precompile_request(&self) -> PrecompileRequest {
+        let env = &self.scene.environment;
+        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
+        if let Some(light) = env.core_linear_light() {
+            request = request.with_linear(LinearPasses::of(&light));
+        }
+        if let Some(blend) = env.core_linear_blend() {
+            request = request.with_linear_blend(blend);
+        }
+        // (One map, or a scene without shadows, draws no cascades' passes.)
+        if env.shadows.as_ref().is_some_and(|s| s.cascades != 1) {
+            request = request.with_cascades();
+        }
+        if let Some(post) = env.core_post() {
+            request = request.with_precision(post.precision);
+        }
+        request
+    }
+
+    /// Ask `r` to build what this level draws with, as its load starts. Its
+    /// surfaces are shown first: a renderer builds the parallax march for a
+    /// level that has one, and would learn it in the first frame that draws it.
+    pub fn warm_up(&self, r: &mut dyn Renderer) -> trino_core::PrecompileStatus {
+        resolve_for(&self.scene, &self.lib, 0.0, self.platform).name_surfaces(r);
+        r.precompile(&self.precompile_request())
+    }
+
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
+    }
+
+    /// The painted masks no item draws any more.
+    pub fn take_gone_masks(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.gone)
+    }
+
+    /// The painted masks the renderer is to register before the next frame.
+    pub fn take_masks(&mut self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.masks)
     }
 
     pub fn title(&self) -> String {
@@ -452,6 +544,7 @@ impl ScenePlayer {
             Target::N64 | Target::N3ds => 1.0,
             _ => platform.quality().particle_scale,
         };
+        self.quality = platform.quality();
         self.access_data.get(platform);
     }
 
@@ -511,6 +604,7 @@ impl ScenePlayer {
         // Stereo 3D (the 3DS profile's preview, TRINO_STEREO): before any
         // top-screen draw.
         r.set_stereo(env.core_stereo().as_ref());
+        r.set_wind(self.time, env.core_wind().as_ref());
         let cp = self.pitch.cos();
         let camera = Camera3 {
             eye: self.target
@@ -521,9 +615,11 @@ impl ScenePlayer {
             ..Camera3::DEFAULT
         };
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
-        if let Some(made) = &self.products {
-            products::apply(&mut resolved, made);
-        }
+        // What each item draws over its model (issue #372).
+        let masks = match &self.products {
+            Some(made) => products::apply_with_masks(&mut resolved, made),
+            None => Vec::new(),
+        };
         // Through one of the scene's own cameras (issue #339).
         if self
             .through
@@ -600,11 +696,11 @@ impl ScenePlayer {
         let fades = r.set_lod_fade(None);
         let fresh = trino_core::LodState::NEW;
         self.levels.resize(resolved.items.len(), fresh);
-        for (i, (item, level)) in resolved.items.iter().zip(&mut self.levels).enumerate() {
+        for (index, (item, level)) in resolved.items.iter().zip(&mut self.levels).enumerate() {
             // A doorway's `stand_in` shows while its door is covered.
             let covered = || {
                 let mut doors = resolved.doors.iter().zip(&self.doors.played);
-                doors.any(|(d, p)| d.item as usize == i && p.door.covered())
+                doors.any(|(d, p)| d.item as usize == index && p.door.covered())
             };
             let open_leaf = resolved
                 .leaf_of(item)
@@ -623,9 +719,23 @@ impl ScenePlayer {
             let access =
                 trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
             let params = item.params_for(&access);
+            // (The mask has a part for each mesh the item draws, its levels of
+            // detail too.)
+            r.set_draw_mask(masks.get(index).copied().flatten());
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
+            r.set_draw_mask(None);
             if let Some(g) = &item.glow {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
+            }
+        }
+        // The scene's plants (issue #374).
+        let plants = FoliageView::with_quality(camera.eye, &self.quality);
+        let seen = resolved.plants_seen(visible);
+        for blob in self.products.iter().filter(|_| seen).flat_map(|p| &p.blobs) {
+            if blob.format == "TFOL"
+                && let Ok(foliage) = Foliage::parse(&blob.bytes)
+            {
+                foliage.draw(r, &plants);
             }
         }
         // The entities' effects (issue #339), after what they stand in.
@@ -728,6 +838,9 @@ mod tests {
         models: usize,
         billboards: Vec<f32>,
         lamps: Vec<LocalLight>,
+        /// The painted mask set now, and the one each model was drawn with.
+        mask: Option<u32>,
+        masks: Vec<Option<u32>>,
     }
 
     impl Default for Seen {
@@ -739,6 +852,8 @@ mod tests {
                 models: 0,
                 billboards: Vec::new(),
                 lamps: Vec::new(),
+                mask: None,
+                masks: Vec::new(),
             }
         }
     }
@@ -763,6 +878,10 @@ mod tests {
         fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
         fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
             self.models += 1;
+            self.masks.push(self.mask);
+        }
+        fn set_draw_mask(&mut self, mask: Option<u32>) {
+            self.mask = mask;
         }
         fn draw_billboard(&mut self, _: SpriteId, _: Vec3, p: &trino_core::BillboardParams) {
             self.billboards.push(p.size.x);
@@ -869,6 +988,105 @@ mod tests {
             let own = flying(console, 0.25);
             assert!(own > least, "{own} on {console:?}");
         }
+    }
+
+    /// A painted instance's mask (issue #372) reaches the renderer from the
+    /// player, and the same ones from the scene's bake.
+    #[test]
+    fn a_painted_instance_is_drawn_with_its_mask_by_the_player_and_the_bake() {
+        use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, fill};
+        use trino_asset_pipeline::products::MeshSource;
+        use trino_core::Mat34;
+        use trino_core::scene::{BakedScene, NodeAccess, NodeView};
+
+        let root = project("paint");
+        write(
+            &root,
+            "assets/shared/box.prim.ron",
+            "(shape: Box(size: (1.0, 1.0, 1.0)), color: (220, 210, 200, 255), pivot: Bottom)",
+        );
+        write(
+            &root,
+            "assets/manifest.toml",
+            "version = 1\n\n[models.box]\nfile = \"box.prim.ron\"\n",
+        );
+        let entity = |name: &str, x: f32, art: &str| {
+            format!(
+                "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                 scale: (1.0, 1.0, 1.0)), model: Some((path: \"models/box\")), {art}), "
+            )
+        };
+        let text = format!(
+            "(version: 18, name: \"s\", entities: [{}{}{}])",
+            entity("plain", -2.0, ""),
+            entity("painted", 0.0, "paint: Some(\"paint/s/painted\")"),
+            entity("risen", 2.0, "auto_masks: [Wet(below: 2.0)]"),
+        );
+        write(&root, "s.scene.ron", &text);
+        // A project's first run: the scene is read before anything is baked.
+        let mut player = ScenePlayer::load_with(&root, root.join("s.scene.ron"), &read).unwrap();
+        let out = root.join("target/assets/pc");
+        trino_asset_pipeline::bake_all(
+            &root.join("assets"),
+            trino_asset_pipeline::Platform::Pc,
+            &out,
+        )
+        .unwrap();
+        let meshes = DirMeshes::read(&out, &root).unwrap();
+        let mesh = PaintMesh::from_tmdl(&meshes.tmdl("models/box").unwrap()).unwrap();
+        let mut paint = Paint::new(&mesh);
+        let texel = Texel {
+            value: 255,
+            cover: 255,
+        };
+        assert!(fill(&mut paint, &mesh, Channel::Dirt, texel, None) > 0);
+        std::fs::create_dir_all(root.join("paint/s")).unwrap();
+        std::fs::write(root.join("paint/s/painted.tpnt"), paint.write()).unwrap();
+
+        // The PC's own look: a simulated console draws painted model copies.
+        player.platform = Target::Pc;
+        player.make_products();
+        let mut seen = Seen::default();
+        frame(&mut player, &mut seen, false);
+        let registered: Vec<u32> = player.take_masks().iter().map(|(id, _)| *id).collect();
+        assert_eq!(registered.len(), 2);
+        let count = |masks: &[Option<u32>]| {
+            let mut of: Vec<Option<u32>> = masks.to_vec();
+            of.sort();
+            of
+        };
+        let played = count(&seen.masks);
+        assert_eq!(played.len(), 3);
+        assert_eq!(played[0], None, "the plain box");
+        for mask in &played[1..] {
+            assert!(registered.contains(&mask.unwrap()), "{played:?}");
+        }
+
+        let manifest = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+        let lib = trino_scene::Library::default();
+        let req = Request {
+            scene: "s",
+            target: Target::Pc,
+            lib: &lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        let (tscn, _) = products::bake_scene(&root, "s.scene.ron", &req, None).unwrap();
+        let baked = BakedScene::parse(Box::leak(tscn.into_boxed_slice())).unwrap();
+        let mut seen = Seen::default();
+        baked.draw(
+            &mut seen,
+            &NodeView {
+                root: &Mat34::IDENTITY,
+                time: 0.0,
+                eye: Vec3::ZERO,
+                visible: u64::MAX,
+                access: &NodeAccess::NONE,
+            },
+        );
+        assert_eq!(count(&seen.masks), played, "as the player draws");
     }
 
     /// The door of issue #377's house: shut, only the street is drawn; A opens
@@ -1294,6 +1512,7 @@ mod tests {
             "paint/a.tpnt",
             "kits/a.kit.ron",
             "assets/foliage/a.foliage.ron",
+            "assets/surfaces/town.palette.ron",
         ] {
             let before = stamp();
             let path = dir.path().join(file);
@@ -1361,6 +1580,8 @@ mod tests {
         let mut platform = PcPlatform::new(&Caps::PC);
         trino_runner_pc::upload_assets(&baked, &mut r, &mut audio, &mut platform, None).unwrap();
         let mut groups = trino_runner_pc::GroupLoader::new(&baked, &r, &mut platform);
+        // Frames are counted here: a load waits for its thread.
+        groups.set_budget(std::time::Duration::MAX);
         let mut p = ScenePlayer::load_in(&root, root.join("scenes/rooms.scene.ron")).unwrap();
 
         let (level, room) = (GroupId::from_name("level"), GroupId::from_name("room"));
@@ -1385,5 +1606,358 @@ mod tests {
         assert_eq!(platform.group_state(level), LoadState::Unloaded);
         assert_eq!(platform.group_state(room), LoadState::Ready);
         assert_eq!(r.stats().not_loaded, 1, "the crate's group is gone");
+    }
+
+    /// A level's load, frame by frame, as the host's loop runs it: the street
+    /// of issue #361 at the PC's 8 ms of loading a frame, alone or under a
+    /// recap (issue #380). Each frame waits for the GPU, so uploads count.
+    struct Street {
+        /// Every frame's time from the one the street is asked in.
+        frames: Vec<std::time::Duration>,
+        /// Frames until the street's group was ready, and until the story
+        /// (or nothing) let the scene show.
+        ready: usize,
+        drawn: usize,
+        /// The run's first 3D frame, and its last: a steady one.
+        first: Option<Cost>,
+        last: Cost,
+    }
+
+    /// A 3D frame: its CPU side, the wait for the GPU, and what the renderer
+    /// says of it.
+    #[derive(Clone, Copy, Default)]
+    struct Cost {
+        cpu: std::time::Duration,
+        gpu: std::time::Duration,
+        times: trino_platform_pc::renderer::PcFrameTimes,
+    }
+
+    impl std::fmt::Display for Cost {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let t = self.times;
+            write!(
+                f,
+                "CPU {:.1} ms, GPU wait {:.1} ms; pipes={} tnl={} batch={} submit={} us, \
+                 mesh uploads {} ({} KB, {} us), shadow maps {}, casters {} KB",
+                self.cpu.as_secs_f64() * 1e3,
+                self.gpu.as_secs_f64() * 1e3,
+                t.pipelines,
+                t.tnl_us,
+                t.batch_us,
+                t.submit_us,
+                t.mesh_uploads,
+                t.mesh_upload_bytes / 1024,
+                t.mesh_upload_us,
+                t.shadow_maps,
+                t.caster_bytes / 1024,
+            )
+        }
+    }
+
+    /// One frame of the level, and what it cost.
+    fn level_frame(p: &mut ScenePlayer, r: &mut PcRenderer, out: &mut Street) {
+        let from = std::time::Instant::now();
+        p.update(&InputState::default(), DT);
+        for (id, tmdl) in p.take_uploads() {
+            r.upload_mesh(id, tmdl);
+        }
+        p.render(r);
+        let cpu = from.elapsed();
+        let from = std::time::Instant::now();
+        r.wait_gpu();
+        out.last = Cost {
+            cpu,
+            gpu: from.elapsed(),
+            times: r.frame_times(),
+        };
+        out.first.get_or_insert(out.last);
+    }
+
+    /// `drawn_under`: the level is drawn once under the recap's last panel.
+    fn old_street(recap: bool, drawn_under: bool, baked: &Path) -> Option<Street> {
+        use trino_core::Platform as _;
+        use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer};
+        use trino_core::{AccessSettings, GroupId, LangId, LoadState};
+        use trino_platform_pc::{PcAudio, PcPlatform};
+
+        struct NoText;
+        impl trino_core::ui::UiStrings for NoText {
+            fn get(&self, _: &str) -> Option<&str> {
+                None
+            }
+        }
+
+        let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).ok()?;
+        let mut audio = PcAudio::new_offline(48_000);
+        let mut platform = PcPlatform::new(&Caps::PC);
+        trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
+        // The boot's warm-up, as a host asks it (in the background: a blocking
+        // one holds the frame a level's first maps arrive in), over before the
+        // level is.
+        r.precompile(&PrecompileRequest::EVERYTHING);
+        while !r.precompile_status().is_done() {
+            r.begin_frame(Color::BLACK);
+            r.end_frame();
+            r.wait_gpu();
+        }
+        let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
+        let mut p =
+            ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
+        // The PC's own picture: this test starts no console's look.
+        p.platform = Target::Pc;
+        let mut blob = StoryBlob::new("lamplighter");
+        let mut player = StoryPlayer::new();
+        let street = GroupId::from_name("old_street");
+        let idle = |r: &mut PcRenderer| {
+            r.begin_frame(Color::BLACK);
+            r.end_frame();
+            r.wait_gpu();
+        };
+        for _ in 0..30 {
+            idle(&mut r);
+        }
+        if recap {
+            player.start(Some(street));
+            p.warm_up(&mut r);
+        }
+        let mut out = Street {
+            frames: Vec::new(),
+            ready: 0,
+            drawn: 0,
+            first: None,
+            last: Cost::default(),
+        };
+        let mut after = 0;
+        let mut warmed = !drawn_under;
+        while after < 60 {
+            let from = std::time::Instant::now();
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            if recap && !player.is_done() {
+                let story = blob.get(&platform).expect("the demo story");
+                let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
+                let buttons = StoryButtons::default();
+                let building = !r.precompile_status().is_done();
+                player.set_hold(building);
+                player.update(story, &mut platform, &mut audio, buttons, &env, DT);
+                // The level's first frame is drawn once under the recap, as a
+                // game does before its panel: the cut to it is a steady frame.
+                if !warmed && !building && platform.group_state(street) == LoadState::Ready {
+                    warmed = true;
+                    level_frame(&mut p, &mut r, &mut out);
+                    assert_eq!(r.stats().not_loaded, 0);
+                }
+                r.begin_frame(Color::BLACK);
+                player.draw(&mut r, story, &env);
+                r.end_frame();
+            } else {
+                level_frame(&mut p, &mut r, &mut out);
+                if platform.group_state(street) == LoadState::Ready {
+                    if after == 0 {
+                        out.drawn = out.frames.len();
+                        assert_eq!(r.stats().not_loaded, 0);
+                    }
+                    after += 1;
+                }
+            }
+            r.wait_gpu();
+            out.frames.push(from.elapsed());
+            if out.ready == 0 && platform.group_state(street) == LoadState::Ready {
+                out.ready = out.frames.len();
+            }
+            assert!(out.frames.len() < 3600, "the street never showed");
+        }
+        Some(out)
+    }
+
+    /// A measurement, so not run with the others, and it holds no frame to a
+    /// time: `cargo test --release -p trino-app-pc recap -- --ignored
+    /// --nocapture` (`TRINO_RECAP_BAKED=1` times over the last run's bake).
+    #[test]
+    #[ignore = "bakes the engine's whole asset set, and times frames"]
+    fn the_recap_covers_the_old_street_load() {
+        let baked = repo().join("target/test-projects/recap-old-street");
+        if std::env::var_os("TRINO_RECAP_BAKED").is_none() {
+            trino_asset_pipeline::bake_all(
+                &repo().join("assets"),
+                trino_asset_pipeline::Platform::Pc,
+                &baked,
+            )
+            .unwrap();
+        }
+        let ms = |t: &[std::time::Duration]| t.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1e3);
+        let runs = [(false, false), (true, false), (true, true)];
+        for (recap, drawn_under) in runs.into_iter().chain(runs) {
+            let s = old_street(recap, drawn_under, &baked).expect("a GPU");
+            let first = s.first.expect("a 3D frame");
+            if recap {
+                // The request covers the level: nothing is left to its frame.
+                assert_eq!(
+                    first.times.pipelines, 0,
+                    "pipelines built in the first 3D frame"
+                );
+            }
+            println!("first 3D frame: {first}");
+            println!("a steady frame: {}", s.last);
+            println!(
+                "old_street {}: ready after {} frames, longest of them {:.1} ms; longest \
+                 from there to the scene {:.1} ms; first frame drawing it {:.1} ms (frame {}), \
+                 longest of the 59 after {:.1} ms",
+                match (recap, drawn_under) {
+                    (false, _) => "alone",
+                    (true, false) => "under the recap",
+                    (true, true) => "under the recap, drawn once under it",
+                },
+                s.ready,
+                ms(&s.frames[..s.ready.min(s.drawn)]),
+                ms(&s.frames[s.ready.min(s.drawn)..s.drawn]),
+                ms(&s.frames[s.drawn..=s.drawn]),
+                s.drawn,
+                ms(&s.frames[s.drawn + 1..]),
+            );
+        }
+    }
+
+    /// Issue #380 over a group a running level loads: the street stands, then
+    /// what only house A's room draws (`old_street_room`) is loaded, under the
+    /// recap or not, and the camera cuts inside.
+    fn old_street_room(recap: bool, baked: &Path) -> Option<()> {
+        use trino_core::Platform as _;
+        use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer};
+        use trino_core::{AccessSettings, GroupId, LangId, LoadState};
+        use trino_platform_pc::{PcAudio, PcPlatform};
+
+        struct NoText;
+        impl trino_core::ui::UiStrings for NoText {
+            fn get(&self, _: &str) -> Option<&str> {
+                None
+            }
+        }
+
+        let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).ok()?;
+        let mut audio = PcAudio::new_offline(48_000);
+        let mut platform = PcPlatform::new(&Caps::PC);
+        trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
+        r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+        let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
+        let mut p =
+            ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
+        p.platform = Target::Pc;
+        r.precompile(&p.precompile_request().blocking());
+        let mut blob = StoryBlob::new("lamplighter");
+        let mut player = StoryPlayer::new();
+        let street = GroupId::from_name("old_street");
+        let room = GroupId::from_name("old_street_room");
+        let mut out = Street {
+            frames: Vec::new(),
+            ready: 0,
+            drawn: 0,
+            first: None,
+            last: Cost::default(),
+        };
+        // The street, from its camera, until it stands and is steady.
+        p.through = Some(0);
+        let mut after = 0;
+        for n in 0.. {
+            assert!(n < 3600, "the street never loaded");
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            level_frame(&mut p, &mut r, &mut out);
+            if platform.group_state(street) == LoadState::Ready {
+                after += 1;
+                if after == 60 {
+                    break;
+                }
+            }
+        }
+        let street_steady = out.last;
+        assert_ne!(
+            platform.group_state(room),
+            LoadState::Ready,
+            "the room is loaded before it is asked"
+        );
+        platform.load_group(room);
+        if recap {
+            player.start(Some(room));
+        }
+        let (mut frames, mut ready, mut cut, mut first) = (Vec::new(), 0, None, None);
+        let mut after = 0;
+        while after < 60 {
+            let from = std::time::Instant::now();
+            p.stream_groups(&mut platform);
+            groups.pump(&mut r, &mut audio, &mut platform);
+            let loaded = platform.group_state(room) == LoadState::Ready;
+            if recap && !player.is_done() {
+                let story = blob.get(&platform).expect("the demo story");
+                let env = StoryEnv::new(&NoText, LangId::new("en-US"), AccessSettings::default());
+                player.update(
+                    story,
+                    &mut platform,
+                    &mut audio,
+                    StoryButtons::default(),
+                    &env,
+                    DT,
+                );
+                r.begin_frame(Color::BLACK);
+                player.draw(&mut r, story, &env);
+                r.end_frame();
+                r.wait_gpu();
+            } else {
+                // Inside, once the room is there.
+                p.through = Some(if loaded { 4 } else { 0 });
+                level_frame(&mut p, &mut r, &mut out);
+                if loaded {
+                    if after == 0 {
+                        cut = Some(frames.len());
+                        first = Some(out.last);
+                    }
+                    after += 1;
+                }
+            }
+            frames.push(from.elapsed());
+            if ready == 0 && loaded {
+                ready = frames.len();
+            }
+            assert!(frames.len() < 3600, "the room never showed");
+        }
+        let (cut, first) = (cut?, first?);
+        let ms = |d: &std::time::Duration| d.as_secs_f64() * 1e3;
+        let over: Vec<String> = frames[..=cut]
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| ms(d) > 16.7)
+            .map(|(i, d)| format!("{i}:{:.0}", ms(d)))
+            .collect();
+        println!("street steady: {street_steady}");
+        println!("first frame inside: {first}");
+        println!("inside steady: {}", out.last);
+        println!(
+            "old_street_room {}: ready after {ready} frames; cut at frame {cut}, {:.1} ms; \
+             {} frames over 16.7 ms up to the cut (frame:ms): {}",
+            if recap { "under the recap" } else { "alone" },
+            ms(&frames[cut]),
+            over.len(),
+            over.join(" "),
+        );
+        Some(())
+    }
+
+    /// `cargo test --release -p trino-app-pc recap -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "bakes the engine's whole asset set, and times frames"]
+    fn the_recap_covers_the_old_street_room_load() {
+        // (The same bake as the test above.)
+        let baked = repo().join("target/test-projects/recap-old-street");
+        if std::env::var_os("TRINO_RECAP_BAKED").is_none() {
+            trino_asset_pipeline::bake_if_stale(
+                &repo().join("assets"),
+                trino_asset_pipeline::Platform::Pc,
+                &baked,
+            )
+            .unwrap();
+        }
+        for recap in [false, true, true, false] {
+            old_street_room(recap, &baked).expect("a GPU");
+        }
     }
 }

@@ -522,9 +522,11 @@ pub fn leave_out_the_street(project: &Path) -> Result<(), String> {
             std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
     }
-    let scene = project.join("scenes/old-street.scene.ron");
-    if scene.is_file() {
-        std::fs::remove_file(&scene).map_err(|e| format!("{}: {e}", scene.display()))?;
+    for file in STREET_FILES {
+        let file = project.join(file);
+        if file.is_file() {
+            std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        }
     }
     Ok(())
 }
@@ -539,7 +541,17 @@ const STREET_DIRS: [&str; 6] = [
     "prefabs/old-street",
 ];
 
-/// A manifest's text without the old street's group, models and sprites.
+/// Its single files: the scenes (the street, and the walk's colliders), its
+/// kit and its lawn's rules.
+const STREET_FILES: [&str; 4] = [
+    "scenes/old-street.scene.ron",
+    "scenes/walk-street.scene.ron",
+    "kits/old_street.kit.ron",
+    "assets/foliage/street.foliage.ron",
+];
+
+/// A manifest's text without the old street's groups, models, sprites, scene
+/// and `[art]` (the street's pixels per meter, held to its group alone).
 fn without_street(manifest: &str) -> String {
     let mut inside = false;
     manifest
@@ -548,11 +560,24 @@ fn without_street(manifest: &str) -> String {
             if line.starts_with("# ---- ") {
                 inside = line.starts_with("# ---- the old street");
             } else if line.starts_with('[') {
-                inside = ["[groups.old_street]", "[models.street_", "[sprites.street_"]
-                    .iter()
-                    .any(|own| line.starts_with(own));
+                inside = [
+                    "[art]",
+                    "[groups.old_street]",
+                    "[groups.old_street_room]",
+                    "[models.street_",
+                    "[sprites.street_",
+                    "[scenes.old-street]",
+                ]
+                .iter()
+                .any(|own| line.starts_with(own));
             }
             !inside
+        })
+        // What the street shares with the demos (a trim sheet) keeps its
+        // other groups.
+        .map(|line| {
+            line.replace(r#", "old_street"]"#, "]")
+                .replace(r#"["old_street", "#, "[")
         })
         .collect()
 }

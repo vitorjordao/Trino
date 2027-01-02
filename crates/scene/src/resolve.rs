@@ -225,6 +225,16 @@ impl DrawItem {
         Some(out)
     }
 
+    /// Whether its material, whole or a submesh's, blends layers by the
+    /// mesh's colors (`vertex_weights`): those colors are no look, so a painted
+    /// mask recolors nothing there on the PC and the Web.
+    pub fn colors_weigh_layers(&self) -> bool {
+        let weighs = |s: &Option<trino_core::Surface>| {
+            (s.as_ref().and_then(|s| s.layers.as_ref())).is_some_and(|l| l.vertex_weights)
+        };
+        weighs(&self.surface) || self.sets.iter().any(weighs)
+    }
+
     /// A doorway's `stand_in` model: the game draws it while the door is
     /// covered, not with the scene.
     pub fn stand_in(&self) -> bool {
@@ -315,6 +325,16 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// Whether `item` is a door's leaf or part of one.
+    pub fn of_a_leaf(&self, item: &DrawItem) -> bool {
+        let leaf = |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:"));
+        let holds = |i: &DrawItem| {
+            let rest = item.name.strip_prefix(i.name.as_str());
+            rest.is_some_and(|r| r.starts_with('/'))
+        };
+        leaf(item) || self.items.iter().any(|i| leaf(i) && holds(i))
+    }
+
     /// The entity warning `i` is about: its index path, `None` when it is
     /// the scene's own.
     pub fn warned(&self, i: usize) -> Option<&[usize]> {
@@ -412,6 +432,19 @@ impl Resolved {
         start..start + run(&self.items[start..], |i| i.owner.starts_with(path))
     }
 
+    /// Name every surface its items draw with to `r` ([`Renderer::surface`]),
+    /// before a warm-up: a renderer plans the pipelines of the kinds it has
+    /// seen (a parallax, a ground of layers).
+    ///
+    /// [`Renderer::surface`]: trino_core::Renderer::surface
+    pub fn name_surfaces(&self, r: &mut dyn trino_core::Renderer) {
+        for item in &self.items {
+            for set in item.surface.iter().chain(item.sets.iter().flatten()) {
+                r.surface(set);
+            }
+        }
+    }
+
     /// The surfaces blob and planar shadows land on
     /// (`Renderer::set_shadow_receivers`), in scene order.
     pub fn receivers(&self) -> Vec<ShadowPlane> {
@@ -476,6 +509,20 @@ impl Resolved {
             return u64::MAX;
         }
         self.cells().visible(camera, screen)
+    }
+
+    /// The exterior's cell (issue #377), if the scene has one.
+    pub fn exterior_cell(&self) -> Option<u8> {
+        let exterior = |v: VisVolume| v.flags().0 & VisFlags::EXTERIOR != 0;
+        let found = self.items.iter().find(|i| i.vis.is_some_and(exterior));
+        found.map(|i| i.cell)
+    }
+
+    /// Whether the scene's plants (issue #374) are drawn with the cells of
+    /// `visible` ([`visible_cells`](Self::visible_cells)): they grow outdoors
+    /// alone, so they are the exterior's.
+    pub fn plants_seen(&self, visible: u64) -> bool {
+        trino_core::vis::in_view(self.exterior_cell().unwrap_or(NO_CELL), visible)
     }
 
     /// Which of the [`doors`](Self::doors) `item` is a leaf of: its entity
@@ -580,7 +627,7 @@ struct Ctx<'a> {
     away: Vec<String>,
     /// What runs that follow the ground stand on (issue #370); `None` until
     /// the items that are the ground are known.
-    ground: Option<Vec<trino_core::physics::Solid>>,
+    ground: Option<crate::kit::scene::Ground>,
     /// A run asked for the ground.
     wants_ground: bool,
     /// The props problems so far and whose each is.
@@ -633,6 +680,8 @@ impl<'a> Ctx<'a> {
 struct Inherited {
     /// `static`.
     fixed: bool,
+    /// Under a door's leaf, or one.
+    leaf: bool,
     merge: MergeDef,
     /// Item index of the proxy's root above.
     proxy_root: Option<u32>,
@@ -643,9 +692,12 @@ struct Inherited {
 }
 
 impl Inherited {
-    /// With what `e`, drawn with `variant`, says of it.
+    /// With what `e`, drawn with `variant`, says of it. A door's leaf (a
+    /// `leaf:<portal>` tag) moves with its door, and what it holds with it:
+    /// none of it is `static`, whatever it or the house above says.
     fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
-        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.leaf |= e.tags.iter().any(|t| t.starts_with("leaf:"));
+        self.fixed = !self.leaf && e.fixed.unwrap_or(self.fixed);
         self.merge = variant
             .and_then(|v| v.merge)
             .or(e.merge)
@@ -680,7 +732,8 @@ fn art_of(
             problems.push(format!("{name}: `proxy` inside another proxy"));
         }
     }
-    if e.foliage.is_some() && ctx.cell != NO_CELL {
+    // (The exterior's cell is outdoors: plants belong there.)
+    if e.foliage.is_some() && ctx.cell != NO_CELL && ctx.exterior != Some(ctx.cell) {
         problems.push(format!("{name}: `foliage` under an interior cell"));
     }
     ctx.out.warnings.extend(problems);
@@ -716,6 +769,10 @@ fn art_of(
         foliage,
         proxy,
         proxy_root: ctx.art.proxy_root,
+        room: match &e.vis {
+            Some(crate::VisComponent::Cell { size, .. }) => ctx.art.proxy_root.map(|_| *size),
+            _ => None,
+        },
         run: ctx.art.run,
         kit: e.kit.clone(),
     };
@@ -813,7 +870,7 @@ pub fn resolve_without_into(
             walk(&mut all, items, &[]);
             items = std::mem::take(&mut all.out.items);
         }
-        let ground = crate::kit::scene::ground_solids(lib, &items);
+        let ground = crate::kit::scene::ground_of(lib, &items);
         ctx = fresh();
         ctx.ground = Some(ground);
         walk(&mut ctx, items, away);
@@ -831,6 +888,7 @@ pub fn resolve_without_into(
         }
     }
     link_props(&mut ctx);
+    static_referred(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
     {
@@ -842,6 +900,47 @@ pub fn resolve_without_into(
         ctx.out.warn_of(&owner);
     }
     *out = ctx.out;
+}
+
+/// A `static` model a prop refers to is refused (issue #378): what a game
+/// looks up it moves or hides (a door's leaf), and merged geometry stays
+/// where it was baked.
+fn static_referred(ctx: &mut Ctx) {
+    use crate::PropValue;
+    fn walk(fields: &[crate::PropField<u32>], out: &mut Vec<u32>) {
+        for f in fields {
+            match &f.value {
+                PropValue::Entity(n) => out.push(*n),
+                PropValue::Entities(v) => out.extend_from_slice(v),
+                PropValue::Struct(s) => walk(s, out),
+                PropValue::Structs(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+    }
+    let mut nodes = Vec::new();
+    for p in &ctx.out.props {
+        walk(&p.fields, &mut nodes);
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+    if nodes.is_empty() {
+        return;
+    }
+    let found: Vec<(String, Vec<usize>)> = (ctx.out.items.iter())
+        .filter(|i| i.exported())
+        .enumerate()
+        .filter(|(node, _)| nodes.binary_search(&(*node as u32)).is_ok())
+        .map(|(_, item)| item)
+        .filter(|i| i.model.is_some() && i.art.as_ref().is_some_and(|a| a.fixed))
+        .map(|i| (i.name.clone(), i.owner.clone()))
+        .collect();
+    for (name, owner) in found {
+        ctx.out.warnings.push(format!(
+            "{name}: `static` with a prop that refers to it: what a game looks up it moves or hides, as a door's part"
+        ));
+        ctx.out.warn_of(&owner);
+    }
 }
 
 /// What the scene's environment says, and nothing of its entities: nothing
@@ -1567,7 +1666,7 @@ fn visit(
                                 toon = def.toon_surface();
                             }
                         }
-                        surface = def.surface();
+                        surface = ctx.lib.material_surface(def);
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
@@ -1657,8 +1756,14 @@ fn visit(
                      model's, it is ignored on a submesh"
                 ));
             }
+            if def.order != 0 {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` sets order — order is a whole model's, it is \
+                     ignored on a submesh"
+                ));
+            }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
-            sets.push(def.surface().filter(|_| draws));
+            sets.push(ctx.lib.material_surface(def).filter(|_| draws));
         }
         if !m.materials.is_empty() {
             surface = None;
@@ -1750,6 +1855,41 @@ fn visit(
             };
         }
         params.palette = Some(palette);
+    }
+    // A palette's tints (issue #367): the file's, or the entity's over them.
+    // The consoles take them too, their meshes' color slots being the tint
+    // groups; all white is no palette at all, which costs them nothing.
+    if let Some(m) = model_c {
+        match ctx.lib.entity_palette(m) {
+            Some(file) if m.palette.is_empty() => {
+                let (colors, problems) = file.tinted(&m.palette_tint);
+                let problems = problems.into_iter().map(|p| format!("{name}: {p}"));
+                ctx.out.warnings.extend(problems);
+                if colors != [trino_core::Color::WHITE; 4] {
+                    params.palette = Some(colors);
+                }
+            }
+            Some(_) if !m.palette_tint.is_empty() => ctx.out.warnings.push(format!(
+                "{name}: palette and palette_tint both color the model: palette wins"
+            )),
+            None if !m.palette_tint.is_empty() => ctx.out.warnings.push(format!(
+                "{name}: palette_tint on a model without a surface palette (the manifest's \
+                 `palette`, or a material's `palette: (set: \"surfaces/<name>\")`) — ignored"
+            )),
+            _ => {}
+        }
+        for path in m.material.iter().chain(&m.materials) {
+            let def = ctx.lib.materials.get(path);
+            if let Some(def) = def
+                && let Some(used) = &def.palette
+                && ctx.lib.material_palette(def).is_none()
+            {
+                ctx.out.warnings.push(format!(
+                    "{name}: unknown palette `{}` (assets/{}.palette.ron)",
+                    used.set, used.set
+                ));
+            }
+        }
     }
     let outline = match (&e.outline, &model) {
         (Some(o), Some((_, path))) => {
@@ -2167,7 +2307,8 @@ fn place_run(
         ctx.wants_ground = true;
         return;
     }
-    let ground = ctx.ground.as_deref().unwrap_or_default();
+    let none = crate::kit::scene::Ground::default();
+    let ground = ctx.ground.as_ref().unwrap_or(&none);
     let expanded = match crate::kit::scene::run_pieces(ctx.lib, e, run, world, ground) {
         Ok(x) => x,
         Err(why) => {

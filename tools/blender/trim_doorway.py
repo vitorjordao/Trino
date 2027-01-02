@@ -182,7 +182,7 @@ CARVE = {"cornice": carve_cornice, "beam": carve_beam, "plank": carve_plank,
 
 # ---- the two materials ----
 
-def stone_color(name, x, y, v, part, groove, height):
+def stone_color(name, x, y, v, part, groove, height, pitting=0.30):
     base = np.array([0.80, 0.72, 0.59])
     tone = _hash(part, np.full_like(part, 7), 11)[..., None]
     warm = _hash(part, np.full_like(part, 9), 12)[..., None]
@@ -193,7 +193,7 @@ def stone_color(name, x, y, v, part, groove, height):
     c = c * (0.86 + 0.28 * big) * (0.90 + 0.20 * mid) * (0.94 + 0.12 * fine)
     # Pits and shell marks in the limestone, and grime where water stops.
     pits = smooth(0.74, 0.86, noise(x, y, 4, 4, 21) * 0.6 + noise(x, y, 8, 8, 22) * 0.4)[..., None]
-    c = c * (1 - 0.30 * pits)
+    c = c * (1 - pitting * pits)
     stain = smooth(0.55, 0.85, fbm(x, y, 64, 128, 31))[..., None]
     c = c * (1 - 0.16 * stain * np.array([0.8, 0.9, 1.0]))
     mortar = np.array([0.56, 0.51, 0.43]) * (0.85 + 0.3 * noise(x, y, 2, 2, 40))[..., None]
@@ -236,6 +236,12 @@ def oak_color(name, x, y, v, part, groove, height):
 SHEETS = {"stone": stone_color, "wood": oak_color}
 
 
+def street_color(*args):
+    """The old street's copy of the stone sheet (issue #361): a wall of small blocks read as
+    terrazzo with the doorway's pits, so they are half as dark here."""
+    return stone_color(*args, pitting=0.14)
+
+
 def normals(height):
     """Tangent-space normals (x right, y up the picture, z out) of a height in
     metres that repeats along x."""
@@ -261,6 +267,8 @@ def paint(color_of):
     normal = np.zeros((H, W, 3))
     normal[..., 2] = 1.0
     color[:] = (0.5, 0.45, 0.38)
+    heights = np.zeros((H, W))
+    used = np.zeros(H, dtype=bool)
     for name, s in LAYOUT["strips"].items():
         top, rows = s["y"] + s["pad"], s["h"] - 2 * s["pad"]
         x, y = np.meshgrid(np.arange(W) + 0.5, np.arange(rows) + top + 0.5)
@@ -281,7 +289,13 @@ def paint(color_of):
         pad = s["pad"]
         color[s["y"]:s["y"] + s["h"]] = np.pad(c, ((pad, pad), (0, 0), (0, 0)), mode="edge")
         normal[s["y"]:s["y"] + s["h"]] = np.pad(n, ((pad, pad), (0, 0), (0, 0)), mode="edge")
-    return color, normal * 0.5 + 0.5
+        heights[s["y"]:s["y"] + s["h"]] = np.pad(height, ((pad, pad), (0, 0)), mode="edge")
+        used[s["y"]:s["y"] + s["h"]] = True
+    # The height map: black the deepest groove of any strip, white the highest
+    # crown, so one `relief_mm` reads it (what no strip uses stays deep).
+    low, high = float(heights[used].min()), float(heights[used].max())
+    heights = np.where(used[:, None], heights - low, 0.0) / (high - low)
+    return color, normal * 0.5 + 0.5, heights, (high - low) * 1000.0
 
 
 def to_linear(c):
@@ -322,20 +336,25 @@ def write_png(path, img):
 CONSOLES = {"n64": 8, "3ds": 2}
 
 
-def save(img, name, color):
+def save(img, name, color, into="trims"):
     consoles = CONSOLES.items() if color else []
     for folder, k in [("shared", 1), *consoles]:
         a = img if k == 1 else shrink(img, k, color)
-        write_png(os.path.join(REPO, "assets", folder, "trims", f"{name}.png"), a)
+        write_png(os.path.join(REPO, "assets", folder, into, f"{name}.png"), a)
     print(f"painted {name}")
 
 
 def sheets():
     for name, color_of in SHEETS.items():
-        color, normal = paint(color_of)
+        color, normal, _, _ = paint(color_of)
         save(color, name, True)
     # The reliefs are the strips', the same on every sheet.
     save(normal, "doorway_n", False)
+    color, _, height, relief_mm = paint(street_color)
+    save(color, "dressed", True, "old_street")
+    # For the relief cut into the street's corner stones and garden wall.
+    save(np.repeat(height[..., None], 3, axis=2), "dressed_height", False, "old_street")
+    print(f"dressed_height spans {relief_mm:.1f} mm")
 
 
 # ---- the doorway ----

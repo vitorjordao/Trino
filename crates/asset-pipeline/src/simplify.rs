@@ -210,7 +210,8 @@ pub fn expand(manifest: &mut crate::Manifest) -> Result<(), String> {
             of_level.collision = None;
             of_level.bend = Default::default();
             of_level.origin = Default::default();
-            of_level.topology = Default::default();
+            // (Its `topology` allowances stay: a level keeps the open borders and
+            // the pieces of the mesh it was cut from.)
             made.push((own, of_level));
         }
     }
@@ -451,7 +452,7 @@ const PARTS_CROWD: f64 = 4.0;
 const PARTS_SHARE: f64 = 0.25;
 
 /// The markers that say where two parts of a kit meet (ADR 0126).
-const SOCKET: &str = "snap.";
+pub(crate) const SOCKET: &str = "snap.";
 
 /// How far off a socket's plane a point still lies on it, metres.
 const SOCKET_PLANE: f64 = 1e-3;
@@ -459,7 +460,7 @@ const SOCKET_PLANE: f64 = 1e-3;
 /// Which corners of a triangle the socket at `at`, facing `n`, holds: the ones
 /// in its plane, of a triangle that is not all in it (the cap of an end keeps
 /// its outline and may lose what is inside).
-fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
+pub(crate) fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
     let on = corners.map(|p| dot(sub(p, at), n).abs() < SOCKET_PLANE);
     match on {
         [true, true, true] => [false; 3],
@@ -661,8 +662,12 @@ impl<'a> Work<'a> {
         }
     }
 
+    /// A painted color slot, or a palette model's entry (never both): the
+    /// simplifier moves no border between two.
     fn slot(&self, src: u32) -> u8 {
-        self.mesh.slots.get(src as usize).copied().unwrap_or(0)
+        let entry = self.mesh.surf.get(src as usize).map(|s| s[0]);
+        let slot = self.mesh.slots.get(src as usize).copied();
+        slot.or(entry).unwrap_or(0)
     }
 
     /// Every vertex once and every triangle's middle, each given to a
@@ -1451,11 +1456,17 @@ impl<'a> Work<'a> {
             colors: take(&src.colors, count, shade()),
             uvs: take(&src.uvs, count, shade()),
             slots: take(&src.slots, count, shade()),
+            surf: take(&src.surf, count, shade()),
+            surf_facts: src.surf_facts,
+            surf_palette: src.surf_palette,
+            flutter: take(&src.flutter, count, shade()),
             toon_attrs: take(&src.toon_attrs, count, shade()),
             toon_normals: take(&src.toon_normals, count, shade()),
             blend: take(&src.blend, count, place()),
             wide: take(&src.wide, count, place()),
             lod_priority: take(&src.lod_priority, count, shade()),
+            relief: take(&src.relief, count, shade()),
+            uv2: take(&src.uv2, count, shade()),
             indices,
             submeshes,
             skeleton,
@@ -1490,12 +1501,12 @@ fn find(root: &mut [u32], i: u32) -> u32 {
 }
 
 /// Where a marker stands in the model's space at the bind pose.
-fn marker_place(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
+pub(crate) fn marker_place(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
     to_model(mesh, m.joint, m.local.map(|r| f64::from(r[3])), 1.0)
 }
 
 /// Where its +Z points there: a socket's facing.
-fn marker_facing(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
+pub(crate) fn marker_facing(mesh: &MeshData, m: &crate::model::MarkerData) -> Option<V3> {
     let z = to_model(mesh, m.joint, m.local.map(|r| f64::from(r[2])), 0.0)?;
     unit(z).map(|(z, _)| z)
 }

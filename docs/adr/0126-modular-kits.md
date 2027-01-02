@@ -20,6 +20,12 @@ foundation reaches, the parts (name, kind, variant prefabs, size in cells), whic
 and the runs. Parts are prefabs, so materials, colliders, LOD and per-console variants are what
 they already are. Nothing of a kit reaches a console: a scene holds ordinary instances (or a run
 entity the resolve expands on the host), so the consoles' image, frame and formats are unchanged.
+A kit whose consoles draw something else (the old street's light houses, ADR 0118) says
+`platforms: ["pc", "web"]`: `kit check` judges and budgets those builds only. Two original kits
+ship: `kits/old_town.kit.ron` meets the 12-to-20-part bar (18 parts, assembled in
+`scenes/old_town_kit.scene.ron`), while the showcase street (#361) uses `kits/old_street.kit.ron`
+(25 parts: stone and timber storeys, the roof with its edges, chimney, stair, kerb and piers),
+which also passes `kit check`.
 
 ### 2. Sockets are glTF empties `snap.<type>`, read as markers
 
@@ -51,8 +57,20 @@ Mutation tests move a vertex, move an origin, shorten a foundation and add a cop
 each must fail naming the part.
 
 A platform whose variants draw the same geometry as one already judged is not judged again. The
-report lists triangles, draws, materials and textures per variant and platform. `texel_density`,
-`palette` and `trims` are accepted and not checked: #363, #367 and #369 own those checks.
+report lists triangles, draws, materials and textures per variant and platform.
+
+Two of the kit's art fields are checked, on the PC's pictures:
+
+- `texel_density`: each textured submesh of a part gets that many pixels per meter (its
+  area-weighted median, ADR 0120) within `[art] tolerance`, else a warning, as `scene check`
+  says it. A console's pictures are smaller on purpose; `[art]` holds those.
+- `trims` (the name of a layout under `assets/trims/`): every face that draws one of its color
+  sheets sits on one strip (`check_faces`, ADR 0125). A face across strips or off them is an
+  error, a stretched or far-off one a warning; a layout that does not exist or cannot be read is
+  an error, and a kit none of whose parts draws its sheets is told.
+
+`palette` (ADR 0123) is held too: the project has it, a part's or a run's model that
+declares a palette declares this one, and a warning says so when none draws it.
 
 ### 4. `kit stress` is a scene, not a renderer
 
@@ -94,10 +112,10 @@ boxes for its 14 segments, and as many again where the cap collides, as the test
 old town's does not). The 0.25 m that is left belongs to the
 controller, not to kits.
 
-The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on
-the `ground` layer of `assets/physics.ron`. The resolve walks the scene once, collects them, and
-walks it again when a run asks for the ground. Mesh colliders give no solid, so a run does not
-follow a mesh terrain yet: that needs the ground service of #375.
+The ground a run follows is the scene's own: the colliders of the entities tagged `ground`, or on
+the `ground` layer of `assets/physics.ron`, boxes, ramps and the triangles of a mesh collider (a
+model with a `collision` key). The resolve walks the scene once, collects them, and walks it
+again when a run asks for the ground.
 
 Rejected: writing the pieces into the scene file. A path moved would leave them behind, and a
 40 m wall is dozens of entities to diff.

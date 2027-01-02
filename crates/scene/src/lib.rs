@@ -43,6 +43,7 @@ pub mod codegen;
 pub mod curve;
 mod edit;
 pub mod face;
+pub mod foliage;
 pub mod follow;
 pub mod i18n;
 pub mod kit;
@@ -53,6 +54,8 @@ pub mod liquid;
 mod listed;
 mod lod;
 pub mod material;
+pub mod palette;
+pub use palette::{PaletteDef, PaletteTintDef, PaletteUse};
 pub mod physics;
 pub mod platform;
 pub mod prefab;
@@ -94,13 +97,15 @@ pub use resolve::{
     DrawItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into, resolve_part,
     resolve_without_into,
 };
-pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef, ParallaxDef, ProjectionDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
 /// v17: the other files a level is in (`parts`, issue #337, ADR 0105).
+/// v18: the art of epic #381: `environment.shadows.cascades` and
+/// `cascade_split` (issue #379, ADR 0135).
 /// v16: what an instance changes in its prefab grows: a part's model and light,
 /// parts it removes and adds (issue #334, ADR 0103).
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,
@@ -208,6 +213,64 @@ pub struct Environment {
     /// bloom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<PostDef>,
+    /// The wind (`trino_core::wind`, issue #374): what plants and flags
+    /// move in on the PC and the Web. The consoles draw them still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<WindDef>,
+}
+
+/// A scene's wind: `wind: Some(())` is a light breeze along +X.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindDef {
+    /// Where it blows, on the XZ plane `(x, z)`; any length above 0.
+    pub direction: (f32, f32),
+    /// How far a plant leans: about `strength * 2 / 3` metres at 1 m above
+    /// its root; 0 to 4.
+    pub strength: f32,
+    /// 0 (steady) to 1 (from calm to twice as strong).
+    pub gust: f32,
+}
+
+impl Default for WindDef {
+    fn default() -> Self {
+        let breeze = trino_core::wind::Wind::BREEZE;
+        WindDef {
+            direction: (breeze.direction.x, breeze.direction.y),
+            strength: breeze.strength,
+            gust: breeze.gust,
+        }
+    }
+}
+
+impl WindDef {
+    pub fn core(&self) -> trino_core::wind::Wind {
+        let direction = [self.direction.0, self.direction.1];
+        trino_core::wind::Wind::of_scene(direction, self.strength, self.gust)
+    }
+
+    /// What is wrong with it, naming the field.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let (x, z) = self.direction;
+        if !(x.is_finite() && z.is_finite() && (x != 0.0 || z != 0.0)) {
+            out.push(format!(
+                "`environment.wind` direction ({x}, {z}) points nowhere"
+            ));
+        }
+        let most = trino_core::wind::Wind::MAX_STRENGTH;
+        if !(0.0..=most).contains(&self.strength) {
+            let s = self.strength;
+            out.push(format!(
+                "`environment.wind` strength {s} is outside 0..={most}"
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.gust) {
+            let g = self.gust;
+            out.push(format!("`environment.wind` gust {g} is outside 0..=1"));
+        }
+        out
+    }
 }
 
 fn default_clear() -> [u8; 3] {
@@ -227,6 +290,7 @@ impl Default for Environment {
             shadows: None,
             stereo: None,
             post: None,
+            wind: None,
         }
     }
 }
@@ -958,6 +1022,57 @@ pub struct ShadowsDef {
     /// texels (0: not at all; `trino_core::ShadowSettings::normal_bias`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub normal_bias: f32,
+    /// Maps the PC's and the Web's distance is split into (ADR 0135): 1
+    /// (one map, the default), 2 to 4, or 0 for the quality preset's count.
+    /// The preset caps it. In a scene since v18.
+    #[serde(
+        default = "one_cascade",
+        deserialize_with = "cascades_in_range",
+        skip_serializing_if = "is_one_cascade"
+    )]
+    pub cascades: u8,
+    /// Where the cascades end, between evenly spaced (0) and logarithmic (1).
+    #[serde(
+        default = "default_cascade_split",
+        deserialize_with = "cascade_split_in_range",
+        skip_serializing_if = "is_default_cascade_split"
+    )]
+    pub cascade_split: f32,
+}
+
+fn one_cascade() -> u8 {
+    trino_core::shadow::ShadowSettings::DEFAULT.cascades
+}
+fn is_one_cascade(v: &u8) -> bool {
+    *v == one_cascade()
+}
+fn default_cascade_split() -> f32 {
+    trino_core::shadow::ShadowSettings::DEFAULT.cascade_split
+}
+fn is_default_cascade_split(v: &f32) -> bool {
+    *v == default_cascade_split()
+}
+
+fn cascades_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    let n = u8::deserialize(d)?;
+    if n as usize <= trino_core::shadow_cascades::MAX_CASCADES {
+        Ok(n)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "shadows.cascades is {n}: 1 to 4 maps, or 0 for the quality preset's"
+        )))
+    }
+}
+
+fn cascade_split_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let x = f32::deserialize(d)?;
+    if (0.0..=1.0).contains(&x) {
+        Ok(x)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "shadows.cascade_split is {x}: from 0 (even) to 1 (logarithmic)"
+        )))
+    }
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -1016,11 +1131,18 @@ impl Default for ShadowsDef {
             soft_growth: 0.0,
             fade_distance: 0.0,
             normal_bias: 0.0,
+            cascades: one_cascade(),
+            cascade_split: default_cascade_split(),
         }
     }
 }
 
 impl ShadowsDef {
+    /// Whether it says something only a v18 file holds.
+    pub fn uses_cascades(&self) -> bool {
+        !is_one_cascade(&self.cascades) || !is_default_cascade_split(&self.cascade_split)
+    }
+
     /// The engine settings, enabled or not (clamped to their ranges).
     pub fn core(&self) -> trino_core::shadow::ShadowSettings {
         let [r, g, b, a] = self.color;
@@ -1033,6 +1155,8 @@ impl ShadowsDef {
             soft_growth: self.soft_growth,
             fade_distance: self.fade_distance,
             normal_bias: self.normal_bias,
+            cascades: self.cascades,
+            cascade_split: self.cascade_split,
         }
         .clamped()
     }
@@ -1148,6 +1272,11 @@ impl Environment {
     /// block or with `enabled: false`.
     pub fn core_shadows(&self) -> Option<trino_core::shadow::ShadowSettings> {
         self.shadows.filter(|s| s.enabled).map(|s| s.core())
+    }
+
+    /// What `Renderer::set_wind` takes: `None` without a `wind` block.
+    pub fn core_wind(&self) -> Option<trino_core::wind::Wind> {
+        self.wind.map(|w| w.core())
     }
 
     /// What `Renderer::set_stereo` takes: `None` without a `stereo` block
@@ -1324,7 +1453,11 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal: Option<art::DecalDef>,
     /// The paint over its model, a `.tpnt` file without the extension (v18).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::art::paint_path"
+    )]
     pub paint: Option<String>,
     /// Masks computed at the bake, under the paint (v18).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1664,6 +1797,12 @@ pub struct ModelComponent {
     /// ```
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette: Vec<SlotColorDef>,
+    /// The colors of this entity's tint groups, by name, where its material
+    /// names a surface palette (issue #367): ten houses of one model in ten
+    /// colors, drawn in one instanced call.
+    /// `palette_tint: [(tint: "walls", color: "#d9c27a")]`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_tint: Vec<PaletteTintDef>,
     /// One material per submesh of a model baked with several (issue #177,
     /// ADR 0059; the manifest's `submeshes = true`): entry `i` is a material
     /// file (`"materials/wood"`) for submesh `i`, in the order `cargo xtask
@@ -1855,6 +1994,7 @@ impl ModelComponent {
             anim: None,
             lod: art::LodChain::default(),
             palette: Vec::new(),
+            palette_tint: Vec::new(),
             materials: Vec::new(),
         }
     }
@@ -2261,8 +2401,10 @@ impl Scene {
         // their migration.
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
-            SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v17 is v18 without the fields of issue #381,
+            SCENE_VERSION => ron::from_str(text)
+                .map_err(|e| format!("scene parse error: {}", art::at_the_lods_line(e))),
+            // v17 is v18 without the fields of issue #381 (the shadows'
+            // cascades of #379 among them),
             // v16 is v17 without `parts` (issue #337), v15 is v16 without
             // what issue #334 adds to an override, v14 is v15
             // without the components of issue #339,
@@ -2276,8 +2418,10 @@ impl Scene {
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
             2..=17 => {
-                let mut scene: Scene = ron::from_str(text)
-                    .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
+                let mut scene: Scene = ron::from_str(text).map_err(|e| {
+                    let e = art::at_the_lods_line(e);
+                    format!("scene parse error (v{} file): {e}", version)
+                })?;
                 scene.version = SCENE_VERSION;
                 Ok(scene)
             }
@@ -2300,7 +2444,8 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(art::uses) {
+        let shadows = self.environment.shadows.as_ref();
+        if uses(art::uses) || shadows.is_some_and(ShadowsDef::uses_cascades) {
             18
         } else if !self.parts.is_empty() {
             17
@@ -3025,6 +3170,8 @@ mod tests {
             soft_growth: 0.15,
             fade_distance: 3.0,
             normal_bias: 1.25,
+            cascades: 1,
+            cascade_split: 0.75,
         });
         let mut floor = Entity::new("floor");
         floor.shadow = Some(ShadowComponent {
@@ -3090,6 +3237,40 @@ mod tests {
         );
         for t in ShadowTierDef::ALL {
             assert_eq!(t.core().key(), format!("{t:?}").to_lowercase());
+        }
+    }
+
+    #[test]
+    fn cascades_are_a_v18_field_and_default_to_one_map() {
+        let mut scene = Scene::new("street");
+        scene.environment.shadows = Some(ShadowsDef::default());
+        // One map writes nothing new and keeps the file's version.
+        let text = scene.to_ron();
+        assert!(!text.contains("cascade"), "{text}");
+        assert!(text.contains("version: 11"), "{text}");
+        assert_eq!(scene.environment.core_shadows().unwrap().cascades, 1);
+        let s = scene.environment.shadows.as_mut().unwrap();
+        (s.cascades, s.cascade_split) = (3, 0.5);
+        let text = scene.to_ron();
+        assert!(text.contains("version: 18") && text.contains("cascades: 3"));
+        let back = Scene::from_ron(&text).unwrap();
+        assert_eq!(back, scene);
+        let core = back.environment.core_shadows().unwrap();
+        assert_eq!((core.cascades, core.cascade_split), (3, 0.5));
+        // 0 is the quality preset's count, and a v18 file too.
+        scene.environment.shadows.as_mut().unwrap().cascades = 0;
+        assert!(scene.to_ron().contains("cascades: 0"));
+        assert!(scene.to_ron().contains("version: 18"));
+        // Out of range: the message names the field.
+        for (field, want) in [
+            ("cascades: 5", "shadows.cascades is 5"),
+            ("cascade_split: 1.5", "shadows.cascade_split is 1.5"),
+        ] {
+            let text = format!(
+                "(version: 18, name: \"a\", environment: (shadows: Some(({field}))), entities: [])"
+            );
+            let err = Scene::from_ron(&text).unwrap_err();
+            assert!(err.contains(want), "{err}");
         }
     }
 

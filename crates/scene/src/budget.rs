@@ -18,6 +18,7 @@
 //! [`estimate`] on the same resolved scene, so a person and an agent read
 //! the same numbers.
 
+use trino_core::paint::{MaskBlob, painted_color};
 use trino_core::perf::{FRAME_30FPS_US, N64_COST, RspWork};
 use trino_core::render3d::{
     Camera3, GpuReject, Light, Mesh, PcGpuReject, RspReject, ScreenTri, TnlContext, TnlScratch,
@@ -680,6 +681,68 @@ pub fn estimate<'m>(
     screen: Vec2,
     target: Target,
 ) -> FrameBudget {
+    estimate_painted(
+        resolved,
+        Painted::NONE,
+        meshes,
+        camera,
+        light,
+        screen,
+        target,
+    )
+}
+
+/// The painted masks (issue #372) of a scene's items, as
+/// `trino_asset_pipeline::products::apply_with_masks` gives them.
+#[derive(Clone, Copy)]
+pub struct Painted<'a> {
+    /// The mask each item draws with, by item.
+    pub ids: &'a [Option<u32>],
+    /// Each mask's `TPNM` bytes.
+    pub blob: &'a dyn Fn(u32) -> Option<&'a [u8]>,
+}
+
+impl Painted<'_> {
+    pub const NONE: Painted<'static> = Painted {
+        ids: &[],
+        blob: &|_| None,
+    };
+
+    /// The mask of item `index` that lies over `model`: what a palette draw
+    /// of it binds, and so does not share a call with.
+    fn over(&self, index: usize, model: ModelId) -> Option<u32> {
+        let id = self.ids.get(index).copied().flatten()?;
+        let mask = (self.blob)(id).and_then(MaskBlob::parse)?;
+        mask.meshes().any(|(of, _)| of == model).then_some(id)
+    }
+
+    /// Whether the mask of item `index` changes a color of `mesh`, the model
+    /// `model` it is drawn with.
+    fn recolors(&self, index: usize, model: ModelId, mesh: &Mesh) -> bool {
+        let id = self.ids.get(index).copied().flatten();
+        let mask = id.and_then(self.blob).and_then(MaskBlob::parse);
+        let colors = mesh.colors();
+        mask.and_then(|m| m.meshes().find(|(of, _)| *of == model))
+            .is_some_and(|(_, surf)| {
+                surf.len() == colors.len()
+                    && (colors.iter().zip(surf)).any(|(&c, &s)| painted_color(c, s) != c)
+            })
+    }
+}
+
+/// [`estimate`] of a scene whose items draw painted masks (issue #372): the PC
+/// and the Web draw what a mask recolors, a level of detail included, on the
+/// CPU T&L. A palette's draw reads the mask on both paths and stays where it
+/// was.
+pub fn estimate_painted<'m>(
+    resolved: &Resolved,
+    masks: Painted<'_>,
+    meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
+    camera: &Camera3,
+    light: &Light,
+    screen: Vec2,
+    target: Target,
+) -> FrameBudget {
     let visible = resolved.visible_cells(camera, screen);
     // The lights the platform picks from this camera. The per-vertex tier
     // reads them in the T&L, and they decide each draw's path there.
@@ -711,17 +774,18 @@ pub fn estimate<'m>(
     let mut reasons: Vec<(RspReject, u32)> = Vec::new();
     let mut gpu_reasons: Vec<(GpuReject, u32)> = Vec::new();
     let mut pc_reasons: Vec<(PcGpuReject, u32)> = Vec::new();
-    // The Web's calls: (pipeline, model, texture) groups, and the
-    // pipelines used as bits.
-    let mut web_groups: Vec<(u8, u32, u32)> = Vec::new();
+    // The Web's calls: (pipeline, model, texture, painted mask) groups, and
+    // the pipelines used as bits.
+    let mut web_groups: Vec<(u8, u32, u32, Option<u32>)> = Vec::new();
     let mut web_pipes = 0u8;
-    let mut web_call = |pipe: u8, model: u32, texture: u32| {
+    let mut web_call = |pipe: u8, model: u32, texture: u32, mask: Option<u32>| {
         web_pipes |= 1 << pipe;
-        if pipe == WEB_WATER || !web_groups.contains(&(pipe, model, texture)) {
-            web_groups.push((pipe, model, texture));
+        let group = (pipe, model, texture, mask);
+        if pipe == WEB_WATER || !web_groups.contains(&group) {
+            web_groups.push(group);
         }
     };
-    for item in &resolved.items {
+    for (index, item) in resolved.items.iter().enumerate() {
         if !trino_core::vis::in_view(item.cell, visible) || item.stand_in() {
             continue;
         }
@@ -753,7 +817,7 @@ pub fn estimate<'m>(
             LodPick::Model(id) => id,
             LodPick::Impostor(imp) => {
                 b.billboards += 1;
-                web_call(WEB_TRIS, 0, imp.sprite.0);
+                web_call(WEB_TRIS, 0, imp.sprite.0, None);
                 b.paths.push(DrawPath {
                     name: item.name.clone(),
                     path: RenderPath::Impostor,
@@ -902,9 +966,18 @@ pub fn estimate<'m>(
                 // wetness, the other reason).
                 let per_pixel =
                     lit || params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
-                match pc_gpu_mesh_check(&mesh)
-                    .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params))
-                {
+                // A mask recolors the meshes it was made for, which the GPU
+                // path can't read (`PcGpuReject::Painted`). A palette mesh
+                // takes the mask as its surfaces instead.
+                let painted = !item.colors_weigh_layers()
+                    && mesh.surf_palette().is_none()
+                    && masks.recolors(index, id, &mesh);
+                let decided = match painted {
+                    true => Err(PcGpuReject::Painted),
+                    false => pc_gpu_mesh_check(&mesh)
+                        .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params)),
+                };
+                match decided {
                     Ok(()) => {
                         let texture = mesh.texture_for(params).map_or(0, |t| t.0);
                         // Water takes its own pipelines and bind group (the
@@ -921,6 +994,7 @@ pub fn estimate<'m>(
                             pipe,
                             id.0 ^ (slot as u32).wrapping_mul(0x9E37_79B1),
                             texture,
+                            mesh.surf_palette().and_then(|_| masks.over(index, id)),
                         );
                         b.pc_gpu_draws += 1;
                         b.pc_gpu_tris += (mesh.index_count / 3) as u32;
@@ -928,7 +1002,7 @@ pub fn estimate<'m>(
                     }
                     Err(r) => {
                         let texture = mesh.texture_for(params).map_or(0, |t| t.0);
-                        web_call(WEB_TRIS, 0, texture);
+                        web_call(WEB_TRIS, 0, texture, None);
                         b.cpu_draws += 1;
                         b.cpu_tnl.add(&stats);
                         count(&mut pc_reasons, r);

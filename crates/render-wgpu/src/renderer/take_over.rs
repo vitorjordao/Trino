@@ -82,6 +82,9 @@ impl PcRenderer {
             // Looked for again once the new renderer's frames compile.
             follow_ups: _,
             blend_drawn,
+            drawn,
+            cascades_asked,
+            cascades_lit,
             shadow_pipes: _,
             shadow_pipes_ms: _,
             blob_softness: _,
@@ -94,6 +97,7 @@ impl PcRenderer {
             post_targets: _,
             hdr_sets: _,
             post_pass: _,
+            post_scaled: _,
             hdr_ok: _,
             packed_ok: _,
             float: _,
@@ -137,6 +141,8 @@ impl PcRenderer {
             alpha_cutoff: _,
             fading: _,
             back_faces: _,
+            probing: _,
+            kept_plants: _,
             translucent_shadows: _,
             layer_phases: _,
             dyn_used: _,
@@ -178,6 +184,8 @@ impl PcRenderer {
             joint_poses: _,
             map_own: _,
             sun_casters: _,
+            cascade_atlas: _,
+            cascade_maps: _,
             map_cuts: _,
             cast_surfaces: _,
             lamp_marks: _,
@@ -185,6 +193,12 @@ impl PcRenderer {
             map_world: _,
             water_state: _,
             water_sets: _,
+            waterline: _,
+            // The host uploads the palettes again with its textures.
+            palettes: _,
+            before: _,
+            wind: _,
+            sway: _,
             post: _,
             speed_blur: _,
             stereo: _,
@@ -215,6 +229,7 @@ impl PcRenderer {
             liquids,
             liquid_slots,
             liquid_warned,
+            palette_misnamed,
             toons,
             toon_slots,
             surfaces,
@@ -225,6 +240,7 @@ impl PcRenderer {
             dyn_limit,
             kept,
             fonts,
+            masks,
             last_stats,
             last_pc_gpu_off,
             draw_report,
@@ -265,6 +281,8 @@ impl PcRenderer {
             quality,
             dynres,
             opaque_bands,
+            march_cut,
+            plain_march,
             host_frame_us,
             last_gpu_us,
             game_filter,
@@ -280,6 +298,7 @@ impl PcRenderer {
         self.liquids = take(liquids);
         self.liquid_slots = take(liquid_slots);
         self.liquid_warned = *liquid_warned;
+        self.palette_misnamed = *palette_misnamed;
         self.toons = take(toons);
         self.toon_slots = take(toon_slots);
         self.surfaces = take(surfaces);
@@ -309,6 +328,9 @@ impl PcRenderer {
             }
         }
         self.fonts = take(fonts);
+        // A mask lies over its mesh: it comes along with it.
+        self.masks = take(masks);
+        self.masks.current = None;
         self.texture_formats = take(texture_formats);
 
         self.strict = *strict;
@@ -333,6 +355,8 @@ impl PcRenderer {
         self.tnl_threads = *tnl_threads;
         self.precompile_threads = *precompile_threads;
         self.opaque_bands = *opaque_bands;
+        self.march_cut = *march_cut;
+        self.plain_march = *plain_march;
         self.blend_copies = *blend_copies;
         self.set_mipmaps(*mipmaps_on);
         // (Off by choice or for want of a GPU that samples them.)
@@ -369,6 +393,9 @@ impl PcRenderer {
         // frames go on meanwhile.
         self.paced = *paced;
         self.blend_drawn = *blend_drawn;
+        self.drawn = *drawn;
+        self.cascades_asked = *cascades_asked;
+        self.cascades_lit = *cascades_lit;
         for mut request in take(asked) {
             request.mode = PrecompileMode::Background;
             self.precompile(&request);

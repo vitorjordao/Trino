@@ -183,7 +183,7 @@ On Linux the PC crates need `pkg-config` and ALSA headers (`apt install pkg-conf
   `TRINO_REPLAY=assets/shared/replays/castle64_green.trec`, `TRINO_CAPTURE_VIDEO=x.gif|dir|
   x.mp4` (mp4 needs ffmpeg) and `TRINO_CAPTURE_AUDIO=x.wav`. Any `trino_runner_pc::run`
   host (standalone projects, Solid Eleven) takes the same variables.
-- **The CLI:** `cargo xtask headless run --game castle64|showcase|solid-eleven [--replay
+- **The CLI:** `cargo xtask headless run --game castle64|showcase|solid-eleven|old-street [--replay
   x.trec] [--frames N] [--sim n64|3ds|native] [--video out.gif|dir|out.mp4] [--audio
   out.wav] [--shot x.png] [--json]`. `replay run --platform pc --shot x.png` uses it too.
 - **In a test:** `Headless::new(HeadlessConfig::new("castle64", SimProfile::N64)

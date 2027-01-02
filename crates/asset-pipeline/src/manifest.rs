@@ -173,6 +173,11 @@ pub struct Manifest {
     /// Logical paths are `luts/<name>`.
     #[serde(default)]
     pub luts: BTreeMap<String, BlobDecl>,
+    /// Surface palettes (issue #367, `crate::palette`): the surfaces one
+    /// material holds. Logical paths are `surfaces/<name>`; `file` is
+    /// relative to `assets/` (`surfaces/<name>.palette.ron`).
+    #[serde(default)]
+    pub palettes: BTreeMap<String, PaletteDecl>,
     /// Tuning tables (issue #184, `crate::tuning`): RON files written as
     /// Rust constants and, with `live = true`, baked for the PC to
     /// `tuning/<name>` blobs a running game follows.
@@ -202,6 +207,18 @@ pub struct Manifest {
     /// without one.
     #[serde(skip)]
     pub left_out: crate::profile::LeftOut,
+}
+
+/// One `[palettes.<name>]` table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteDecl {
+    /// The `.palette.ron`, relative to `assets/`.
+    pub file: String,
+    /// Where this asset came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -369,6 +386,13 @@ pub struct ModelDecl {
     /// keeps the bake record via constant `Debug` output).
     #[serde(default)]
     pub bend: crate::bend::InspectBend,
+    /// A strip along the sharp edges, cut and moved by a material's height
+    /// (`crate::relief`, issue #368): none on a console unless asked.
+    #[serde(default)]
+    pub relief_edges: Option<crate::relief::ReliefEdgesDecl>,
+    /// `relief_edges`' material, read with the manifest.
+    #[serde(skip)]
+    pub relief_source: Option<crate::relief::ReliefSource>,
     /// Where this model came from (`crate::origin`, issue #403). Read by tools
     /// only: never affects baked bytes or the bake record.
     #[serde(default)]
@@ -390,6 +414,17 @@ pub struct ModelDecl {
     /// triangles (rigid joints kept); ignored on PC and Web.
     #[serde(default)]
     pub outline_hull: Option<crate::model::OutlineHullDecl>,
+    /// A surface palette (`surfaces/<name>`, issue #367): each vertex names
+    /// one of its entries (`_ENTRY`, or `COLOR_1` with `surf = "color1"`),
+    /// baked into the PC's and the Web's `SURF`. The consoles get each
+    /// entry's mean color in the vertex colors and its tint group in `SLOT`.
+    #[serde(default)]
+    pub palette: Option<String>,
+    /// `"color1"`: read entry, dirt and occlusion from the glTF's second
+    /// color set (red occlusion, green entry, blue dirt) when it has no
+    /// `_ENTRY`. Needs `palette`.
+    #[serde(default)]
+    pub surf: Option<String>,
     /// Levels of detail the bake makes (issue #376, ADR 0132): `lods = {
     /// levels = 3, error = [0.004, 0.012, 0.04], lock = "borders" }`, the
     /// most each may differ from this mesh, in metres. They bake as
@@ -484,7 +519,14 @@ impl ModelDecl {
         opts.outline_hull = self.outline_hull.filter(|_| !pc_web);
         opts.bake_helpers = matches!(platform, Platform::Pc | Platform::Web);
         opts.bake_springs = platform != Platform::N64;
+        opts.relief = self.relief_on(platform);
         opts
+    }
+
+    /// The relief strip of a bake on `platform` (`relief_edges`).
+    pub(crate) fn relief_on(&self, platform: Platform) -> Option<crate::relief::ReliefBake> {
+        let decl = self.relief_edges.as_ref()?;
+        crate::relief::ReliefBake::new(decl, self.relief_source.as_ref(), platform)
     }
 
     pub fn options(&self) -> crate::model::ModelOptions {
@@ -513,6 +555,7 @@ impl ModelDecl {
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
         opts.keep_uvs = !self.maps.is_empty();
+        opts.relief = self.relief_on(Platform::Pc);
         opts.joint_bounds = self.joint_bounds;
         opts.outline_normals = self.outline_normals;
         opts.events = self
@@ -572,6 +615,11 @@ pub struct SpriteDecl {
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// Only feeds surface palettes (issue #367): not baked as a sprite on
+    /// any platform, so its pixels don't take memory twice and a large
+    /// master never reaches a console.
+    #[serde(default)]
+    pub palette_only: bool,
     /// What its texels are (issue #365, `crate::texture::TexKind`):
     /// `"color"` (the default), or a map a surface is shaded by: `"normal"`,
     /// `"orm"` (occlusion, roughness, metal), `"height"`, `"mask"`, `"nrh"` (a
@@ -776,6 +824,9 @@ impl Manifest {
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::simplify::expand(&mut manifest).map_err(|e| format!("{}: {e}", path.display()))?;
+        manifest
+            .read_reliefs(path.parent().unwrap_or(Path::new("")))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
             return Err(format!(
                 "{}: unsupported manifest version {} (expected 1)",
@@ -873,6 +924,7 @@ impl Manifest {
         }
         manifest
             .check_grading()
+            .and_then(|_| manifest.check_palettes())
             .and_then(|_| manifest.check_blob_key())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         manifest
@@ -961,6 +1013,101 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// Models name declared palettes, and a `palette_only` sprite is named
+    /// by nothing that draws it.
+    /// Is `logical` (`sprites/<name>`) declared `palette_only`: baked only
+    /// into its palette, so nothing else can draw it.
+    pub fn is_palette_only(&self, logical: &str) -> bool {
+        logical
+            .strip_prefix("sprites/")
+            .is_some_and(|n| self.sprites.get(n).is_some_and(|d| d.palette_only))
+    }
+
+    /// Can a host of `platform` (the PC or the Web) draw the palette
+    /// `logical`, so that its arrays are baked there? Not when models name it
+    /// and `platforms` leaves every one of them out: a palette of console
+    /// props costs the PC no texture and no pipeline. One no model names yet
+    /// is baked, so that it can be looked at while it is written.
+    pub fn palette_bakes_for(&self, logical: &str, platform: Platform) -> bool {
+        let models = self.models.values();
+        let mut named = models.filter(|m| m.palette.as_deref() == Some(logical));
+        match named.next() {
+            None => true,
+            Some(first) => first.bakes_for(platform) || named.any(|m| m.bakes_for(platform)),
+        }
+    }
+
+    fn check_palettes(&self) -> Result<(), String> {
+        for name in self.palettes.keys() {
+            if name.is_empty() || name.contains('/') {
+                return Err(format!(
+                    "`palettes.{name}`: a palette's name has no `/` and is not empty"
+                ));
+            }
+        }
+        let only = |sprite: &str| self.is_palette_only(sprite);
+        for (name, m) in &self.models {
+            if let Some(p) = &m.palette
+                && !p
+                    .strip_prefix("surfaces/")
+                    .is_some_and(|n| self.palettes.contains_key(n))
+            {
+                return Err(format!(
+                    "`models/{name}`: palette `{p}` is not a palette of the manifest \
+                     (`surfaces/<name>`)"
+                ));
+            }
+            if let Some(s) = &m.surf {
+                if s != "color1" {
+                    return Err(format!("`models/{name}`: surf `{s}` (only `color1`)"));
+                }
+                if m.palette.is_none() {
+                    return Err(format!("`models/{name}`: surf needs `palette`"));
+                }
+            }
+            // Toon shading needs the vertex stream the surfaces take.
+            if m.palette.is_some() && (m.outline_normals || m.outline_hull.is_some()) {
+                return Err(format!(
+                    "`models/{name}`: a palette model has no outline (`outline_normals`, \
+                     `outline_hull`)"
+                ));
+            }
+            if m.palette.is_some() && !m.textures.is_empty() {
+                return Err(format!(
+                    "`models/{name}`: a palette model draws one base texture (`texture`), not \
+                     `textures` per material"
+                ));
+            }
+            if let Some(s) = m
+                .texture
+                .iter()
+                .chain(m.textures.values())
+                .find(|s| only(s))
+            {
+                return Err(format!(
+                    "`models/{name}`: `{s}` is `palette_only`: it is not baked as a sprite"
+                ));
+            }
+        }
+        for (name, d) in &self.sprites {
+            if let Some(icon) = &d.cvd_icon
+                && only(icon)
+            {
+                return Err(format!(
+                    "`sprites/{name}`: cvd_icon `{icon}` is `palette_only`: it is not baked as \
+                     a sprite"
+                ));
+            }
+            if d.palette_only && (d.cvd_icon.is_some() || !d.groups.is_empty()) {
+                return Err(format!(
+                    "`sprites/{name}`: a `palette_only` sprite has no `groups` and no `cvd_icon`: \
+                     nothing draws it"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// `blob = false` is a scene's key.
     fn check_blob_key(&self) -> Result<(), String> {
         for (section, decls) in [
@@ -1201,7 +1348,8 @@ impl SpriteDecl {
     /// Is it baked for `platform`? A data map is not for a console: it has
     /// no surface maps, and its color carries the light (`bake_light`).
     pub fn bakes_on(&self, platform: Platform) -> bool {
-        !self.tex_kind().is_data() || matches!(platform, Platform::Pc | Platform::Web)
+        !self.palette_only
+            && (!self.tex_kind().is_data() || matches!(platform, Platform::Pc | Platform::Web))
     }
 
     /// Its master (`source`, a PNG) as the bake takes it: width, height and
@@ -1435,6 +1583,17 @@ pub mod edit {
     /// ambient occlusion (`crate::ao`). Keeps every other line.
     pub fn set_model_ao(text: &str, name: &str, value: Option<&str>) -> Result<String, String> {
         set_key(text, "models", name, "ao", value)
+    }
+
+    /// Set (`Some(value)`, [`ReliefEdgesDecl::to_toml`](crate::relief::ReliefEdgesDecl::to_toml))
+    /// or remove (`None`) the `relief_edges` key of `[models.<name>]`: the
+    /// strip along its sharp edges (`crate::relief`). Keeps every other line.
+    pub fn set_model_relief_edges(
+        text: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<String, String> {
+        set_key(text, "models", name, "relief_edges", value)
     }
 
     /// Set (`Some(value)`, [`LodGenDecl::to_toml`](crate::simplify::LodGenDecl::to_toml))

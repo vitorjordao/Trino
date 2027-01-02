@@ -33,6 +33,8 @@
 //! - `TRINO_BOT=green|full` — castle64's waypoint bot plays instead of the
 //!   keyboard, and the app exits when its run is over (a reproducible PC
 //!   recording: `TRINO_BOT=green TRINO_RECORD=run.trec`).
+//! - `TRINO_GAME=old-street` — run `examples/old-street`: the street, house
+//!   A's door and its room (issue #361).
 //! - `TRINO_GAME=solid-eleven` — run `examples/solid-eleven` (the football
 //!   demo) on `trino-runner-pc`, the host its template uses: its own assets
 //!   (`examples/solid-eleven/assets`, baked to `target/solid-eleven/assets/pc`),
@@ -131,6 +133,11 @@ fn recorded_update<'a, G: trino_core::Game>(
     }
 }
 
+/// `TRINO_GAME=old-street`: the walk into house A (`examples/old-street`).
+fn old_street() -> bool {
+    std::env::var("TRINO_GAME").as_deref() == Ok("old-street")
+}
+
 /// `TRINO_GAME=solid-eleven`: the football demo, with its own asset set.
 fn solid_eleven() -> bool {
     std::env::var("TRINO_GAME").as_deref() == Ok("solid-eleven")
@@ -211,7 +218,7 @@ fn upload_assets(
 
 impl App {
     fn init(&mut self, event_loop: &ActiveEventLoop) -> Ctx {
-        let player = std::env::var("TRINO_SCENE").ok().map(|p| {
+        let mut player = std::env::var("TRINO_SCENE").ok().map(|p| {
             scene_player::ScenePlayer::load(PathBuf::from(p)).unwrap_or_else(|e| panic!("{e}"))
         });
         let mut showcase = (std::env::var("TRINO_GAME").as_deref() == Ok("showcase")).then(|| {
@@ -262,8 +269,12 @@ impl App {
             &baked_dir(),
         )
         .unwrap_or_else(|e| panic!("{e}"));
+        trino_runner_pc::art_density(&assets_root(), &mut renderer);
         upload_assets(&mut renderer, &mut audio, &mut platform, None)
             .expect("failed to load baked assets");
+        if let Some(p) = &mut player {
+            p.make_products();
+        }
         let mut groups = trino_runner_pc::GroupLoader::new(&baked_dir(), &renderer, &mut platform);
         if let Some(plan) = trino_runner_pc::GroupLoader::strict_plan(&assets_root(), &renderer) {
             groups = groups.with_plan(plan);
@@ -322,6 +333,18 @@ impl App {
                 session.restore(&mut game);
                 session.start(&game);
             }
+        }
+        // A level's own pipelines (linear light, the post stack's precision)
+        // are asked for as it loads, not in its first frame.
+        if let Some(p) = &player
+            && std::env::var("TRINO_PRECOMPILE").as_deref() != Ok("off")
+        {
+            p.warm_up(&mut renderer);
+        }
+        // A recording, its replay and a smoke run take the same frames on any
+        // machine: their loads wait for their threads, as a headless run's do.
+        if session.waits_for_loads() || self.smoke_frames.is_some() {
+            groups.set_budget(std::time::Duration::MAX);
         }
         let bot = match std::env::var("TRINO_BOT").as_deref() {
             Ok("green") => Some(castle64::bot::Bot::new(castle64::bot::GREEN_RUN)),
@@ -477,7 +500,12 @@ impl ApplicationHandler for App {
                         &mut ctx.platform,
                         Some(&changed),
                     ) {
-                        Ok(()) => println!("assets reloaded: {} item(s)", changed.len()),
+                        Ok(()) => {
+                            println!("assets reloaded: {} item(s)", changed.len());
+                            if let Some(p) = &mut ctx.player {
+                                p.make_products();
+                            }
+                        }
                         Err(e) => eprintln!("asset reload failed: {e}"),
                     }
                 }
@@ -546,6 +574,12 @@ impl ApplicationHandler for App {
                     player.update(&input, dt);
                     for (id, tmdl) in player.take_uploads() {
                         ctx.renderer.upload_mesh(id, tmdl);
+                    }
+                    for id in player.take_gone_masks() {
+                        ctx.renderer.remove_mask(id);
+                    }
+                    for (id, mask) in player.take_masks() {
+                        ctx.renderer.upload_mask(id, &mask);
                     }
                     player.render(&mut ctx.renderer);
                 } else if let Some(game) = &mut ctx.showcase {
@@ -662,6 +696,20 @@ fn main() {
         config.save_name = "solid-eleven".into();
         config.default_profile = Some(trino_platform_pc::SimProfile::Native);
         trino_runner_pc::run(config, solid_eleven::SolidElevenGame::new);
+        return;
+    }
+
+    if old_street() && std::env::var_os("TRINO_SCENE").is_none() {
+        let mut config = trino_runner_pc::RunConfig::new("Old Street", ".");
+        config.save_name = "old-street".into();
+        config.default_profile = Some(trino_platform_pc::SimProfile::Native);
+        // (As the boot's own warm-up: `off` asks for none.)
+        let warm = !trino_runner_pc::headless::requested()
+            && std::env::var("TRINO_PRECOMPILE").as_deref() != Ok("off");
+        trino_runner_pc::run(config, move |screen| {
+            let game = old_street::OldStreetGame::new(screen);
+            if warm { game.warming() } else { game }
+        });
         return;
     }
 

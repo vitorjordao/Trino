@@ -51,7 +51,7 @@
 //! (`render-wgpu`'s `surface.wgsl`): the renderer's tests hold the GPU to it.
 
 use crate::SpriteId;
-use crate::layers::{LayerBlend, MAX_LAYERS, SurfaceLayer, SurfaceLayers};
+use crate::layers::{LayerBlend, MAX_SLOTS, Projection, SurfaceLayer, SurfaceLayers};
 use crate::math::Color;
 use crate::math3d::sqrt;
 use crate::render::{DetailTexture, ModelParams, Renderer};
@@ -141,17 +141,34 @@ impl SurfaceMaps {
     }
 }
 
+/// How far under the face a height lies, in the units of its `span` (white
+/// over black): 1 is on the polygon, 0.5 half the span below it. The relief
+/// edges (ADR 0124) move a mesh by this, so that it meets the surface's own
+/// depth.
+pub fn below_face(height: f32, span: f32) -> f32 {
+    (1.0 - height) * span
+}
+
 impl Default for SurfaceMaps {
     fn default() -> Self {
         SurfaceMaps::NONE
     }
 }
 
-/// Parallax by the height (issue #366, ADR 0122). Carried and stored with the
-/// set; nothing draws it yet.
+/// Parallax by the height (issue #366, ADR 0122): the texture is read where
+/// the view ray meets the surface the height describes, so a stone hides the
+/// joint behind it. PC and Web, by the quality preset's
+/// [`surface`](crate::QualitySettings::surface) level: `Low` shifts once,
+/// `Medium` marches the ray, `High` marches it and lets the relief shade
+/// itself from the sun.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Parallax {
+    /// How far black lies under white, in millimetres of the real surface
+    /// (one world unit is a metre): the same whatever the tiling.
     pub depth_mm: u16,
+    /// The most samples of the march, [`MIN_STEPS`](Self::MIN_STEPS) to
+    /// [`MAX_STEPS`](Self::MAX_STEPS): all of them at a grazing angle, a
+    /// quarter facing the surface, fewer as it fades.
     pub steps: u8,
     /// Where it starts to fade and where it is gone, in decimetres from the
     /// eye.
@@ -165,6 +182,46 @@ impl Parallax {
     pub const SHADOW: u8 = 1;
     /// The draw writes the depth of what it shows, not of its flat face.
     pub const WRITE_DEPTH: u8 = 2;
+    /// The height marched is not this surface's own: a projected decal's,
+    /// over the surface it was cut from (ADR 0129). The mesh carries that
+    /// surface's coordinates in `UV2 `.
+    pub const UNDER: u8 = 4;
+    /// The fewest and the most samples a march takes.
+    pub const MIN_STEPS: u8 = 4;
+    pub const MAX_STEPS: u8 = 64;
+    /// The samples of the march toward the sun.
+    pub const SHADOW_STEPS: u32 = 8;
+    /// How much of the sun a height this far over its ray takes away, per
+    /// unit of the whole depth.
+    pub const SHADOW_SHARPNESS: f32 = 6.0;
+    /// The silhouette's clip: how flat the view (and the sun) may lie on the
+    /// surface for the shift. The read point is never further than 10 depths
+    /// along the surface.
+    pub const MIN_VIEW_Z: f32 = 0.1;
+
+    /// How far black lies under white, in world units.
+    pub fn depth(&self) -> f32 {
+        f32::from(self.depth_mm) / 1000.0
+    }
+
+    /// Where it starts to fade and where it is gone, from the eye, in world
+    /// units.
+    pub fn fade(&self) -> (f32, f32) {
+        let [a, b] = self.fade_dm.map(|v| f32::from(v) / 10.0);
+        (a, b)
+    }
+
+    pub const fn casts_shadow(&self) -> bool {
+        self.flags & Self::SHADOW != 0
+    }
+
+    pub const fn is_under(&self) -> bool {
+        self.flags & Self::UNDER != 0
+    }
+
+    pub const fn writes_depth(&self) -> bool {
+        self.flags & Self::WRITE_DEPTH != 0
+    }
 }
 
 /// Which palette of materials a draw uses (issue #367, ADR 0123):
@@ -234,9 +291,36 @@ impl Surface {
         }
     }
 
+    /// A v23 reader would not draw this set as written
+    /// ([`TSCN_PALETTE_VERSION`](crate::scene::TSCN_PALETTE_VERSION)).
+    pub const fn needs_palette_version(&self) -> bool {
+        let extended = match &self.layers {
+            Some(l) => l.is_extended(),
+            None => false,
+        };
+        self.palette.is_some() || extended
+    }
+
+    /// The height's span in world units: the parallax's depth where it
+    /// marches, else the layers' relief where they have one, else the maps'
+    /// (as the shader reads it).
+    pub fn height_span(&self) -> f32 {
+        if let Some(p) = &self.parallax {
+            return f32::from(p.depth_mm) / 1000.0;
+        }
+        match &self.layers {
+            Some(l) if l.relief_mm > 0 => f32::from(l.relief_mm) / 1000.0,
+            _ => self.maps.relief(),
+        }
+    }
+
     /// Layers at most: what [`crate::Renderer::surface_layers`] draws already.
     pub const fn is_plain(&self) -> bool {
-        self.maps.is_none() && self.parallax.is_none() && self.palette.is_none()
+        let extended = match &self.layers {
+            Some(l) => l.is_extended(),
+            None => false,
+        };
+        self.maps.is_none() && self.parallax.is_none() && self.palette.is_none() && !extended
     }
 
     /// Nothing at all.
@@ -316,10 +400,15 @@ impl Surface {
             put(&mut b, LAYERS_AT, &l.mask.0.to_le_bytes());
             put(&mut b, LAYERS_AT + 4, &l.mask_scale_256.to_le_bytes());
             b[LAYERS_AT + 6] = l.relief_mm;
-            b[LAYERS_AT + 7] = l.untile as u8 | (l.vertex_weights as u8) << 1;
+            b[LAYERS_AT + 7] = l.untile as u8 | (l.vertex_weights as u8) << 1 | (l.wets as u8) << 2;
             let mut i = 0;
-            while i < MAX_LAYERS {
-                if let Some(s) = l.layers[i] {
+            while i < MAX_SLOTS {
+                let slot = if i < l.layers.len() {
+                    l.layers[i]
+                } else {
+                    l.fourth
+                };
+                if let Some(s) = slot {
                     let at = SLOTS_AT + i * SLOT_BYTES;
                     put(&mut b, at, &s.sprite.0.to_le_bytes());
                     put(&mut b, at + 4, &s.scale_256.to_le_bytes());
@@ -328,6 +417,7 @@ impl Surface {
                     if let LayerBlend::Height { sharpness } = s.blend {
                         b[at + 8] = sharpness;
                     }
+                    b[at + 9] = s.projection.code();
                 }
                 i += 1;
             }
@@ -356,6 +446,7 @@ impl Surface {
                 scale_256: u16_at(at + 4),
                 turn_256: b[at + 6],
                 blend,
+                projection: Projection::from_code(b[at + 9]),
             })
         };
         Surface {
@@ -372,6 +463,8 @@ impl Surface {
                 mask: sprite(LAYERS_AT),
                 mask_scale_256: u16_at(LAYERS_AT + 4),
                 layers: core::array::from_fn(slot),
+                fourth: slot(3),
+                wets: b[LAYERS_AT + 7] & 4 != 0,
                 relief_mm: b[LAYERS_AT + 6],
                 untile: b[LAYERS_AT + 7] & 1 != 0,
                 vertex_weights: b[LAYERS_AT + 7] & 2 != 0,
@@ -482,9 +575,11 @@ pub use reference::*;
 /// consoles' builds, which draw no maps.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 mod reference {
-    use super::SurfaceMaps;
+    use super::{Parallax, SurfaceMaps};
+    use crate::layers::{self, Blended, MAX_LAYERS, SurfaceLayers, Texel};
     use crate::math::{Vec2, Vec3};
     use crate::math3d::sqrt;
+    use crate::quality::SurfaceSetting;
 
     /// The directions of a texture on a surface, at a point.
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -624,6 +719,218 @@ mod reference {
         let d1 = nr.dot(to_sun).max(0.0) * sun;
         let was = (amb + (1.0 - amb) * d0).max(0.05);
         ((amb * occlusion + (1.0 - amb) * d1) / was).clamp(0.0, 2.0)
+    }
+
+    // --- parallax (issue #366, ADR 0122) -------------------------------------
+
+    /// How far into its fade a point `dist` from the eye is: 0 before, 1 gone.
+    /// At 1 nothing of the march runs.
+    pub fn fade_of(p: &Parallax, dist: f32) -> f32 {
+        let (start, end) = p.fade();
+        ((dist - start) / (end - start).max(1e-3)).clamp(0.0, 1.0)
+    }
+
+    /// The samples of a march: all `steps` where the view grazes (`ndv` = 0),
+    /// a quarter facing the surface (`ndv` = 1), fewer as the depth shrinks
+    /// with the fade `t`.
+    pub fn steps_for(steps: u8, ndv: f32, t: f32) -> u32 {
+        let most = f32::from(steps.clamp(Parallax::MIN_STEPS, Parallax::MAX_STEPS));
+        let n = (most + (most * 0.25 - most) * ndv.clamp(0.0, 1.0)) * (1.0 - t);
+        let whole = n as u32;
+        let up = whole + u32::from((whole as f32) < n);
+        up.clamp(u32::from(Parallax::MIN_STEPS), most as u32)
+    }
+
+    /// The view (or the sun) in a frame: along the picture, up it, and out of
+    /// the surface, the last never under [`Parallax::MIN_VIEW_Z`] (a back
+    /// face counts as its front).
+    fn in_frame(f: &Frame, v: Vec3) -> Vec3 {
+        Vec3::new(
+            v.dot(f.t),
+            v.dot(f.b),
+            v.dot(f.n).abs().max(Parallax::MIN_VIEW_Z),
+        )
+    }
+
+    /// How the texture coordinate moves per unit of the way down along the
+    /// ray of `v` (in the frame), for a depth `depth`: `v` is up, so the
+    /// coordinate goes against it; and the picture's rows go down. `t` and
+    /// `b` are at a right angle only on a picture that is not sheared: the
+    /// ray's way over the surface is split between them (their dual basis).
+    fn along(f: &Frame, v: Vec3, depth: f32) -> Vec2 {
+        let c = f.t.dot(f.b);
+        let apart = (1.0 - c * c).max(1e-4);
+        let (x, y) = ((v.x - c * v.y) / apart, (v.y - c * v.x) / apart);
+        Vec2::new(-x * f.per_m.x * depth, y * f.per_m.y * depth)
+    }
+
+    /// Where a pixel's ray meets the surface.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub struct Hit {
+        /// Where the textures are read.
+        pub uv: Vec2,
+        /// The ray's height there, 1 the face, 0 the deepest.
+        pub height: f32,
+        /// Samples of the height taken.
+        pub steps: u32,
+        /// How far past the flat face the point is along the view ray.
+        pub lift: f32,
+    }
+
+    /// The march (or the one shift, at `Low`) of the view ray from `uv`, as
+    /// the shader does it. `height` is the surface's height at a coordinate,
+    /// 0..=1 (the height map, or [`march_height`] of its layers); `v` is the
+    /// unit direction from the point to the eye and `dist` how far the eye
+    /// is. Past the fade, at `Off`, and without a frame, nothing is sampled.
+    /// `left` is the share of the depth left to the march here
+    /// ([`Mesh::march_weight`](crate::render3d::Mesh) over 255; 1 but along
+    /// the strip of `relief_edges`, whose vertices have moved by the rest).
+    #[allow(clippy::too_many_arguments)]
+    pub fn march(
+        height: &dyn Fn(Vec2) -> f32,
+        uv: Vec2,
+        f: &Frame,
+        v: Vec3,
+        p: &Parallax,
+        left: f32,
+        dist: f32,
+        level: SurfaceSetting,
+    ) -> Hit {
+        let flat = Hit {
+            uv,
+            height: 1.0,
+            steps: 0,
+            lift: 0.0,
+        };
+        let t = fade_of(p, dist);
+        if !f.ok || t >= 1.0 || level == SurfaceSetting::Off || p.depth_mm == 0 || left <= 0.0 {
+            return flat;
+        }
+        let depth = p.depth() * (1.0 - t) * left;
+        let view = in_frame(f, v);
+        if level == SurfaceSetting::Low {
+            // Offset limiting (Welsh 2004): the shift of the one height here,
+            // never further than the depth.
+            let h = height(uv);
+            let d = along(f, view, depth);
+            return Hit {
+                uv: Vec2::new(uv.x + d.x * (1.0 - h), uv.y + d.y * (1.0 - h)),
+                height: h,
+                steps: 1,
+                lift: (1.0 - h) * depth,
+            };
+        }
+        let n = steps_for(p.steps, view.z, t);
+        let full = along(f, view, depth / view.z);
+        let at = |d: f32| Vec2::new(uv.x + full.x * d, uv.y + full.y * d);
+        let mut last = 0.0;
+        // How far the surface lies under the ray at the last sample.
+        let mut last_gap = 1.0 - height(uv);
+        let mut steps = 1;
+        let mut found = 0.0;
+        if last_gap > 0.0 {
+            for i in 1..=n {
+                let d = i as f32 / n as f32;
+                let gap = (1.0 - height(at(d))) - d;
+                steps += 1;
+                if gap <= 0.0 {
+                    // The secant between the two samples around the hit.
+                    let w = last_gap / (last_gap - gap).max(1e-6);
+                    found = last + (d - last) * w;
+                    break;
+                }
+                (last, last_gap) = (d, gap);
+                found = d;
+            }
+        }
+        Hit {
+            uv: at(found),
+            height: 1.0 - found,
+            steps,
+            lift: found * depth / view.z,
+        }
+    }
+
+    /// What of the sun reaches the point a march found, 0..=1: the march up
+    /// from it toward the sun ([`Parallax::SHADOW_STEPS`] samples), where the
+    /// surface faces the sun. It fades with the depth.
+    pub fn self_shadow(
+        height: &dyn Fn(Vec2) -> f32,
+        hit: &Hit,
+        f: &Frame,
+        to_sun: Vec3,
+        p: &Parallax,
+        left: f32,
+        dist: f32,
+    ) -> f32 {
+        let t = fade_of(p, dist);
+        let deep = 1.0 - hit.height;
+        if !f.ok || t >= 1.0 || left <= 0.0 || deep <= 0.0 || f.n.dot(to_sun) <= 0.0 {
+            return 1.0;
+        }
+        let sun = in_frame(f, to_sun);
+        // (Toward the sun: against `along`, which goes down the ray.)
+        let full = along(f, sun, -p.depth() * (1.0 - t) * left / sun.z);
+        let mut over = 0.0f32;
+        for k in 1..=Parallax::SHADOW_STEPS {
+            let rise = deep * k as f32 / Parallax::SHADOW_STEPS as f32;
+            let uv = Vec2::new(hit.uv.x + full.x * rise, hit.uv.y + full.y * rise);
+            over = over.max(height(uv) - (hit.height + rise));
+        }
+        1.0 - (over * Parallax::SHADOW_SHARPNESS).clamp(0.0, 1.0) * (1.0 - t)
+    }
+
+    /// The depth (`1 - near / z`) of the point `lift` further along the view
+    /// ray than a fragment at depth `d`, `dist` from the eye: what
+    /// `write_depth` writes.
+    pub fn depth_after(d: f32, lift: f32, dist: f32) -> f32 {
+        1.0 - (1.0 - d) / (1.0 + lift / dist.max(1e-6))
+    }
+
+    /// Which of the base (0) and the slots (1 to 3) the march of a layered
+    /// surface reads at every step: the two that weigh most here, of those
+    /// that weigh at all. The others keep the height they have at the pixel.
+    /// `weights` are the control's (times the vertex color, where it weighs);
+    /// `on` says which slots hold a layer.
+    pub fn march_reads(weights: [f32; MAX_LAYERS], on: [bool; MAX_LAYERS]) -> [bool; 4] {
+        let mut w = [0.0; 4];
+        for i in 0..MAX_LAYERS {
+            if on[i] {
+                w[i + 1] = weights[i].clamp(0.0, 1.0);
+            }
+        }
+        // What the slots leave of the base.
+        w[0] = 1.0 - w[1].max(w[2]).max(w[3]);
+        let mut read = [false; 4];
+        for _ in 0..2 {
+            let mut best = 4;
+            for i in 0..4 {
+                if !read[i] && w[i] > 0.0 && (best == 4 || w[i] > w[best]) {
+                    best = i;
+                }
+            }
+            if best < 4 {
+                read[best] = true;
+            }
+        }
+        read
+    }
+
+    /// The blended height the march of a layered surface follows:
+    /// `heights[0]` the base's luma, `heights[i + 1]` slot `i`'s alpha, each
+    /// blended by its weight as [`layers::shade`] blends them.
+    pub fn march_height(l: &SurfaceLayers, weights: [f32; MAX_LAYERS], heights: [f32; 4]) -> f32 {
+        let mut s = Blended {
+            rgb: [0.0; 3],
+            height: heights[0],
+        };
+        for (i, layer) in l.layers.iter().enumerate() {
+            if let Some(layer) = layer {
+                let t = Texel::new(0.0, 0.0, 0.0, heights[i + 1]);
+                s = layers::layer_over(s, t, weights[i], layer.blend);
+            }
+        }
+        s.height
     }
 }
 

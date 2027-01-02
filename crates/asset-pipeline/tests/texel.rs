@@ -210,7 +210,7 @@ fn a_trim_a_detail_and_a_layer_are_each_reported() {
         LayerBlend::Overlay,
     ));
     let mesh = Mesh::from_tmdl(&blob).unwrap();
-    let drawn = texel::drawn(mesh, &ModelParams::DEFAULT, &[], Some(&layers));
+    let drawn = texel::drawn(mesh, &ModelParams::DEFAULT, &[], Some(&layers), &[]);
     assert_eq!(
         drawn.iter().map(|d| d.use_).collect::<Vec<_>>(),
         [Use::Base, Use::Layer(1)]
@@ -218,6 +218,67 @@ fn a_trim_a_detail_and_a_layer_are_each_reported() {
     assert!(drawn[1].use_.judged());
     let spread = texel::spread(&drawn[1], &Mat34::IDENTITY, (64, 64)).unwrap();
     near(spread.median, 256.0);
+}
+
+/// A material's `layers` are measured where a scene draws them: over a whole
+/// model and on one submesh of two, at their own repeats, on the PC and not
+/// on a console (which draws the base alone).
+#[test]
+fn a_materials_layers_are_measured() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    std::fs::write(
+        dir.path().join("assets/materials/layered.material.ron"),
+        "(version: 1, layers: (slots: [(texture: \"sprites/grain\", scale: 4.0)]))",
+    )
+    .unwrap();
+    // The cube whole, and the house's second material (the roof) alone.
+    let scene = scene_text(&[
+        entity(
+            "cube",
+            "models/cube",
+            0.0,
+            1.0,
+            ", material: Some(\"materials/layered\")",
+        ),
+        entity(
+            "house",
+            "models/house",
+            3.0,
+            1.0,
+            ", materials: [\"\", \"materials/layered\"]",
+        ),
+    ]);
+    let seen = surfaces(dir.path(), Platform::Pc, &scene);
+    let layers: Vec<_> = seen
+        .surfaces
+        .iter()
+        .filter(|s| matches!(s.use_, Use::Layer(_)))
+        .map(|s| (s.entity.as_str(), s.submesh, s.texture.as_str()))
+        .collect();
+    assert_eq!(
+        layers,
+        [("cube", 0, "sprites/grain"), ("house", 1, "sprites/grain"),]
+    );
+    // 64 texels four times over a face of 1 m, and held to the target.
+    let of = |entity: &str| {
+        seen.surfaces
+            .iter()
+            .find(|s| s.entity == entity && s.use_ == Use::Layer(0))
+            .unwrap()
+    };
+    near(of("cube").spread.median, 256.0);
+    assert_eq!(of("cube").target, Some(512.0));
+    assert_eq!(of("cube").verdict, Some(Verdict::Under));
+    // The N64 draws no layers.
+    let n64 = surfaces(dir.path(), Platform::N64, &scene);
+    assert!(
+        n64.surfaces
+            .iter()
+            .all(|s| !matches!(s.use_, Use::Layer(_))),
+        "{:?}",
+        n64.surfaces
+    );
 }
 
 #[test]
@@ -483,6 +544,35 @@ fn a_spread_is_measured_once_per_mesh_and_matrix_and_nothing_unseen_is_covered()
 }
 
 #[test]
+fn one_line_stands_for_every_surface_one_change_would_fix() {
+    let dir = tmp();
+    project(dir.path(), ART);
+    let mut many: Vec<String> = (0..12)
+        .map(|i| entity(&format!("c{i}"), "models/cube", i as f32 * 0.1, 1.0, ""))
+        .collect();
+    // The same model and texture on the other side of the target.
+    many.push(entity("big", "models/cube", 0.0, 64.0, ""));
+    let s = surfaces(dir.path(), Platform::N64, &scene_text(&many));
+    let groups = s.off_target_by_model();
+    let sizes: Vec<usize> = groups.iter().map(Vec::len).collect();
+    assert_eq!(sizes.iter().sum::<usize>(), s.off_target().len());
+    assert_eq!(groups.len(), 2, "{sizes:?}");
+    let lines = s.model_lines(usize::MAX, &|_| (1, 1));
+    assert_eq!(lines.len(), 2);
+    let many = lines
+        .iter()
+        .find(|l| l.contains(", over,"))
+        .expect("the small cubes are over");
+    assert!(many.ends_with(" (the worst of 12 surfaces)"), "{many}");
+    let one = lines
+        .iter()
+        .find(|l| l.contains(", under,"))
+        .expect("the big cube is under");
+    assert!(!one.contains("the worst of"), "{one}");
+    assert_eq!(s.model_lines(1, &|_| (1, 1)).len(), 1);
+}
+
+#[test]
 fn a_picture_is_read_once_per_texture_and_only_for_what_is_over() {
     let dir = tmp();
     project(dir.path(), ART);
@@ -572,4 +662,177 @@ fn ten_thousand_entities() {
         assert_eq!(s.spreads_measured, 1);
         assert!(s.culled > 0);
     }
+}
+
+/// `[art] groups` holds the project's target to those groups' models (the
+/// engine's own manifest holds the old street alone, ADR 0120 §7).
+#[test]
+fn art_groups_say_which_models_the_target_holds() {
+    let dir = tmp();
+    project(
+        dir.path(),
+        &format!("{ART}groups = [\"street\"]\n[groups.street]\n"),
+    );
+    let path = dir.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "texture = \"sprites/big\"\n",
+        "texture = \"sprites/big\"\ngroups = [\"street\"]\n",
+    );
+    std::fs::write(&path, &text).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), Some(512.0));
+    assert_eq!(m.texel_target("models/house", Platform::Pc), None);
+    // The scene measures both and judges the street's alone.
+    let scene = scene_text(&[
+        entity("cube", "models/cube", 0.0, 50.0, ""),
+        entity("house", "models/house", 3.0, 50.0, ""),
+    ]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    assert!(s.surfaces.iter().any(|x| x.model == "models/house"));
+    for x in &s.surfaces {
+        assert_eq!(x.verdict.is_some(), x.model == "models/cube", "{x:?}");
+    }
+    // A model's own target holds outside the groups.
+    let own = text.replace(
+        "submeshes = true\n",
+        "submeshes = true\ntexel_density = 16\n",
+    );
+    std::fs::write(&path, own).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/house", Platform::Pc), Some(16.0));
+    // A group no model is in is a typo, and says so.
+    let typo = text.replace("32 }\ngroups = [\"street\"]", "32 }\ngroups = [\"stret\"]");
+    assert_ne!(typo, text);
+    std::fs::write(&path, typo).unwrap();
+    let err = manifest(dir.path()).unwrap_err();
+    assert!(err.contains("stret"), "{err}");
+}
+
+#[test]
+fn art_groups_may_name_boot() {
+    let dir = tmp();
+    project(
+        dir.path(),
+        &format!("{ART}groups = [\"boot\"]\n[groups.street]\n"),
+    );
+    let path = dir.path().join("assets/manifest.toml");
+    // The house is in a group of its own, the cube names none: `boot`.
+    let text = std::fs::read_to_string(&path).unwrap().replace(
+        "submeshes = true\n",
+        "submeshes = true\ngroups = [\"street\"]\n",
+    );
+    std::fs::write(&path, &text).unwrap();
+    let m = manifest(dir.path()).unwrap();
+    assert_eq!(m.texel_target("models/cube", Platform::Pc), Some(512.0));
+    assert_eq!(m.texel_target("models/house", Platform::Pc), None);
+    assert_eq!(m.texel_target("models/nothing", Platform::Pc), None);
+}
+
+/// A 1 m wall facing +Z of two triangles that name the surfaces `entries`,
+/// corner by corner, its UVs one repeat over the meter.
+fn painted_wall(path: &Path, entries: [f32; 6]) {
+    let mut g = Gltf::new();
+    let at = [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]];
+    let positions: Vec<f32> = (at.iter())
+        .flat_map(|[x, y]| [*x as f32, *y as f32, 0.0])
+        .collect();
+    let uvs: Vec<f32> = (at.iter())
+        .flat_map(|[x, y]| [*x as f32, *y as f32])
+        .collect();
+    let p = g.f32s("VEC3", &positions);
+    let n = g.f32s("VEC3", &[0.0, 0.0, 1.0].repeat(6));
+    let uv = g.f32s("VEC2", &uvs);
+    let e = g.f32s("SCALAR", &entries);
+    let i = g.u16s("SCALAR", &[0, 1, 2, 3, 4, 5]);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes":
+  {{"POSITION": {p}, "NORMAL": {n}, "TEXCOORD_0": {uv}, "_ENTRY": {e}}}, "indices": {i}}}]}}]"#
+        ),
+    );
+}
+
+/// A palette of two 256² surfaces: `plaster` on the model's UVs, `brick` on
+/// the world's plane, 4 repeats in 2 m. The first triangle is plaster, the
+/// second one corner of plaster and two of brick.
+fn painted(root: &Path) {
+    project(root, ART);
+    let assets = root.join("assets");
+    for name in ["plaster", "brick"] {
+        png(
+            &assets.join(format!("shared/textures/{name}.png")),
+            256,
+            256,
+        );
+    }
+    painted_wall(
+        &assets.join("shared/models/painted.gltf"),
+        [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+    );
+    std::fs::create_dir_all(assets.join("surfaces")).unwrap();
+    std::fs::write(
+        assets.join("surfaces/walls.palette.ron"),
+        r#"(version: 1, span_m: 2.0, entries: [
+            (index: 0, name: "plaster", color: "sprites/plaster"),
+            (index: 1, name: "brick", color: "sprites/brick", uv_scale: 4.0, project: true),
+        ])"#,
+    )
+    .unwrap();
+    let manifest_path = assets.join("manifest.toml");
+    let mut text = std::fs::read_to_string(&manifest_path).unwrap();
+    for name in ["plaster", "brick"] {
+        text += &format!("[sprites.{name}]\nfile = \"textures/{name}.png\"\npalette_only = true\n");
+    }
+    text += "[palettes.walls]\nfile = \"surfaces/walls.palette.ron\"\n\
+             [models.painted]\nfile = \"models/painted.gltf\"\npalette = \"surfaces/walls\"\n";
+    std::fs::write(manifest_path, text).unwrap();
+}
+
+#[test]
+fn a_palette_model_reports_each_surface_by_its_own_rule() {
+    let dir = tmp();
+    painted(dir.path());
+    let m = manifest(dir.path()).unwrap();
+    let wall = texel::model(&dir.path().join("assets"), &m, "painted").unwrap();
+    let of = |platform| -> Vec<_> { wall.iter().filter(|s| s.platform == platform).collect() };
+    let pc = of(Platform::Pc);
+    assert_eq!(
+        pc.iter().map(|s| s.use_).collect::<Vec<_>>(),
+        [Use::Entry(0), Use::Entry(1)]
+    );
+    assert_eq!(
+        (pc[0].texture.as_str(), pc[1].texture.as_str()),
+        ("sprites/plaster", "sprites/brick")
+    );
+    // One repeat a meter, and one every half meter.
+    near(pc[0].spread.median, 256.0);
+    near(pc[1].spread.median, 512.0);
+    // A triangle of both counts a third for each corner.
+    near(pc[0].spread.area, 0.5 + 0.5 / 3.0);
+    near(pc[1].spread.area, 1.0 / 3.0);
+    assert_eq!(pc[0].verdict, Some(Verdict::Under));
+    assert_eq!(pc[1].verdict, Some(Verdict::Ok));
+    // A console's model has the colors and no surfaces.
+    assert_eq!(of(Platform::N64).len(), 0);
+
+    // Twice as large: half on its UVs, the same on the world.
+    let scene = scene_text(&[entity("wall", "models/painted", 0.0, 2.0, "")]);
+    let s = surfaces(dir.path(), Platform::Pc, &scene);
+    assert_eq!(s.surfaces.len(), 2, "{:?}", s.surfaces);
+    assert_eq!(s.surfaces[0].palette.as_deref(), Some("surfaces/walls"));
+    near(s.surfaces[0].spread.median, 128.0);
+    near(s.surfaces[1].spread.median, 512.0);
+    assert!(s.surfaces.iter().all(|x| x.screen_px > 0.0), "{s:?}");
+    let off = s.off_target();
+    assert_eq!(off.len(), 1, "{off:?}");
+    let said = off[0].describe(0.25);
+    assert!(said.contains("surface 0 of surfaces/walls"), "{said}");
+    let advice = off[0].advice((1, 1), 0.25, None);
+    assert!(
+        advice.starts_with("raise its `uv_scale` 4.0 times"),
+        "{advice}"
+    );
 }

@@ -20,6 +20,11 @@
 *castle64, played by the engine's own test bot. The same crate boots as a `.z64` on the
 N64, a `.3dsx` on the 3DS, a native window on PC and a tab in your browser.*
 
+<img src="docs/media/old-street/walk.gif" width="640" alt="On a cobbled street of an old town, a grey robot opens a house's arched wooden door, walks into the room behind it, comes back out and walks down the street, in the engine's PC look" />
+
+*A recorded walk through [the old street](docs/OLD_STREET.md), the engine's environment art
+scene, which ends on one hash on PC, N64, 3DS and the Web.*
+
 [Quickstart](#quickstart) · [Why Trino](#why-trino) · [Games](#games-made-with-it) ·
 [The editor](#an-editor-for-humans-and-ai-agents) · [Features](#everything-in-the-box) ·
 [Learn](docs/LEARNING_PATH.md) · [Docs](docs/README.md)
@@ -329,6 +334,7 @@ tables that strict mode and the tools check content against.
 |---|---|
 | [`examples/castle64`](examples/castle64) | The 3D showcase and the default game of every app: a hub, three platforming stages and a throne room, an articulated character, a map on the 3DS bottom screen. Its `selftest` module holds the console self-test steps, and a bot plays it in the tests. |
 | [`examples/solid-eleven`](examples/solid-eleven) | **Solid Eleven**, a low-poly 3D football game and the `football` project template (`cargo xtask new <name> --standalone <dir> --template football`). It has full referee rules, ball physics with curl, a tactical AI, ten balanced clubs, a career with transfers and saves, menus in English and Portuguese, and a touch-screen radar on the 3DS. Run it with `TRINO_GAME=solid-eleven cargo run -p trino-app-pc`. The guide is [docs/SOLID_ELEVEN.md](docs/SOLID_ELEVEN.md). |
+| [`examples/old-street`](examples/old-street) | A walk from the old street into one of its houses and back: the character controller on the scene's collision, a door that waits for its room, the room streamed by cell, and a recording that ends on one hash. Run it with `TRINO_GAME=old-street cargo run -p trino-app-pc`. The guide is [docs/OLD_STREET.md](docs/OLD_STREET.md). |
 | [`examples/showcase`](examples/showcase) | The editor's demo scene (`scenes/showcase.scene.ron`) exported to `no_std` Rust data. Run it with `TRINO_GAME=showcase cargo run -p trino-app-pc`; a test proves it renders like the scene itself. |
 | [`examples/platformer`](examples/platformer) | **Legacy.** A 2D tilemap platformer from the engine's first phases. Kept for a PC golden test and the editor's Level tab; not the model for new games. |
 | [`examples/hello-sprite`](examples/hello-sprite) | **Legacy.** The minimal sprite example. Kept because the hot-reload end-to-end test builds it. |

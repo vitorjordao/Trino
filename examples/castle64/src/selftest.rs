@@ -10,6 +10,8 @@
 #![allow(clippy::items_after_test_module)]
 
 use trino_core::HwTier;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+use trino_core::Mat34;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};
 use trino_core::{AlphaKey, ColorKey, Gradient, GradientMode, ParticleLook};
@@ -28,6 +30,148 @@ pub const BLOB: BlobId = BlobId::from_path("blobs/selftest");
 pub const BLOB_CONTENT: &[u8] = b"trino-blob-ok\n";
 /// A 1x1 card textured with four colored quadrants (`[models.selftest_card]`).
 pub const CARD: ModelId = ModelId::from_path("models/selftest_card");
+
+/// Three cards as plants in one `TFOL` patch, ranks 0, 100 and 200.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn foliage_blob(wind: u8) -> [u8; 24 + 8 + 40 + 12 + 3 * 16] {
+    use trino_core::foliage::{PATCH_SIZE, TFOL_MAGIC, TFOL_VERSION, pack_plant};
+    let mut out = [0u8; 24 + 8 + 40 + 12 + 3 * 16];
+    let mut at = 0;
+    let mut put = |bytes: &[u8]| {
+        out[at..at + bytes.len()].copy_from_slice(bytes);
+        at += bytes.len();
+    };
+    let (min, max) = (Vec3::new(-0.6, 0.0, 0.0), Vec3::new(0.6, 0.0, 0.0));
+    put(TFOL_MAGIC);
+    put(&TFOL_VERSION.to_le_bytes());
+    put(&1u16.to_le_bytes());
+    for n in [1u32, 1, 3] {
+        put(&n.to_le_bytes());
+    }
+    put(&PATCH_SIZE.to_le_bytes());
+    // The species: the card, and how much the wind moves it.
+    put(&CARD.0.to_le_bytes());
+    put(&[wind, 0, 0, 0]);
+    // The patch.
+    put(&[0; 8]);
+    for v in [min.x, min.y, min.z, max.x, max.y, max.z] {
+        put(&v.to_le_bytes());
+    }
+    for v in [0u32, 1] {
+        put(&v.to_le_bytes());
+    }
+    // Its one run.
+    put(&[0; 4]);
+    for v in [0u32, 3] {
+        put(&v.to_le_bytes());
+    }
+    for (x, rank) in [(-0.6, 0), (0.0, 100), (0.6, 200)] {
+        put(&pack_plant(
+            (min, max),
+            Vec3::new(x, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0,
+            0.4,
+            [255, 255, 255],
+            rank,
+        ));
+    }
+    out
+}
+
+/// Foliage ([`trino_core::foliage`], issue #374): the plants of a blob drawn
+/// near, thinned with distance, past their end and leaning in the wind. `Ok(false)` where
+/// `read_pixel` is unsupported (the counts are still checked). The consoles
+/// draw merged patches instead, so this is the PC's and the Web's.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn foliage(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::foliage::{Foliage, FoliageView};
+    use trino_core::wind::Wind;
+    let blob = foliage_blob(0);
+    let plants = Foliage::parse(&blob).map_err(|_| "foliage: the blob did not parse")?;
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
+    };
+    let near = FoliageView::new(camera.eye);
+    let thinned = FoliageView {
+        density: 0.5,
+        near: 0.1,
+        far: 10.0,
+        ..near
+    };
+    let past = FoliageView { far: 1.0, ..near };
+    let view = camera.view();
+    let half = camera.fov_y * 0.5;
+    let focal = cos(half) / sin(half) * screen.y * 0.5;
+    let mut read = true;
+    for (seen, want) in [(near, 3), (thinned, 2), (past, 0)] {
+        let mut drawn = 0;
+        for _ in 0..3 {
+            renderer.begin_frame(Color::BLACK);
+            renderer.set_camera(&camera);
+            renderer.set_light(&DEFAULT_LIGHT);
+            drawn = plants.draw(renderer, &seen);
+            renderer.end_frame();
+        }
+        if drawn != want {
+            return Err("foliage: a view drew the wrong number of plants");
+        }
+        // The card's green quadrant, up and to the right of each root.
+        for (k, x) in [-0.6, 0.0, 0.6].into_iter().enumerate() {
+            let v = view.transform_point(Vec3::new(x + 0.1, 0.1, -0.02));
+            let (px, py) = (
+                screen.x * 0.5 + v.x * focal / v.z,
+                screen.y * 0.5 - v.y * focal / v.z,
+            );
+            let Some(got) = renderer.read_pixel(px as u32, py as u32) else {
+                read = false;
+                continue;
+            };
+            let lit = got.g > 40;
+            if lit != ((k as u32) < want) {
+                return Err("foliage: a plant is not where its view says");
+            }
+        }
+    }
+    // Where the tier sways, a wind leans the cards: the row through them
+    // changes.
+    if read && renderer.caps().wind_sway {
+        let leaning = foliage_blob(255);
+        let leaning = Foliage::parse(&leaning).map_err(|_| "foliage: the blob did not parse")?;
+        let wind = Wind {
+            strength: 8.0,
+            gust: 0.0,
+            flutter: 0.0,
+            ..Wind::BREEZE
+        };
+        let v = view.transform_point(Vec3::new(0.0, 0.15, -0.02));
+        let row = (screen.y * 0.5 - v.y * focal / v.z) as u32;
+        let mut rows = [[0u8; 64]; 2];
+        for (blown, out) in rows.iter_mut().enumerate() {
+            for _ in 0..3 {
+                renderer.begin_frame(Color::BLACK);
+                renderer.set_camera(&camera);
+                renderer.set_light(&DEFAULT_LIGHT);
+                renderer.set_wind(0.0, (blown == 1).then_some(&wind));
+                leaning.draw(renderer, &near);
+                renderer.end_frame();
+            }
+            for (i, g) in out.iter_mut().enumerate() {
+                let px = screen.x as u32 / 4 + i as u32 * (screen.x as u32 / 2) / 64;
+                *g = renderer.read_pixel(px, row).map_or(0, |c| c.g);
+            }
+        }
+        if rows[0] == rows[1] {
+            return Err("foliage: the wind moved no plant");
+        }
+    }
+    Ok(read)
+}
 
 /// Run every engine check; `Err` names the first failure.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -109,6 +253,10 @@ pub fn engine_checks(
         if kept_meshes(renderer)? {
             platform.log("TRINO_STEP:kept meshes probed a mesh at rest and a new version\n");
         }
+        platform.log("TRINO_STEP:foliage\n");
+        if foliage(renderer)? {
+            platform.log("TRINO_STEP:foliage probed near, thinned and past the end\n");
+        }
         platform.log("TRINO_STEP:linear sky\n");
         if crate::linear_sky::linear_sky(renderer)? {
             platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
@@ -116,6 +264,10 @@ pub fn engine_checks(
         platform.log("TRINO_STEP:surface maps\n");
         if crate::surface_maps::surface_maps(renderer)? {
             platform.log("TRINO_STEP:surface maps probed 48 cells of three cards\n");
+        }
+        platform.log("TRINO_STEP:parallax\n");
+        if crate::parallax::parallax(renderer)? {
+            platform.log("TRINO_STEP:parallax probed the march and past the fade\n");
         }
     }
     platform.log("TRINO_STEP:ui layout\n");
@@ -173,6 +325,17 @@ pub fn engine_checks(
             platform.log("TRINO_STEP:lamp shadow drawn (probed on a read back later)\n")
         }
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:lamp shadow none on this target\n"),
+    }
+    // (PC and Web only: no byte of it in a console's image.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    match cascades(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:cascades ok (a shadow near and one far, over kept maps)\n")
+        }
+        DynamicProbe::Skipped => {
+            platform.log("TRINO_STEP:cascades drawn (probed on a read back later)\n")
+        }
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:cascades none on this target\n"),
     }
     match linear_blend(renderer)? {
         DynamicProbe::Probed => {
@@ -307,6 +470,12 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:hw tier\n");
     let tier = hw_tier(renderer, platform)?;
     log_tier(platform, &tier);
+    platform.log("TRINO_STEP:painted masks\n");
+    if painted_masks(renderer, platform)? {
+        platform.log("TRINO_STEP:painted masks probed the painted card darker\n");
+    } else {
+        platform.log("TRINO_STEP:painted masks skipped (no read_pixel)\n");
+    }
     platform.log("TRINO_STEP:quality\n");
     let q = quality(renderer, platform)?;
     log_quality(platform, &q);
@@ -5216,6 +5385,127 @@ pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static
     Ok(DynamicProbe::Probed)
 }
 
+/// The sun's cascades ([`ShadowSettings::cascades`], ADR 0135): frames of
+/// [`cascades_frame`], three alike, so the third draws over the maps the
+/// first two left in the atlas, then two in which the walker moves, so it is
+/// drawn over the kept depth of the still sheets. The consoles have no shadow
+/// map.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn cascades(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    let caps = *renderer.caps();
+    if caps.shadow_tier != ShadowTier::Map || caps.max_dynamic_vertices == 0 {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    for step in CASCADES_STEPS {
+        cascades_frame(renderer, false, step);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    Ok(
+        match check_cascades(size, |x, y| renderer.read_pixel(x, y))? {
+            true => DynamicProbe::Probed,
+            false => DynamicProbe::Skipped,
+        },
+    )
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CASCADES_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -3.0),
+    target: Vec3::new(0.0, 0.0, 4.0),
+    fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
+};
+
+/// Where the floor is probed, each point in a shadow and beside it: one 4 m
+/// from the eye (the first of three maps over 60 m) and one 24 m away.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CASCADES_PROBES: [(Vec3, Vec3); 2] = [
+    (Vec3::ZERO, Vec3::new(1.5, 0.0, 0.0)),
+    (Vec3::new(0.0, 0.0, 22.0), Vec3::new(4.0, 0.0, 22.0)),
+];
+
+/// The walker's place in each frame of the `cascades` step.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const CASCADES_STEPS: [u32; 5] = [0, 0, 0, 1, 2];
+
+/// A floor under two sheets, one near and one far, each throwing its shadow
+/// aside of itself, with three cascades. A third, the walker, hangs over the
+/// near sheet, `step` small steps along: its square over the map reaches the
+/// near probes, which its own shadow doesn't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn cascades_frame(renderer: &mut dyn Renderer, linear: bool, step: u32) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .map(|(x, z)| DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE));
+    let quad = DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]);
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&CASCADES_CAMERA);
+    // 0.8 along x for 0.6 down: a shadow lands 4/3 of a height aside.
+    renderer.set_light(&Light {
+        dir: Vec3::new(0.8, -0.6, 0.0),
+        ambient: 0.4,
+        ..Light::DEFAULT
+    });
+    if linear {
+        renderer.set_linear_light(Some(&trino_core::lit::LinearLight::DEFAULT));
+    }
+    renderer.set_shadows(Some(&ShadowSettings {
+        distance: 60.0,
+        cascades: 3,
+        ..ShadowSettings::DEFAULT
+    }));
+    let mut sheet = |at: Vec3, half: f32, shadow| {
+        let mut m = Mat34::IDENTITY;
+        for (axis, to) in [at.x, at.y, at.z].into_iter().enumerate() {
+            m.m[axis][axis] = half;
+            m.m[axis][3] = to;
+        }
+        let params = ModelParams {
+            double_sided: true,
+            shadow,
+            ..ModelParams::DEFAULT
+        };
+        renderer.draw_mesh(&quad, &m, &params);
+    };
+    sheet(Vec3::new(0.0, 0.0, 30.0), 40.0, ShadowCast::None);
+    sheet(Vec3::new(-2.0, 1.5, 0.0), 0.5, ShadowCast::Mesh);
+    sheet(Vec3::new(-2.0, 1.5, 22.0), 1.5, ShadowCast::Mesh);
+    let walker = Vec3::new(-3.2 + 0.03 * step as f32, 2.4, 0.6);
+    sheet(walker, 0.5, ShadowCast::Mesh);
+    renderer.end_frame();
+}
+
+/// [`cascades_frame`]'s probes in a picture of `size`: each shadowed point
+/// darker than the floor beside it. `false` where `read` gives no pixel.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_cascades(
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let view = CASCADES_CAMERA.view();
+    let half = CASCADES_CAMERA.fov_y * 0.5;
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let focal = cos(half) / sin(half) * h * 0.5;
+    let mut luma = |p: Vec3| {
+        let v = view.transform_point(p);
+        let at = (w * 0.5 + v.x * focal / v.z, h * 0.5 - v.y * focal / v.z);
+        read(at.0 as u32, at.1 as u32).map(|c| (c.r as i32 * 3 + c.g as i32 * 6 + c.b as i32) / 10)
+    };
+    let why = [
+        "cascades: no shadow near the camera",
+        "cascades: no shadow far from the camera",
+    ];
+    for ((shadowed, lit), why) in CASCADES_PROBES.into_iter().zip(why) {
+        let (Some(a), Some(b)) = (luma(shadowed), luma(lit)) else {
+            return Ok(false);
+        };
+        if a + 30 > b {
+            return Err(why);
+        }
+    }
+    Ok(true)
+}
+
 /// What each frame of the `lamp shadow` step shows at the picture's middle:
 /// the shadows' strength, how far aside each lamp's sheet hangs, the share of
 /// each lamp that is left, and what is wrong otherwise.
@@ -5870,17 +6160,17 @@ pub fn mipmaps(renderer: &mut dyn Renderer) -> Result<MipProbe, &'static str> {
 
 /// One draw of a [`probe_frames`] frame.
 #[derive(Clone, Copy)]
-struct ProbeDraw<'a> {
-    model: ModelId,
-    at: &'a Transform3,
-    params: &'a ModelParams,
+pub(crate) struct ProbeDraw<'a> {
+    pub(crate) model: ModelId,
+    pub(crate) at: &'a Transform3,
+    pub(crate) params: &'a ModelParams,
 }
 
 /// The frame [`probe_frames`] draws: camera, light and post settings.
-struct ProbeScene<'a> {
-    camera: Camera3,
-    light: &'a Light,
-    post: Option<&'a trino_core::PostSettings>,
+pub(crate) struct ProbeScene<'a> {
+    pub(crate) camera: Camera3,
+    pub(crate) light: &'a Light,
+    pub(crate) post: Option<&'a trino_core::PostSettings>,
 }
 
 /// Draw `draws` in `scene` three times (the consoles' pipelines settle),
@@ -5891,7 +6181,7 @@ struct ProbeScene<'a> {
 /// of this loop at every call (`additive` alone took 6.4 KB).
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn probe_frames(
+pub(crate) fn probe_frames(
     renderer: &mut dyn Renderer,
     scene: &ProbeScene<'_>,
     draws: &[ProbeDraw<'_>],
@@ -5934,7 +6224,7 @@ fn flat_gray(v: u8, blend: Blend) -> ModelParams {
 }
 
 /// The camera the probe steps share: 1.2 m in front of the origin, 60°.
-fn probe_camera() -> Camera3 {
+pub(crate) fn probe_camera() -> Camera3 {
     Camera3 {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
@@ -8479,6 +8769,98 @@ pub fn log_tier(platform: &mut dyn Platform, t: &TierReport) {
     platform.log(line.as_str());
 }
 
+/// The painted-mask probe (issue #372, ADR 0128).
+pub const PAINT_SCENE: BlobId = BlobId::from_path("scenes/selftest-paint");
+
+/// Two cards of one model, the second painted with full dirt: every target
+/// shows it darker (a console draws its own copy of the model, the PC and the
+/// Web the one model under the instance's mask). `false`: no read back here.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn painted_masks(
+    renderer: &mut dyn Renderer,
+    platform: &mut dyn Platform,
+) -> Result<bool, &'static str> {
+    let bytes = platform
+        .blob(PAINT_SCENE)
+        .ok_or("paint: probe scene blob missing")?;
+    let scene = BakedScene::parse(bytes).map_err(|_| "paint: probe scene does not parse")?;
+    let mut nodes = scene.nodes();
+    let (Some(plain), Some(painted)) = (nodes.next(), nodes.next()) else {
+        return Err("paint: the probe scene has no two cards");
+    };
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        fov_y: 1.0,
+        ..Camera3::DEFAULT
+    };
+    // Several identical frames: the 3DS LCD is double-buffered.
+    for _ in 0..3 {
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&camera);
+        renderer.set_light(&DEFAULT_LIGHT);
+        // The scene's masks ride on its nodes: `draw_nodes` hands each to the
+        // renderer. A console's are in its copy of the model, and it draws the
+        // two cards by hand: `draw_nodes` would be 15 KB more of the base
+        // console's RAM for this step alone.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        trino_core::scene::draw_nodes(
+            renderer,
+            &[plain, painted],
+            &Mat34::IDENTITY,
+            0.0,
+            camera.eye,
+        );
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        for node in [plain, painted] {
+            if let Some(model) = node.model {
+                renderer.draw_model_matrix(model, &node.matrix, Material::VertexLit, &node.params);
+            }
+        }
+        renderer.end_frame();
+    }
+    if renderer.stats().models != 2 {
+        return Err("paint: a card was not drawn");
+    }
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let mut seen = [0u32; 2];
+    for (sum, x) in seen.iter_mut().zip([-0.7f32, 0.7]) {
+        // One quadrant of the card's face, off its seams.
+        let at = Vec3::new(x + 0.25, 0.25, -0.05);
+        let Some(at) = camera.world_to_screen(at, screen) else {
+            return Err("paint: the probe projects behind the camera");
+        };
+        let Some(c) = renderer.read_pixel(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *sum = c.r as u32 + c.g as u32 + c.b as u32;
+    }
+    if !reads_painted(seen[0], seen[1]) {
+        return Err("paint: the painted card is not darker than the plain one");
+    }
+    Ok(true)
+}
+
+/// Whether the probe's two sums of red, green and blue are a plain card and a
+/// painted one: darker, and not black, which a card that never drew would be.
+fn reads_painted(plain: u32, painted: u32) -> bool {
+    plain >= 100 && painted * 4 < plain * 3 && painted * 5 >= plain
+}
+
+#[cfg(test)]
+mod paint_probe_tests {
+    #[test]
+    fn a_black_or_a_plain_card_is_not_the_painted_one() {
+        let reads = super::reads_painted;
+        assert!(reads(600, 260));
+        assert!(!reads(600, 0), "black");
+        assert!(!reads(600, 600), "plain");
+        assert!(!reads(0, 0), "nothing drawn");
+    }
+}
+
 /// What [`quality`] found (issue #55).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QualityReport {
@@ -8952,7 +9334,7 @@ fn loading_frame(host: &mut dyn GroupHost, percent: u8) {
 
 /// Load `group` behind a loading bar: progress never goes back, and it ends
 /// `Ready` within [`LOAD_FRAMES`]. Returns the frames it took.
-fn load_until_ready(
+pub(crate) fn load_until_ready(
     host: &mut dyn GroupHost,
     group: trino_core::GroupId,
 ) -> Result<u32, &'static str> {
@@ -9190,6 +9572,14 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
         platform.log("TRINO_STEP:physics cells\n");
     }
     physics_cells(host)?;
+    host.parts().1.log("TRINO_STEP:decals\n");
+    match decals(host)? {
+        true => host.parts().1.log("TRINO_STEP:decals ok\n"),
+        false => host
+            .parts()
+            .1
+            .log("TRINO_STEP:decals skipped (no read_pixel)\n"),
+    }
     {
         host.parts().1.log("TRINO_STEP:door\n");
     }
@@ -9218,6 +9608,9 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     Ok(frames)
 }
 
+/// The group of the `decals` step's scene.
+pub const DECALS_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("decals");
+
 /// The house with an interior (`[scenes.door]`, issue #377).
 pub const DOOR_SCENE: BlobId = BlobId::from_path("scenes/door");
 /// `[groups.selftest_door]`: that scene's blob.
@@ -9225,14 +9618,153 @@ pub const DOOR_GROUP: trino_core::GroupId = trino_core::GroupId::from_name("self
 /// Every asset group the steps of this module load. A host that can't wait
 /// for one inside a step (the browser answers no request during a task)
 /// downloads them all first.
-pub const STEP_GROUPS: [trino_core::GroupId; 6] = [
+pub const STEP_GROUPS: [trino_core::GroupId; 7] = [
     LEVEL,
     LEVEL2,
     STRIDER_GROUP,
     REPLAY_GROUP,
     PHYSICS_GROUP,
+    DECALS_GROUP,
     DOOR_GROUP,
 ];
+
+/// The `decals` step (issue #373): the corner of two walls and a sill of
+/// `scenes/selftest-decals`, and the one mesh the bake cut out of the three
+/// for its mark, drawn as the scene's node draws it. Red where the mark is on
+/// each face, the walls' gray above it. `false` where the frame can't be read
+/// back.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals(host: &mut dyn GroupHost) -> Result<bool, &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    let read = decal_probe(host.parts().0);
+    host.parts().1.unload_group(DECALS_GROUP);
+    read
+}
+
+/// The `decals` step's picture, left on the screen for a host to keep
+/// (`tests/golden/{n64,web}/decals_corner.png`); unload [`DECALS_GROUP`] after.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_picture(host: &mut dyn GroupHost) -> Result<(), &'static str> {
+    load_until_ready(host, DECALS_GROUP)?;
+    decals_frames(host.parts().0, true);
+    Ok(())
+}
+
+/// The picture's frames, with the mark or the walls alone: what a host times.
+/// [`DECALS_GROUP`] must be loaded.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn decals_frames(renderer: &mut dyn Renderer, mark: bool) {
+    decal_frame(renderer, mark, &[], &mut []);
+}
+
+/// Where [`decal_probe`] reads, from the screen's middle, in screen heights:
+/// the mark on the front wall, the side wall, the sill's top and its front;
+/// then the two walls above it.
+const DECAL_PROBES: [(f32, f32); 6] = [
+    (-0.001, -0.083),
+    (0.096, -0.053),
+    (0.019, 0.023),
+    (0.049, 0.078),
+    (-0.317, -0.28),
+    (0.284, -0.353),
+];
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_frame(
+    renderer: &mut dyn Renderer,
+    marked: bool,
+    probes: &[(f32, f32)],
+    out: &mut [Color],
+) -> bool {
+    // The bake's name for the mesh cut for `materials/selftest-decal` in the
+    // cell `out` at order 0 (`products::gen_name`), written out: no
+    // formatting in the base N64's image.
+    let mark = ModelId::from_path("scenes/selftest_decals/gen/decal-8e5075d4");
+    let wall = ModelId::from_path("models/selftest_decal_wall");
+    let camera = Camera3 {
+        eye: Vec3::new(0.5, 0.35, 1.7),
+        target: Vec3::new(-0.3, -0.2, 0.2),
+        ..probe_camera()
+    };
+    let light = Light {
+        dir: Vec3::new(-0.45, -0.7, -0.55),
+        ..DEFAULT_LIGHT
+    };
+    let scene = ProbeScene {
+        camera,
+        light: &light,
+        post: None,
+    };
+    let front = Transform3::default();
+    let side = Transform3 {
+        position: Vec3::new(-0.6, 0.0, 2.1),
+        rotation: Vec3::new(0.0, core::f32::consts::FRAC_PI_2, 0.0),
+        ..Transform3::default()
+    };
+    let sill = Transform3 {
+        position: Vec3::new(0.1, -0.3, 0.25),
+        scale: Vec3::new(0.3, 0.05, 1.5),
+        ..Transform3::default()
+    };
+    // The node's place: the middle of the mesh, on whole sixteenths.
+    let at = Transform3 {
+        position: Vec3::new(-0.3125, -0.25, 0.4375),
+        ..Transform3::default()
+    };
+    let params = ModelParams {
+        tint: Color::rgb(220, 30, 30),
+        texture: Some(SpriteId::from_path("sprites/decals")),
+        flags: trino_core::DrawFlags::DECAL
+            .with(trino_core::DrawFlags::CLAMP)
+            .with(trino_core::DrawFlags::BLEND),
+        ..ModelParams::DEFAULT
+    };
+    let receiver = |at| ProbeDraw {
+        model: wall,
+        at,
+        params: &ModelParams::DEFAULT,
+    };
+    let draws = [
+        receiver(&front),
+        receiver(&side),
+        receiver(&sill),
+        ProbeDraw {
+            model: mark,
+            at: &at,
+            params: &params,
+        },
+    ];
+    let draws = &draws[..3 + marked as usize];
+    probe_frames(renderer, &scene, draws, probes, out)
+}
+
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn decal_probe(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
+    let mut probes = DECAL_PROBES;
+    for p in &mut probes {
+        *p = (w * 0.5 + p.0 * h, h * 0.5 + p.1 * h);
+    }
+    let mut seen = [Color::BLACK; 6];
+    if !decal_frame(renderer, true, &probes, &mut seen) {
+        return Ok(false);
+    }
+    let [front, side, top, edge, above, beside] = seen;
+    for on in [front, side, top, edge] {
+        if !(on.r as i32 > on.g as i32 + 40) {
+            return Err("decals: the mark does not go around the corner and over the sill");
+        }
+    }
+    for off in [above, beside] {
+        if (off.r as i32 - off.g as i32).abs() > 24 || off.g < 40 {
+            return Err("decals: the wall beside the mark is not the wall's");
+        }
+    }
+    Ok(true)
+}
 
 /// A house with an interior (issue #377, ADR 0133): the street is the
 /// exterior cell, the house one turned cell whose group is
@@ -9346,6 +9878,8 @@ pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
     );
     host.parts().1.log(line.as_str());
     groups.release(host.parts().1);
+    // The step's own `load_group` holds the room too.
+    host.parts().1.unload_group(LEVEL);
     host.pump();
     Ok(())
 }

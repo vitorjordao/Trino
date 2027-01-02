@@ -8,7 +8,8 @@ use trino_core::surface_set::SURFACE_SET_BYTES;
 use trino_core::{LayerBlend, SpriteId, Surface, SurfaceMaps};
 use trino_scene::{
     DetailDef, Entity, LayerBlendDef, LayerDef, LayersDef, Library, LodDef, MapsDef, MaterialDef,
-    ModelComponent, Scene, ShadingDef, Target, bake, codegen, resolve_for,
+    ModelComponent, PaletteUse, ParallaxDef, ProjectionDef, Scene, ShadingDef, Target, bake,
+    codegen, resolve_for,
 };
 
 const WALL: &str = r#"(
@@ -194,7 +195,11 @@ fn what_is_wrong_is_said_by_its_name() {
         height: "sprites/h".into(),
         ..of.clone()
     };
-    says(&maps(both), "maps.relief_mm does nothing with maps.normal");
+    // Not the material's to say: a model's `relief_edges` may read that
+    // relief (`scene check` asks the manifest).
+    let both = maps(both);
+    assert!(both.problems().is_empty(), "{:?}", both.problems());
+    assert!(both.maps.unwrap().relief_beside_normal());
     let unlit = MaterialDef {
         shading: ShadingDef::Unlit,
         ..maps(of.clone())
@@ -204,7 +209,10 @@ fn what_is_wrong_is_said_by_its_name() {
         water: Some(Default::default()),
         ..maps(of)
     };
-    says(&water, "maps and layers do nothing on a water surface");
+    says(
+        &water,
+        "maps, layers and parallax do nothing on a water surface",
+    );
     assert_eq!(water.surface(), None);
 
     let layers = |l: LayersDef| MaterialDef {
@@ -282,7 +290,7 @@ fn a_console_bakes_none_of_it() {
     let (s, lib) = town();
     let mut bare = lib.clone();
     for m in bare.materials.values_mut() {
-        (m.maps, m.layers) = (None, None);
+        (m.maps, m.layers, m.parallax) = (None, None, None);
     }
     for target in [Target::N64, Target::N3ds] {
         let r = resolve_for(&s, &lib, 0.0, target);
@@ -299,6 +307,109 @@ fn a_console_bakes_none_of_it() {
     let scene = BakedScene::parse(leak(blob)).unwrap();
     assert!(scene.surface_sets().is_empty());
     assert_eq!(scene.validate_surface_sets(), Ok(()));
+}
+
+#[test]
+fn a_parallax_reads_writes_bakes_and_says_what_is_wrong() {
+    let text = r#"(
+        version: 1,
+        texture: Some("sprites/stone"),
+        maps: (height: "sprites/stone_h"),
+        parallax: (depth_mm: 40, steps: 32, fade: (8.0, 14.5), write_depth: true),
+    )"#;
+    let m = MaterialDef::from_ron(text).expect("a parallax");
+    let p = m.parallax.expect("its block");
+    assert!(p.shadow && p.write_depth, "{p:?}");
+    assert_eq!(MaterialDef::from_ron(&m.to_ron()).unwrap(), m);
+    assert!(!MaterialDef::default().to_ron().contains("parallax"));
+    assert!(MaterialDef::from_ron(&text.replace("steps", "step")).is_err());
+    let core = m.surface().unwrap().parallax.expect("in the surface");
+    assert_eq!(
+        (core.depth_mm, core.steps, core.fade_dm),
+        (40, 32, [80, 145])
+    );
+
+    let mut lib = Library::default();
+    lib.materials.insert("materials/stone".into(), m.clone());
+    let mut s = Scene::new("floor");
+    s.entities = vec![Entity::new("slab").with_model(ModelComponent {
+        material: Some("materials/stone".into()),
+        ..ModelComponent::new("models/slab")
+    })];
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.node(0).surface(scene.surface_sets()), m.surface());
+
+    let says = |m: &MaterialDef, what: &str| {
+        let p = m.problems();
+        assert!(p.iter().any(|p| p.contains(what)), "{what}: {p:?}");
+    };
+    assert_eq!(m.problems(), Vec::<String>::new());
+    let with = |p: ParallaxDef| MaterialDef {
+        parallax: Some(p),
+        ..m.clone()
+    };
+    let d = ParallaxDef::DEFAULT;
+    says(
+        &with(ParallaxDef { depth_mm: 0, ..d }),
+        "parallax.depth_mm 0 is outside",
+    );
+    says(
+        &with(ParallaxDef { steps: 100, ..d }),
+        "parallax.steps 100 is outside",
+    );
+    let back = ParallaxDef {
+        fade: (10.0, 10.0),
+        ..d
+    };
+    says(&with(back), "parallax.fade (10, 10)");
+    // A decimetre apart, as written, is far enough.
+    let close = ParallaxDef {
+        fade: (5.0, 5.1),
+        ..d
+    };
+    assert_eq!(with(close).problems(), Vec::<String>::new());
+    let nothing = MaterialDef {
+        maps: None,
+        ..m.clone()
+    };
+    says(&nothing, "parallax without maps.height or layers");
+    let unlit = MaterialDef {
+        shading: ShadingDef::Unlit,
+        ..m.clone()
+    };
+    says(&unlit, "parallax does nothing under shading Unlit");
+    // The march reads three slots by the mesh's UVs (issue #367).
+    let layered = |slots: Vec<LayerDef>| MaterialDef {
+        layers: Some(LayersDef {
+            slots,
+            ..LayersDef::default()
+        }),
+        ..with(d)
+    };
+    let slot = || LayerDef {
+        texture: "sprites/moss".into(),
+        ..LayerDef::default()
+    };
+    let flat = LayerDef {
+        projection: ProjectionDef::World { tile_m: 2.0 },
+        ..slot()
+    };
+    let refused = "parallax with a fourth or a projected layer slot";
+    says(&layered(vec![slot(), slot(), slot(), slot()]), refused);
+    says(&layered(vec![flat]), refused);
+    assert_eq!(layered(vec![slot(); 3]).problems(), Vec::<String>::new());
+    // A palette marches its own heights.
+    let palette = MaterialDef {
+        maps: None,
+        palette: Some(PaletteUse {
+            set: "surfaces/town".into(),
+        }),
+        ..with(d)
+    };
+    assert_eq!(palette.problems(), Vec::<String>::new());
 }
 
 #[test]
@@ -382,7 +493,8 @@ fn a_chunk_lives_beside_the_sets() {
     chunks.insert(*b"PNTM", vec![7, 8, 9]);
     let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    // The painted masks' chunk is their own version.
+    assert_eq!(version(&blob), trino_core::scene::TSCN_PAINT_VERSION);
     let scene = BakedScene::parse(leak(blob)).unwrap();
     assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
     assert_eq!(scene.validate_surface_sets(), Ok(()));
@@ -464,6 +576,120 @@ fn the_fuzz_seed_is_this_writers() {
     assert!(committed == blob, "{} is stale", file.display());
 }
 
+/// The fuzz target's TSCN v24 (palette and projected/fourth-slot sets), v25
+/// (painted instance masks, `PNTM`) and v26 (scattered plants, `FOLI`) seeds
+/// are this writer's blobs (`TRINO_WRITE_SEED=1` writes them again).
+#[test]
+fn the_v24_v25_and_v26_fuzz_seeds_are_this_writers() {
+    use trino_core::scene::{
+        TSCN_FOLIAGE_VERSION, TSCN_PAINT_VERSION, TSCN_PALETTE_VERSION, mask_of,
+    };
+    let floor = MaterialDef::from_ron(
+        r#"(
+        version: 1,
+        texture: Some("sprites/stone"),
+        layers: (
+            mask: "sprites/floor_ctl",
+            mask_repeats: 4.0,
+            vertex_weights: true,
+            waterline: true,
+            slots: [
+                (texture: "sprites/moss", blend: Multiply, projection: World(tile_m: 2.0)),
+                (texture: "sprites/rock", blend: Multiply, projection: Triplanar(tile_m: 3.0)),
+                (texture: ""),
+                (texture: "sprites/sand", blend: Multiply),
+            ],
+        ),
+    )"#,
+    )
+    .expect("the floor's file");
+    let pal = MaterialDef::from_ron(
+        r#"(version: 1, palette: (set: "surfaces/old_town"), parallax: (depth_mm: 25))"#,
+    )
+    .expect("the palette material");
+    let mut lib = Library::default();
+    lib.surface_palettes.insert(
+        "surfaces/old_town".into(),
+        trino_scene::PaletteDef::from_ron(
+            r#"(version: 1, entries: [(index: 0, name: "stone", color: "sprites/stone")])"#,
+        )
+        .expect("the palette"),
+    );
+    lib.materials.insert("materials/floor".into(), floor);
+    lib.materials.insert("materials/pal".into(), pal);
+    let mut s = Scene::new("epic_rungs");
+    s.entities = vec![
+        Entity::new("wall").with_model(ModelComponent {
+            material: Some("materials/pal".into()),
+            ..ModelComponent::new("models/wall")
+        }),
+        Entity::new("floor").with_model(ModelComponent {
+            material: Some("materials/floor".into()),
+            ..ModelComponent::new("models/floor")
+        }),
+    ];
+
+    let seeds = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tscn"
+    ));
+    let check_seed = |name: &str, want_ver: u16, blob: Vec<u8>| -> &'static [u8] {
+        assert_eq!(version(&blob), want_ver, "{name}");
+        let file = seeds.join(name);
+        if std::env::var_os("TRINO_WRITE_SEED").is_some() {
+            std::fs::write(&file, &blob).unwrap();
+        }
+        let committed = std::fs::read(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        assert!(committed == blob, "{} is stale", file.display());
+        leak(blob)
+    };
+
+    // v24: palette + projected/fourth-slot/waterline surface sets.
+    let (v24, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let v24 = BakedScene::parse(check_seed("palette_v24", TSCN_PALETTE_VERSION, v24)).unwrap();
+    assert_eq!(v24.validate_surface_sets(), Ok(()));
+    assert_eq!(v24.surface_sets().len(), 2);
+
+    // v25: painted instance masks (`PNTM` chunk of ascending (node, mask_id) records).
+    let resolved = resolve_for(&s, &lib, 0.0, Target::Pc);
+    let (m0, m1) = (
+        trino_core::asset_id("paint/wall_0"),
+        trino_core::asset_id("paint/floor_1"),
+    );
+    let mut pntm = Vec::new();
+    for (node, id) in [(0u32, m0), (1u32, m1)] {
+        pntm.extend_from_slice(&node.to_le_bytes());
+        pntm.extend_from_slice(&id.to_le_bytes());
+    }
+    let mut chunks = bake::Chunks::default();
+    chunks.insert(*b"PNTM", pntm);
+    let (v25, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let v25 = BakedScene::parse(check_seed("paint_v25", TSCN_PAINT_VERSION, v25)).unwrap();
+    assert_eq!(mask_of(v25.masks(), 0), Some(m0));
+    assert_eq!(mask_of(v25.masks(), 1), Some(m1));
+
+    // v26: scattered foliage patch blobs (`FOLI` chunk).
+    let (p0, p1) = (
+        trino_core::asset_id("foliage/patch_0"),
+        trino_core::asset_id("foliage/patch_1"),
+    );
+    chunks.insert(
+        trino_core::foliage::FOLI_TAG,
+        trino_scene::foliage::foli_chunk(&[p0, p1]),
+    );
+    let (v26, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let v26 = BakedScene::parse(check_seed("foliage_v26", TSCN_FOLIAGE_VERSION, v26)).unwrap();
+    let foli: Vec<u32> = v26
+        .chunk(trino_core::foliage::FOLI_TAG)
+        .and_then(trino_core::foliage::foli_ids)
+        .unwrap()
+        .collect();
+    assert_eq!(foli, [p0, p1]);
+}
+
 #[test]
 fn exported_code_holds_the_same_sets() {
     let (s, lib) = town();
@@ -493,8 +719,81 @@ fn exported_code_holds_the_same_sets() {
     // And where no platform has any there is nothing at all.
     let mut bare = lib.clone();
     for m in bare.materials.values_mut() {
-        (m.maps, m.layers) = (None, None);
+        (m.maps, m.layers, m.parallax) = (None, None, None);
     }
     let (code, _) = codegen::to_rust_for(&s, &bare, Target::Pc);
     assert!(!code.contains("surface_sets"), "{code}");
+}
+
+/// Issue #188: a file's fourth slot, projections and waterline are the set
+/// built in code, and come back from a baked scene as they were written.
+#[test]
+fn a_files_ground_layers_are_the_set_built_in_code() {
+    use trino_core::{SurfaceLayer, SurfaceLayers};
+    const FLOOR: &str = r#"(
+        version: 1,
+        texture: Some("sprites/stone"),
+        layers: (
+            mask: "sprites/floor_ctl",
+            mask_repeats: 4.0,
+            vertex_weights: true,
+            waterline: true,
+            slots: [
+                (texture: "sprites/moss", blend: Multiply, projection: World(tile_m: 2.0)),
+                (texture: "sprites/rock", blend: Multiply, projection: Triplanar(tile_m: 3.0)),
+                (texture: ""),
+                (texture: "sprites/sand", blend: Multiply),
+            ],
+        ),
+    )"#;
+    let def = MaterialDef::from_ron(FLOOR).expect("the floor's file");
+    let layer = |texture: &str, scale| {
+        SurfaceLayer::new(SpriteId::from_path(texture), scale, LayerBlend::Multiply)
+    };
+    let scale = def.layers.as_ref().expect("layers").slots[0].scale;
+    let mut want = SurfaceLayers::new(SpriteId::from_path("sprites/floor_ctl"), 4.0)
+        .with(0, layer("sprites/moss", scale).world(2.0))
+        .with(1, layer("sprites/rock", scale).triplanar(3.0))
+        .with(3, layer("sprites/sand", scale))
+        .wetting();
+    want.vertex_weights = true;
+    assert_eq!(def.layers.as_ref().expect("layers").core(), want);
+
+    let mut lib = Library::default();
+    lib.materials.insert("materials/floor".into(), def.clone());
+    let mut s = Scene::new("floor");
+    s.entities = vec![Entity::new("floor").with_model(ModelComponent {
+        material: Some("materials/floor".into()),
+        ..ModelComponent::new("models/floor")
+    })];
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+    let read = scene.node(0).surface(scene.surface_sets());
+    assert_eq!(read, def.surface());
+    assert_eq!(read.and_then(|s| s.layers), Some(want));
+}
+
+/// A tile too large to keep exactly is said, with what is drawn instead
+/// (issue #188).
+#[test]
+fn a_tile_kept_coarser_than_written_is_said() {
+    let said = |tile_m: f32| {
+        let text = format!(
+            r#"(version: 1, texture: Some("sprites/stone"), layers: (slots: [
+                (texture: "sprites/moss", projection: World(tile_m: {tile_m:?})),
+            ]))"#
+        );
+        let def = MaterialDef::from_ron(&text).expect("the file");
+        def.layers.expect("layers").problems().join("\n")
+    };
+    assert_eq!(said(2.0), "");
+    assert_eq!(said(3.0), "");
+    assert!(said(100.0).contains("is drawn as 85.33"), "{}", said(100.0));
+    assert!(
+        said(200.0).contains("is drawn as 256.00"),
+        "{}",
+        said(200.0)
+    );
 }

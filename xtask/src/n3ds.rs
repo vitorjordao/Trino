@@ -554,6 +554,9 @@ impl AudioTally {
 }
 
 fn cargo_build(p: &Project, dkp: &Path) -> Result<(), String> {
+    if p.is_engine {
+        crate::n64::check_console_game("TRINO_3DS_GAME")?;
+    }
     println!("[3ds] building Rust ({}, build-std)...", p.nightly);
     // The target's linker is arm-none-eabi-gcc (found via PATH) and its spec
     // already carries -specs=3dsx.specs; we only add the shim + libraries.
@@ -1568,10 +1571,16 @@ fn boot_test(
         let msg =
             crate::fbgolden::check_close(root, "3ds", "texture_formats", img, bless, 3.0, 0.02)?;
         println!("[3ds] golden frame (texture formats): {msg}");
-        // The demo story (issue #380), top and touch screen. Its goldens
-        // are blessed on a machine with Azahar: without them the frames are
-        // only written to `target/3ds/`.
-        for (i, name) in [(5, "story"), (6, "story_bottom")] {
+        // The demo story (issue #380), top and touch screen, then the decal
+        // corner and the palette wall (ADR 0129, 0123). These goldens are
+        // blessed on a machine with Azahar: without one a frame is only
+        // written to `target/3ds/`.
+        for (i, name) in [
+            (5, "story"),
+            (6, "story_bottom"),
+            (7, "decals_corner"),
+            (8, "palette_mean"),
+        ] {
             let img = frames
                 .get(i)
                 .ok_or_else(|| format!("{name} golden frame: not dumped"))?
@@ -1707,13 +1716,20 @@ pub fn watch(p: &Project, accurate: bool, hw: &crate::hwtier::Options) -> ExitCo
 
 /// `TRINO_3DS_ENTITY_LAYOUT=1`: the engine's `.3dsx` links castle64's `entity
 /// layout` step (report only, ADR 0049; never run in Azahar by CI).
+/// `TRINO_3DS_GAME=old-street`: the walk into house A instead of castle64
+/// (issue #361).
 fn entity_layout_feature(p: &Project) -> Vec<String> {
     let on = std::env::var("TRINO_3DS_ENTITY_LAYOUT").is_ok_and(|v| v != "0" && !v.is_empty());
-    if on && p.is_engine {
-        vec!["--features".into(), "trino-app-3ds/entity-layout".into()]
-    } else {
-        Vec::new()
-    }
+    let game = std::env::var("TRINO_3DS_GAME").is_ok_and(|v| v == "old-street");
+    [
+        on.then_some("trino-app-3ds/entity-layout"),
+        game.then_some("trino-app-3ds/old-street"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|_| p.is_engine)
+    .flat_map(|feature| ["--features".into(), feature.into()])
+    .collect()
 }
 
 #[cfg(test)]

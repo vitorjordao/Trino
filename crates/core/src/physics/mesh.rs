@@ -20,7 +20,7 @@
 //! front, so queries never fail and the tree is acyclic.
 
 use super::convex::Convex;
-use super::scalar::{Box3, MeshQuery, MeshSupport, V3};
+use super::scalar::{Box3, MeshQuery, MeshSupport, Scalar, V3};
 use super::{Aabb, CastShape, Penetration, ShapeHit, cast_convex, merge_hit, ray_box};
 use crate::math::Vec3;
 use crate::math3d::{Mat34, sqrt};
@@ -68,19 +68,28 @@ fn wr_f32(b: &mut [u8], at: usize, v: f32) {
     wr_u32(b, at, v.to_bits());
 }
 
-#[inline]
-fn rd_u32(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+/// The `N` bytes of a record at `at`, checked once: the field reads below
+/// index a fixed array, so they are inlined into the size-optimized readers
+/// with no check of their own. (A call and four checks a word were a quarter
+/// of a game's update on the N64.)
+#[inline(always)]
+fn record<const N: usize>(b: &[u8], at: usize) -> &[u8; N] {
+    b.get(at..).and_then(<[u8]>::first_chunk).unwrap()
 }
 
-#[inline]
-fn rd_f32(b: &[u8], at: usize) -> f32 {
-    f32::from_bits(rd_u32(b, at))
+#[inline(always)]
+fn word<const N: usize>(r: &[u8; N], at: usize) -> u32 {
+    u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]])
 }
 
-#[inline]
-fn rd_u16(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([b[at], b[at + 1]])
+#[inline(always)]
+fn float<const N: usize>(r: &[u8; N], at: usize) -> f32 {
+    f32::from_bits(word(r, at))
+}
+
+#[inline(always)]
+fn half<const N: usize>(r: &[u8; N], at: usize) -> u16 {
+    u16::from_le_bytes([r[at], r[at + 1]])
 }
 
 fn tri_bounds(verts: &[Vec3], t: [u16; 3]) -> Aabb {
@@ -233,20 +242,20 @@ pub struct MeshCollider<'a> {
 impl<'a> MeshCollider<'a> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn parse(data: &'a [u8]) -> Result<Self, TcolError> {
-        if data.len() < TCOL_HEADER {
+        let Some(header) = data.first_chunk::<TCOL_HEADER>() else {
             return Err(TcolError::Truncated);
-        }
-        if &data[..4] != TCOL_MAGIC {
+        };
+        if &header[..4] != TCOL_MAGIC {
             return Err(TcolError::Magic);
         }
-        let v = rd_u16(data, 4);
+        let v = half(header, 4);
         if v != TCOL_VERSION {
             return Err(TcolError::Version(v));
         }
         let (verts, tris, nodes) = (
-            rd_u32(data, 8) as usize,
-            rd_u32(data, 12) as usize,
-            rd_u32(data, 16) as usize,
+            word(header, 8) as usize,
+            word(header, 12) as usize,
+            word(header, 16) as usize,
         );
         let need = TCOL_HEADER
             .checked_add(verts.checked_mul(12).ok_or(TcolError::Truncated)?)
@@ -316,22 +325,14 @@ impl<'a> MeshCollider<'a> {
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn vertex(&self, i: usize) -> Vec3 {
-        let at = TCOL_HEADER + i * 12;
-        Vec3::new(
-            rd_f32(self.data, at),
-            rd_f32(self.data, at + 4),
-            rd_f32(self.data, at + 8),
-        )
+        let r: &[u8; 12] = record(self.data, TCOL_HEADER + i * 12);
+        Vec3::new(float(r, 0), float(r, 4), float(r, 8))
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn tri(&self, t: usize) -> [u16; 3] {
-        let at = TCOL_HEADER + self.verts * 12 + t * 8;
-        [
-            rd_u16(self.data, at),
-            rd_u16(self.data, at + 2),
-            rd_u16(self.data, at + 4),
-        ]
+        let r: &[u8; 6] = record(self.data, TCOL_HEADER + self.verts * 12 + t * 8);
+        [half(r, 0), half(r, 2), half(r, 4)]
     }
 
     /// Local bounds of the whole mesh.
@@ -343,14 +344,14 @@ impl<'a> MeshCollider<'a> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn node(&self, n: usize) -> (Aabb, u32, u32) {
         let at = TCOL_HEADER + self.verts * 12 + self.tris * 8 + n * NODE_BYTES;
-        let d = self.data;
+        let r: &[u8; NODE_BYTES] = record(self.data, at);
         (
             Aabb::new(
-                Vec3::new(rd_f32(d, at), rd_f32(d, at + 4), rd_f32(d, at + 8)),
-                Vec3::new(rd_f32(d, at + 12), rd_f32(d, at + 16), rd_f32(d, at + 20)),
+                Vec3::new(float(r, 0), float(r, 4), float(r, 8)),
+                Vec3::new(float(r, 12), float(r, 16), float(r, 20)),
             ),
-            rd_u32(d, at + 24),
-            rd_u32(d, at + 28),
+            word(r, 24),
+            word(r, 28),
         )
     }
 
@@ -991,6 +992,68 @@ fn tri_box(c: Vec3, h: Vec3, t: &[Vec3; 3]) -> bool {
     n.dot(n) <= 1e-12 || axes_hit(n)
 }
 
+/// `y`, the height of the plane of `t` at the footprint's uphill corner, or
+/// less when that corner is off the triangle (within its XZ bounds, past a
+/// diagonal edge): the highest corner of the triangle clipped to the
+/// footprint `min..max`. A difference under 1 mm is rounding, and `y` keeps
+/// its bits.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub(super) fn under_foot<S: Scalar>(y: S, t: [V3<S>; 3], min: V3<S>, max: V3<S>) -> S {
+    // A triangle clipped by four sides has at most seven corners. Each side
+    // clips one buffer into the other (no copy back: 84 bytes a side were a
+    // `memcpy` on the N64).
+    let mut first = [t[0]; 7];
+    let mut second = [t[0]; 7];
+    first[1] = t[1];
+    first[2] = t[2];
+    let (mut poly, mut next) = (&mut first, &mut second);
+    let mut n = 3;
+    for side in 0..4 {
+        let inside = |p: V3<S>| match side {
+            0 => p.x - min.x,
+            1 => max.x - p.x,
+            2 => p.z - min.z,
+            _ => max.z - p.z,
+        };
+        let mut m = 0;
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let (da, db) = (inside(a), inside(b));
+            // Bounded for data that is not finite.
+            if da >= S::ZERO && m < next.len() {
+                next[m] = a;
+                m += 1;
+            }
+            if (da >= S::ZERO) != (db >= S::ZERO) && m < next.len() {
+                let f = da / (da - db);
+                next[m] = V3::new(
+                    a.x + (b.x - a.x) * f,
+                    a.y + (b.y - a.y) * f,
+                    a.z + (b.z - a.z) * f,
+                );
+                m += 1;
+            }
+        }
+        core::mem::swap(&mut poly, &mut next);
+        n = m;
+    }
+    if n == 0 {
+        return y;
+    }
+    // (A plain value: a float in an `Option` traps on the N64.)
+    let mut high = poly[0].y;
+    for p in &poly[1..n] {
+        if p.y > high {
+            high = p.y;
+        }
+    }
+    if high < y - S::from_f32(0.001) {
+        high
+    } else {
+        y
+    }
+}
+
 impl MeshQuery<f32> for MeshInstance<'_> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn support(&self, foot: &Box3<f32>, up_to: f32, min_normal_y: f32) -> Option<MeshSupport<f32>> {
@@ -1006,15 +1069,26 @@ impl MeshQuery<f32> for MeshInstance<'_> {
             if n.y < min_normal_y || n.y <= 0.0 || !rect_tri_xz(fmin, fmax, &t) {
                 return true;
             }
-            // The plane's highest point over the footprint, within the
-            // triangle's own height range.
-            let x = if n.x < 0.0 { fmax.x } else { fmin.x };
-            let z = if n.z < 0.0 { fmax.z } else { fmin.z };
+            // The plane's highest point over the footprint and the
+            // triangle's own XZ bounds (beyond them it is no floor: on
+            // cobbles the plane ran 4 cm over what is drawn), within the
+            // triangle's height range.
+            let x = if n.x < 0.0 {
+                fmax.x.min(t[0].x.max(t[1].x).max(t[2].x))
+            } else {
+                fmin.x.max(t[0].x.min(t[1].x).min(t[2].x))
+            };
+            let z = if n.z < 0.0 {
+                fmax.z.min(t[0].z.max(t[1].z).max(t[2].z))
+            } else {
+                fmin.z.max(t[0].z.min(t[1].z).min(t[2].z))
+            };
             let y = t[0].y - (n.x * (x - t[0].x) + n.z * (z - t[0].z)) / n.y;
             let top = t[0].y.max(t[1].y).max(t[2].y);
             let low = t[0].y.min(t[1].y).min(t[2].y);
             // NaN vertices (damaged data) give NaN bounds: no panic.
             let y = crate::math::clamp_or(y, low, top);
+            let y = under_foot(y, t.map(V3::from), foot.min, foot.max);
             if y <= up_to
                 && best.is_none_or(|b| y > b.height || (y == b.height && (ti as u32) < b.tri))
             {

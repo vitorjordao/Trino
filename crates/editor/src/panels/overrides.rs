@@ -111,6 +111,20 @@ fn values(o: &Override, part: &Entity, change: &Changed) -> Option<(String, Stri
             color(model.and_then(|m| m.tint).unwrap_or([255; 4])),
             color(o.tint?),
         ),
+        Changed::PaletteTint => {
+            let list = |t: &[trino_scene::PaletteTintDef]| match t {
+                [] => "the palette's".to_string(),
+                t => t
+                    .iter()
+                    .map(|t| format!("{} {}", t.tint, t.color))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            (
+                list(model.map_or(&[][..], |m| &m.palette_tint)),
+                list(&o.palette_tint),
+            )
+        }
         Changed::Visible => (on(part.visible), on(o.visible?)),
         Changed::Position => (three(t.pos), three(o.transform.pos?)),
         Changed::Rotation => (three(t.rot), three(o.transform.over(*t).rot)),

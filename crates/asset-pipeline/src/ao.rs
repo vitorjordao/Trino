@@ -91,7 +91,7 @@ pub(crate) fn num(v: f32) -> String {
     if s.contains('.') { s } else { format!("{s}.0") }
 }
 
-type V3 = [f32; 3];
+pub(crate) type V3 = [f32; 3];
 
 fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -242,7 +242,7 @@ fn intersect(tri: &[V3; 3], o: V3, dir: V3) -> Option<f32> {
 
 /// A bounding-volume hierarchy over the triangles: median splits on the
 /// widest axis, leaves of up to 4.
-struct Bvh {
+pub(crate) struct Bvh {
     nodes: Vec<Node>,
     order: Vec<u32>,
 }
@@ -257,7 +257,7 @@ struct Node {
 }
 
 impl Bvh {
-    fn new(tris: &[[V3; 3]]) -> Bvh {
+    pub(crate) fn new(tris: &[[V3; 3]]) -> Bvh {
         let mut bvh = Bvh {
             nodes: Vec::new(),
             order: (0..tris.len() as u32).collect(),
@@ -323,7 +323,7 @@ impl Bvh {
     }
 
     /// The nearest hit closer than `max`.
-    fn nearest(&self, tris: &[[V3; 3]], o: V3, dir: V3, max: f32) -> Option<f32> {
+    pub(crate) fn nearest(&self, tris: &[[V3; 3]], o: V3, dir: V3, max: f32) -> Option<f32> {
         if self.nodes.is_empty() {
             return None;
         }

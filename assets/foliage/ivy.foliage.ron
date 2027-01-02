@@ -1,0 +1,9 @@
+// Ivy over a wall (issue #374): scattered on a mesh area, each patch lying on
+// the surface (`align: 1`).
+(
+    species: [
+        (model: "models/foliage_ivy", per_m2: 7.0, scale: (0.8, 1.4), slope: (0.0, 120.0), align: 1.0,
+            wind: 0.0, tint: ((255, 255, 255), (200, 220, 170))),
+    ],
+    keep_off: ["door", "window"], margin: 0.1, seed: 11,
+)

@@ -83,6 +83,17 @@ renderer restored; `TRINO_STEP:quality bench low=… pick=… elapsed_ms=…`), 
 (`TRINO_SE_HASH` must equal `solid_eleven::selftest::EXPECTED_HASH`), then the golden
 frames `showcase`, `castle64_hub`, `texture_formats`, `draw_2d` at 640×480, single-sampled.
 
+**The WebGPU run takes two browsers at once.** SwiftShader compiles the linear light's
+pipelines for minutes, one at a time (in CI: 540 s of an 876 s run), so `run.mjs` opens
+`?selftest&part=linear` (`BlendWarm`, then the linear blend's and the lamps' frames, which
+must build nothing: `built_ahead`) beside `?selftest&part=main` (every other step). Both
+must pass; together they run 485 s in CI. The main page's log is `console.log`, the other's
+`console-linear.log`, and the run prints both times. A new step goes in the main page unless
+it only probes what the warm-up builds; a new pipeline family the warm-up asks for grows
+the linear page (300 s in CI, so about 200 s of room under the main one). Without `part`,
+`?selftest` runs everything in one page (the other browsers, WebGL2, a browser by hand).
+The harness also times its own checks after the self-test as `harness ...` steps.
+
 The harness then reloads (`localStorage` save still there), clicks (audio `running`) and
 presses keys (`__trino.info.input` shows them). Runs: `chromium-webgl2`,
 `chromium-webgl2-noblocks` (every compressed texture extension hidden, #309: the self-test and
@@ -265,6 +276,17 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   (`web::harness_command`: `test web`, `replay run --platform web`, `net`). A new
   script that launches Playwright goes through it. To see the browser's own stderr,
   run with `DEBUG=pw:browser`.
+
+- **The `slowest steps` line charges everything after the last `TRINO_STEP` to it** (the
+  harness's checks after the verdict included): the last probe read 221 s with the palette
+  there and 218 s with `surface maps` there. Compare whole-run times and `max_us` of
+  `TRINO_FRAME:selftest` for what a step costs. A long `golden frames` can be the next
+  step's pipelines: a pipeline compiled in blocking mode stalls the read-backs queued
+  before it.
+- **A golden frame that draws a grouped asset loads the group a stage early.** A step
+  that loads inside one call has its group in `castle64::selftest::STEP_GROUPS`, but
+  after the soak (`keep_bundles(false)`) every load is a request again: load it before
+  `Stage::Golden` and wait over frames, as `StoryWarm` does (#373).
 
 ## Browser-only rules a self-test must prove with the browser (issue #200)
 

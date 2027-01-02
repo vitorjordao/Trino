@@ -419,6 +419,9 @@ pub struct MeshData {
     /// Color slot per vertex (0..=4, glTF `_SLOT`) -> `SLOT` (written only
     /// when some vertex has a non-zero slot). Empty = no slots.
     pub slots: Vec<u8>,
+    /// Leaf flutter mask per vertex (0..=254, glTF `_FLUTTER`) -> `FLUT`
+    /// (issue #374). Empty = no mask: the wind goes by height.
+    pub flutter: Vec<u8>,
     /// The index array split by material (`SUBM`, issue #177): ascending,
     /// disjoint, covering `indices`. Written only with two or more, so a
     /// model without them encodes as it always did. Empty = one submesh.
@@ -443,6 +446,62 @@ pub struct MeshData {
     /// less than 0 first of all. Empty = no attribute. The bake's alone,
     /// never in the TMDL.
     pub lod_priority: Vec<f32>,
+    /// Surface values per vertex of a model with a palette (`[entry, dirt,
+    /// occlusion, free]`, issue #367) -> `SURF` (PC and Web only). Empty
+    /// without one.
+    pub surf: Vec<[u8; 4]>,
+    /// Where `surf` was read from (`model inspect`).
+    pub surf_facts: SurfFacts,
+    /// The id of the palette `surf` indexes (0: none).
+    pub surf_palette: u32,
+    /// What of a material's parallax depth the march draws at each vertex
+    /// (`relief_edges` on the PC and the Web, issue #368): 255 all of it, 0
+    /// none, where the strip's triangles are the relief -> `RLFW`. Empty =
+    /// all of it everywhere.
+    pub relief: Vec<u8>,
+    /// A second texture coordinate per vertex -> `UV2 `: of a decal over a
+    /// marched surface, that surface's (ADR 0129 §8). Empty = none.
+    pub uv2: Vec<[f32; 2]>,
+}
+
+/// Where a palette model's surface values came from, in vertices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfFacts {
+    /// `_ENTRY` (and `_DIRT`, `_OCCL`, `_WET`) or `_SURF`.
+    pub attributes: usize,
+    /// `COLOR_1` (`surf = "color1"`).
+    pub color1: usize,
+    /// Nothing: entry 0, no dirt, no occlusion.
+    pub none: usize,
+    /// `COLOR_1` green values between two entries; the fraction is dropped.
+    pub fractions: usize,
+    /// `_ENTRY` or `_SURF` entries that are not whole numbers: the bake
+    /// refuses them.
+    pub between: usize,
+}
+
+/// The first section of a TMDL that is not one of `kept`, or `None` when all
+/// are, or the header is short. [`MeshData::from_tmdl`] drops what it does not
+/// read, so whoever writes a mesh again from it says here what it may drop.
+pub fn lost_section(tmdl: &[u8], kept: &[&[u8]]) -> Option<[u8; 4]> {
+    let word = |at: usize| {
+        let b = tmdl.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(u32::from_le_bytes(b) as usize)
+    };
+    // Positions, normals and colors, then the indices.
+    let (v, i) = (word(4)?, word(8)?);
+    let mut at = v
+        .checked_mul(28)?
+        .checked_add(i.checked_mul(2)?)?
+        .checked_add(12)?;
+    while let (Some(tag), Some(len)) = (tmdl.get(at..at.checked_add(4)?), word(at + 4)) {
+        let tag: [u8; 4] = tag.try_into().ok()?;
+        if !kept.contains(&tag.as_slice()) {
+            return Some(tag);
+        }
+        at = at.checked_add(8)?.checked_add(len)?;
+    }
+    None
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -599,9 +658,13 @@ impl MeshData {
         permute(&mut self.blend, &order);
         permute(&mut self.wide, &order);
         permute(&mut self.slots, &order);
+        permute(&mut self.flutter, &order);
         permute(&mut self.toon_attrs, &order);
         permute(&mut self.toon_normals, &order);
+        permute(&mut self.surf, &order);
         permute(&mut self.lod_priority, &order);
+        permute(&mut self.relief, &order);
+        permute(&mut self.uv2, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -745,17 +808,29 @@ impl MeshData {
                 self.slots.push(0);
             }
         }
+        if self.flutter.len() == base_v {
+            self.flutter.extend_from_within(..);
+        }
         if has_toon_attrs {
             self.toon_attrs.reserve(base_v);
             for i in 0..base_v {
                 self.toon_attrs.push(self.toon_attrs[i]);
             }
         }
+        if self.relief.len() == base_v {
+            self.relief.extend_from_within(..);
+        }
+        if self.uv2.len() == base_v {
+            self.uv2.extend_from_within(..);
+        }
         if has_toon_normals {
             self.toon_normals.reserve(base_v);
             for i in 0..base_v {
                 self.toon_normals.push(self.toon_normals[i]);
             }
+        }
+        if self.surf.len() == base_v {
+            self.surf.extend_from_within(..);
         }
         if let Some(skel) = &mut self.skeleton {
             skel.joint_of_vertex.reserve(base_v);
@@ -942,13 +1017,17 @@ impl MeshData {
 
     /// The static geometry of a baked TMDL, as the scene products read it
     /// (ADR 0129): positions, normals, colors, UVs, indices, the default
-    /// texture, the submeshes and the color slots. Skeleton, clips and the
-    /// other sections are left behind (no stage reads a mesh that moves).
+    /// texture, the submeshes, the color slots, the march's weights and a
+    /// palette model's surfaces. Skeleton, clips and the other sections are
+    /// left behind (no stage reads a mesh that moves).
     pub fn from_tmdl(bytes: &[u8]) -> Result<MeshData, String> {
         let mesh = Mesh::from_tmdl(bytes).map_err(|e| format!("TMDL: {e:?}"))?;
         let n = mesh.vertex_count;
         let three = |v: Vec3| [v.x, v.y, v.z];
         let mut out = MeshData {
+            uv2: ((0..n).filter_map(|i| mesh.uv2(i)))
+                .map(|uv| [uv.x, uv.y])
+                .collect(),
             positions: (0..n).map(|i| three(mesh.position(i))).collect(),
             normals: (0..n).map(|i| three(mesh.normal(i))).collect(),
             colors: (0..n)
@@ -973,6 +1052,17 @@ impl MeshData {
         }
         if mesh.slots_used() != 0 {
             out.slots = (0..n).map(|i| mesh.slot(i)).collect();
+        }
+        // (A copy made from this mesh has its triangles, strip and all.)
+        if mesh.has_march_weights() {
+            out.relief = (0..n).map(|i| mesh.march_weight(i)).collect();
+        }
+        out.flutter = (0..n).filter_map(|i| mesh.flutter(i)).collect();
+        // A palette model's surfaces (PC and Web): a copy of it (a burned
+        // receiver) still draws its palette.
+        if let Some(palette) = mesh.surf_palette() {
+            out.surf = (0..n).filter_map(|i| mesh.surf(i)).collect();
+            out.surf_palette = palette.0;
         }
         out.submeshes = (0..mesh.submesh_count())
             .filter_map(|i| mesh.submesh(i))
@@ -1138,7 +1228,7 @@ impl MeshData {
             self.check_submeshes()?;
         }
         let ranged_texture = split && self.submeshes.iter().any(|r| r.texture.is_some());
-        if self.texture.is_some() || ranged_texture || self.keep_uvs {
+        if self.texture.is_some() || ranged_texture || self.keep_uvs || !self.surf.is_empty() {
             if self.uvs.len() != self.positions.len() {
                 return Err(format!(
                     "textured model has {} UVs for {} vertices (export TEXCOORD_0)",
@@ -1168,6 +1258,42 @@ impl MeshData {
                 return Err(format!("color slot {s} is out of range 0..={MAX_SLOT}"));
             }
             section(&mut blob, b"SLOT", &self.slots);
+        }
+        if !self.relief.is_empty() {
+            let v = self.positions.len();
+            if self.relief.len() != v {
+                return Err(format!(
+                    "{} relief weights for {v} vertices",
+                    self.relief.len()
+                ));
+            }
+            section(&mut blob, b"RLFW", &self.relief);
+        }
+
+        if !self.uv2.is_empty() {
+            let v = self.positions.len();
+            if self.uv2.len() != v {
+                return Err(format!(
+                    "{} second coordinates for {v} vertices",
+                    self.uv2.len()
+                ));
+            }
+            let mut body = Vec::with_capacity(v * 8);
+            for uv in &self.uv2 {
+                put_f32s(&mut body, uv);
+            }
+            section(&mut blob, b"UV2 ", &body);
+        }
+
+        if !self.flutter.is_empty() {
+            if self.flutter.len() != self.positions.len() {
+                return Err(format!(
+                    "{} flutter values for {} vertices (one `_FLUTTER` per vertex expected)",
+                    self.flutter.len(),
+                    self.positions.len()
+                ));
+            }
+            section(&mut blob, b"FLUT", &self.flutter);
         }
 
         if !self.markers.is_empty() {
@@ -1214,6 +1340,21 @@ impl MeshData {
                 }
             }
             section(&mut blob, b"TOON", &body);
+        }
+
+        if !self.surf.is_empty() {
+            let v = self.positions.len();
+            if self.surf.len() != v {
+                return Err(format!(
+                    "{} surface values for {v} vertices",
+                    self.surf.len()
+                ));
+            }
+            let mut body = Vec::with_capacity(8 + v * 4);
+            body.extend_from_slice(&0u32.to_le_bytes());
+            body.extend_from_slice(&self.surf_palette.to_le_bytes());
+            body.extend_from_slice(self.surf.as_flattened());
+            section(&mut blob, b"SURF", &body);
         }
 
         // Bounds over the bind pose and every sampled frame, evaluated by
@@ -1497,6 +1638,11 @@ pub struct ModelOptions {
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
+    /// The surface palette the model names (issue #367,
+    /// [`crate::palette`]): its surface values are read, and baked as
+    /// `SURF` or, for a console, into the vertex colors and slots (before
+    /// `grading`).
+    pub palette: Option<crate::palette::PaletteBake>,
     /// Mirror right-handed glTF geometry, skeleton and clips across X
     /// (`S = diag(-1, 1, 1)`, issue #171) so models match Blender in Trino's
     /// left-handed world. Default `false`. A fake object (`.prim.ron`) is
@@ -1519,6 +1665,9 @@ pub struct ModelOptions {
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
+    /// The strip along the sharp edges (`relief_edges`, issue #368). A level
+    /// of detail (`simplify`) is cut without it.
+    pub relief: Option<crate::relief::ReliefBake>,
     /// Write the PC/Web `TOON` section when `_RAMP`/`_LINE` attributes or
     /// `outline_normals` are present. `false` for console bakes (N64, 3DS).
     pub write_toon: bool,
@@ -1554,6 +1703,7 @@ impl Default for ModelOptions {
             smooth: false,
             ao: None,
             grading: None,
+            palette: None,
             root_motion: Vec::new(),
             events: Default::default(),
             anim_compression: None,
@@ -1569,6 +1719,7 @@ impl Default for ModelOptions {
             textures: Default::default(),
             keep_uvs: false,
             joint_bounds: false,
+            relief: None,
             write_toon: true,
             outline_normals: false,
             outline_hull: None,
@@ -1713,13 +1864,21 @@ pub fn bake_model_measured(
     path: &Path,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
-    finish_model(path, full_mesh(path, opts)?, opts)
+    finish_model(path, &full_mesh(path, opts)?, opts)
+}
+
+/// What the first half of a model's bake gives the second.
+struct FullMesh {
+    data: MeshData,
+    /// For a level's bake: the furthest the model's relief strip, which the
+    /// level is without, moves a point.
+    relief_reach: f32,
 }
 
 /// The first half of a model's bake: its master read, its occlusion traced.
 /// Every level of detail is cut from this same mesh, so a model with `lods`
 /// makes it once ([`ModelSources`]).
-fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
+fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<FullMesh, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let name = path
         .file_name()
@@ -1739,39 +1898,74 @@ fn full_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         data
     };
     apply_clip_meta(&mut data, opts).map_err(|e| err(&e))?;
+    // Before the occlusion, which sees the stones the strip stands out as.
+    // A level is cut without it, and is this far from the model with it.
+    let mut relief_reach = 0.0;
+    if let Some(relief) = &opts.relief {
+        if opts.simplify.is_none() {
+            crate::relief::apply(&mut data, relief).map_err(|e| err(&e))?;
+            data.optimize_vertex_order();
+        } else {
+            let mut cut = data.clone();
+            relief_reach = crate::relief::apply(&mut cut, relief)
+                .map_err(|e| err(&e))?
+                .largest;
+        }
+    }
     if let Some(ao) = &opts.ao {
         crate::ao::bake_vertex_ao(&mut data, ao);
+    }
+    if let Some(palette) = &opts.palette {
+        apply_palette(&mut data, palette).map_err(|e| err(&e))?;
     }
     data.texture = opts
         .texture
         .as_deref()
         .map(trino_core::asset_id)
         .or(gltf_texture);
-    // UVs ride along when the model or one of its submeshes is textured.
+    drop_unused_uvs(&mut data, opts);
+    Ok(FullMesh { data, relief_reach })
+}
+
+/// UVs ride along when the model or one of its submeshes is textured, and
+/// on a palette model: its surfaces are sampled by them.
+fn drop_unused_uvs(data: &mut MeshData, opts: &ModelOptions) {
     let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
     data.keep_uvs = opts.keep_uvs;
-    if data.texture.is_none() && !ranged && !opts.keep_uvs {
+    if data.texture.is_none() && !ranged && !opts.keep_uvs && data.surf.is_empty() {
         data.uvs.clear();
     }
-    Ok(data)
 }
 
 /// The second half: a level cut from it when `opts` asks for one, what the
 /// vertices that are left need, and the bytes.
 fn finish_model(
     path: &Path,
-    mut data: MeshData,
+    full: &FullMesh,
     opts: &ModelOptions,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
-    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let (data, error) = cut(full, opts);
+    Ok((dress(path, data, opts)?, error))
+}
+
+/// The mesh a bake keeps of the full one: itself, or the level of detail
+/// `opts` asks for, and how far that level is from it.
+fn cut(full: &FullMesh, opts: &ModelOptions) -> (MeshData, Option<f32>) {
+    let mut data = full.data.clone();
     // A level is cut from the full mesh with its occlusion, and before what
     // is made of the vertices that are left (a graded color, an outline).
     let mut error = None;
     if let Some(level) = &opts.simplify {
         let made = crate::simplify::simplify(&data, level);
         data = made.mesh;
-        error = Some(made.error);
+        error = Some(made.error + full.relief_reach);
     }
+    (data, error)
+}
+
+/// What is made of the vertices that are left, and the bytes.
+fn dress(path: &Path, mut data: MeshData, opts: &ModelOptions) -> Result<Vec<u8>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     if let Some(blob) = &opts.grading {
         let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
         crate::lut::grade_mesh(&mut data, &lut);
@@ -1788,7 +1982,37 @@ fn finish_model(
         data.toon_attrs.clear();
         data.toon_normals.clear();
     }
-    Ok((data.encode().map_err(|e| err(&e))?, error))
+    data.encode().map_err(|e| err(&e))
+}
+
+/// A console's palette model baked up to where its palette is folded into
+/// its colors, its surfaces kept: what an instance's paint goes over (issue
+/// #372), `opts` being that console's.
+pub(crate) fn surfaces_mesh(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
+    let mut kept = opts.clone();
+    if let Some(palette) = &mut kept.palette {
+        palette.console = None;
+    }
+    Ok(cut(&full_mesh(path, &kept)?, &kept).0)
+}
+
+/// The rest of that console's bake over [`surfaces_mesh`], with `surf` as
+/// the model's surfaces: each entry's mean color, its dirt and occlusion in
+/// the vertex colors, its tint group in the color slots.
+pub(crate) fn folded_model(
+    path: &Path,
+    mesh: &MeshData,
+    opts: &ModelOptions,
+    surf: &[[u8; 4]],
+) -> Result<Vec<u8>, String> {
+    let console = (opts.palette.as_ref())
+        .and_then(|p| p.console.as_deref())
+        .ok_or_else(|| format!("{}: no palette to fold", path.display()))?;
+    let mut data = mesh.clone();
+    data.surf = surf.to_vec();
+    fold_palette(&mut data, console);
+    drop_unused_uvs(&mut data, opts);
+    dress(path, data, opts)
 }
 
 /// The full meshes of a manifest's models while their levels of detail are
@@ -1803,7 +2027,9 @@ pub struct ModelSources {
 struct Source {
     /// Its bakes still to come: the mesh goes with the last.
     left: AtomicUsize,
-    mesh: Mutex<Option<(String, Arc<MeshData>)>>,
+    /// By the options that made each: a master's own, and another's of a
+    /// platform's override.
+    mesh: Mutex<Vec<(String, Arc<FullMesh>)>>,
 }
 
 impl ModelSources {
@@ -1820,7 +2046,7 @@ impl ModelSources {
         let of = count.into_iter().filter(|(_, n)| *n > 1);
         let source = |n| Source {
             left: AtomicUsize::new(n),
-            mesh: Mutex::new(None),
+            mesh: Mutex::new(Vec::new()),
         };
         ModelSources {
             of: of.map(|(name, n)| (name, source(n))).collect(),
@@ -1861,20 +2087,22 @@ impl ModelSources {
             },
             ..opts.clone()
         };
-        let key = format!("{} {first:?}", path.display());
+        // The strip is in the model's mesh and not in its levels'.
+        let strip = opts.relief.is_some() && opts.simplify.is_none();
+        let key = format!("{} {strip} {first:?}", path.display());
         let mesh = {
             let mut slot = source.mesh.lock().unwrap_or_else(|p| p.into_inner());
-            match &*slot {
-                Some((k, mesh)) if *k == key => mesh.clone(),
-                _ => {
+            match slot.iter().find(|(k, _)| *k == key) {
+                Some((_, mesh)) => mesh.clone(),
+                None => {
                     self.read.fetch_add(1, Ordering::Relaxed);
                     let mesh = Arc::new(full_mesh(path, opts)?);
-                    *slot = Some((key, mesh.clone()));
+                    slot.push((key, mesh.clone()));
                     mesh
                 }
             }
         };
-        finish_model(path, (*mesh).clone(), opts)
+        finish_model(path, &mesh, opts)
     }
 
     /// The model `name` needs its mesh no more, baked or kept.
@@ -1882,9 +2110,136 @@ impl ModelSources {
         if let Some(source) = self.of.get(Self::whole(manifest, name))
             && source.left.fetch_sub(1, Ordering::AcqRel) == 1
         {
-            *source.mesh.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            source
+                .mesh
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
         }
     }
+}
+
+/// Check a palette model's surface values against the palette and, for a
+/// console, fold them into the vertex colors and color slots.
+fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> Result<(), String> {
+    let v = data.positions.len();
+    // A fake object has no attributes: entry 0.
+    if data.surf.is_empty() {
+        data.surf = vec![[0, 0, 255, 0]; v];
+        data.surf_facts.none = v;
+    }
+    if data.surf.len() != v {
+        return Err(format!(
+            "{} surface values for {v} vertices",
+            data.surf.len()
+        ));
+    }
+    // The palette's tint groups are the color slots, and toon shading needs
+    // the vertex stream the surfaces take (ADR 0123).
+    if data.slots.iter().any(|&s| s != 0) {
+        return Err(
+            "a palette model has painted color slots (`_SLOT`): the palette's tint groups are its slots"
+                .into(),
+        );
+    }
+    if data.toon_attrs.iter().any(|&a| a != [128, 255]) {
+        return Err("a palette model has toon attributes (`_RAMP`, `_LINE`)".into());
+    }
+    if data.surf_facts.between > 0 {
+        return Err(format!(
+            "{} vertices have an entry between two surfaces (`_ENTRY` or `_SURF` is not a whole \
+             number): an entry is set per face, after any subdivision, never interpolated",
+            data.surf_facts.between
+        ));
+    }
+    let mut missing = std::collections::BTreeMap::new();
+    for s in &data.surf {
+        if !palette.has(s[0]) {
+            *missing.entry(s[0]).or_insert(0usize) += 1;
+        }
+    }
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|(e, n)| format!("index {e} ({n} vertices)"))
+            .collect();
+        let has: Vec<String> = palette
+            .surfaces
+            .iter()
+            .map(|(i, name)| format!("{i} `{name}`"))
+            .collect();
+        return Err(format!(
+            "vertices name surfaces `{}` does not have: {}; it has {}",
+            palette.logical,
+            list.join(", "),
+            has.join(", ")
+        ));
+    }
+    let tris = data.indices.len() / 3;
+    if tris > trino_core::palette::MAX_PALETTE_TRIS {
+        return Err(format!(
+            "a palette model has {tris} triangles: at most {} (split it into models)",
+            trino_core::palette::MAX_PALETTE_TRIS
+        ));
+    }
+    if let Some(console) = &palette.console {
+        fold_palette(data, console);
+    } else {
+        data.surf_palette = trino_core::asset_id(&palette.logical);
+    }
+    Ok(())
+}
+
+/// A console holds no palette: each vertex takes its surface's colors.
+fn fold_palette(data: &mut MeshData, console: &crate::palette::ConsoleColors) {
+    data.slots.clear();
+    data.slots.reserve(data.surf.len());
+    for (color, surf) in data.colors.iter_mut().zip(&data.surf) {
+        let (c, slot) = console.apply(*color, *surf);
+        *color = c;
+        data.slots.push(slot);
+    }
+    data.surf.clear();
+}
+
+/// Where a palette model's surface values come from (`model inspect`).
+pub fn surf_facts(path: &Path, opts: &ModelOptions) -> Result<SurfFacts, String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let mut data = if name.ends_with(".prim.ron") {
+        crate::primitive::Primitive::load(path)?.build()
+    } else {
+        load_gltf(path, opts)?
+    };
+    if data.surf.is_empty() {
+        data.surf_facts.none = data.positions.len();
+    }
+    Ok(data.surf_facts)
+}
+
+/// A file's surface values and where they came from ([`file_masks`]).
+pub type FileMasks = (Vec<[u8; 4]>, SurfFacts);
+
+/// The surface masks a glTF carries (`_ENTRY` with `_DIRT`, `_OCCL` and
+/// `_WET`, or `_SURF`), a value a vertex of the file, whether or not a palette
+/// reads them; `None` when no primitive has any (`model inspect`).
+pub fn file_masks(path: &Path) -> Result<Option<FileMasks>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(path).map_err(|e| err(&e))?;
+    let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(|e| err(&e))?;
+    let buf = |b: gltf::Buffer| buffers.get(b.index()).map(|d| &d.0[..]);
+    let mut out = FileMasks::default();
+    for primitive in document.meshes().flat_map(|m| m.primitives()) {
+        let Some(positions) = primitive.get(&gltf::Semantic::Positions) else {
+            continue;
+        };
+        let surf =
+            read_surf(&primitive, buf, None, positions.count(), &mut out.1).map_err(|e| err(&e))?;
+        out.0.extend(surf);
+    }
+    Ok((out.1.attributes > 0).then_some(out))
 }
 
 /// A master's triangles as the bake reads them (glTF node transforms
@@ -2389,16 +2744,42 @@ fn read_slots<'s>(
     buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
     count: usize,
 ) -> Result<Vec<u8>, String> {
-    use gltf::accessor::{DataType, Dimensions, Iter};
-    let Some(acc) = primitive.get(&gltf::Semantic::Extras("SLOT".into())) else {
+    let Some(vals) = read_whole_numbers(primitive, "SLOT", "slot", buf, count)? else {
         return Ok(vec![0; count]);
     };
+    vals.iter()
+        .map(|&v| {
+            let r = v.round();
+            if (0.0..=MAX_SLOT as f64).contains(&r) {
+                Ok(r as u8)
+            } else {
+                Err(format!("`_SLOT` value {v} is out of range 0..={MAX_SLOT}"))
+            }
+        })
+        .collect()
+}
+
+/// A scalar custom attribute holding a whole number per vertex (`_SLOT`,
+/// `_ENTRY`), as stored; `None` when the primitive has none.
+fn read_whole_numbers<'s>(
+    primitive: &gltf::Primitive,
+    extra: &str,
+    what: &str,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Option<Vec<f64>>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras(extra.into())) else {
+        return Ok(None);
+    };
     if acc.dimensions() != Dimensions::Scalar {
-        return Err("`_SLOT` must be a SCALAR attribute (one slot per vertex)".into());
+        return Err(format!(
+            "`_{extra}` must be a SCALAR attribute (one {what} per vertex)"
+        ));
     }
     if acc.count() != count {
         return Err(format!(
-            "`_SLOT` has {} values for {count} vertices",
+            "`_{extra}` has {} values for {count} vertices",
             acc.count()
         ));
     }
@@ -2416,17 +2797,110 @@ fn read_slots<'s>(
         DataType::I16 => ints::<i16>(acc, buf),
         DataType::U32 => ints::<u32>(acc, buf),
     }
-    .ok_or("`_SLOT` accessor has no readable data")?;
-    vals.iter()
-        .map(|&v| {
-            let r = v.round();
-            if (0.0..=MAX_SLOT as f64).contains(&r) {
-                Ok(r as u8)
-            } else {
-                Err(format!("`_SLOT` value {v} is out of range 0..={MAX_SLOT}"))
-            }
-        })
-        .collect()
+    .ok_or_else(|| format!("`_{extra}` accessor has no readable data"))?;
+    Ok(Some(vals))
+}
+
+/// A surface entry number as a byte; a vertex names one of 16.
+fn entry_number(v: f64, from: &str) -> Result<u8, String> {
+    let r = v.round();
+    if (0.0..=15.0).contains(&r) {
+        Ok(r as u8)
+    } else {
+        Err(format!("`{from}` entry {v} is out of range 0..=15"))
+    }
+}
+
+/// `_SURF` as a four-component attribute: entry (a whole number), then
+/// dirt, occlusion and the free value in 0..=1 (floats) or 0..=255 (bytes).
+/// An attribute's entry that is a blend of two (a subdivided or decimated
+/// mesh interpolates it), past what a float's rounding explains.
+fn is_between(v: f64) -> bool {
+    (v - v.round()).abs() > 0.01
+}
+
+fn read_surf_vector<'s>(
+    primitive: &gltf::Primitive,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+    between: &mut usize,
+) -> Result<Option<Vec<[u8; 4]>>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras("SURF".into())) else {
+        return Ok(None);
+    };
+    if acc.dimensions() != Dimensions::Vec4 || acc.count() != count {
+        return Err(format!(
+            "`_SURF` must be a VEC4 attribute (entry, dirt, occlusion, free) of {count} vertices"
+        ));
+    }
+    let unit = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let out: Option<Vec<Result<[u8; 4], String>>> = match acc.data_type() {
+        DataType::F32 => Iter::<[f32; 4]>::new(acc, buf).map(|it| {
+            it.map(|[e, d, o, w]| {
+                *between += usize::from(is_between(e as f64));
+                Ok([entry_number(e as f64, "_SURF")?, unit(d), unit(o), unit(w)])
+            })
+            .collect()
+        }),
+        DataType::U8 => Iter::<[u8; 4]>::new(acc, buf).map(|it| {
+            it.map(|[e, d, o, w]| Ok([entry_number(e as f64, "_SURF")?, d, o, w]))
+                .collect()
+        }),
+        _ => return Err("`_SURF` holds floats or bytes".into()),
+    };
+    let out = out.ok_or("`_SURF` accessor has no readable data")?;
+    out.into_iter().collect::<Result<_, _>>().map(Some)
+}
+
+/// A primitive's surface values: `_ENTRY` with `_DIRT`, `_OCCL` and `_WET`,
+/// else `_SURF`, else `COLOR_1` (`color1`, red occlusion, green entry in 16
+/// steps of 16, blue dirt), else entry 0.
+fn read_surf<'s>(
+    primitive: &gltf::Primitive,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    color1: Option<Vec<[u8; 4]>>,
+    count: usize,
+    facts: &mut SurfFacts,
+) -> Result<Vec<[u8; 4]>, String> {
+    if let Some(entries) = read_whole_numbers(primitive, "ENTRY", "entry", buf.clone(), count)? {
+        let dirt = read_toon_scalar(primitive, "DIRT", 0, buf.clone(), count)?;
+        let occlusion = read_toon_scalar(primitive, "OCCL", 255, buf.clone(), count)?;
+        let free = read_toon_scalar(primitive, "WET", 0, buf, count)?;
+        facts.attributes += count;
+        facts.between += entries.iter().filter(|&&e| is_between(e)).count();
+        return entries
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| Ok([entry_number(e, "_ENTRY")?, dirt[i], occlusion[i], free[i]]))
+            .collect();
+    }
+    if let Some(surf) = read_surf_vector(primitive, buf, count, &mut facts.between)? {
+        facts.attributes += count;
+        return Ok(surf);
+    }
+    if let Some(colors) = color1 {
+        if colors.len() != count {
+            return Err(format!(
+                "`COLOR_1` has {} values for {count} vertices",
+                colors.len()
+            ));
+        }
+        facts.color1 += count;
+        return Ok(colors
+            .into_iter()
+            .map(|[r, g, b, _]| {
+                let entry = ((g as u16 + 8) >> 4).min(15) as u8;
+                // One step of a byte is rounding, not a blend.
+                if g.abs_diff(entry * 16) > 1 {
+                    facts.fractions += 1;
+                }
+                [entry, b, r, 0]
+            })
+            .collect());
+    }
+    facts.none += count;
+    Ok(vec![[0, 0, 255, 0]; count])
 }
 
 /// Read a per-vertex `0..=1` float or `0..=255` byte scalar custom attribute
@@ -2806,6 +3280,32 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .map_err(|e| err(&e))?;
             let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
                 .map_err(|e| err(&e))?;
+            if let Some(palette) = &opts.palette {
+                if reader.read_tex_coords(0).is_none() {
+                    return Err(err(&format!(
+                        "mesh `{}` has no TEXCOORD_0: a palette model's surfaces are sampled by its UVs (unwrap it, and export UVs)",
+                        mesh.name().unwrap_or("unnamed")
+                    )));
+                }
+                let color1: Option<Vec<[u8; 4]>> = reader
+                    .read_colors(1)
+                    .filter(|_| palette.color1)
+                    .map(|c| c.into_rgba_u8().collect());
+                let surf = read_surf(
+                    &primitive,
+                    buf,
+                    color1,
+                    prim_pos.len(),
+                    &mut data.surf_facts,
+                )
+                .map_err(|e| err(&e))?;
+                data.surf.extend(surf);
+            }
+            // (A part without the mask, beside one that has it, shakes fully.)
+            let prim_leaf = (primitive.get(&gltf::Semantic::Extras("FLUTTER".into())))
+                .map(|_| read_toon_scalar(&primitive, "FLUTTER", 255, buf, prim_pos.len()))
+                .transpose()
+                .map_err(|e| err(&e))?;
             let prim_lod =
                 read_lod_priority(&primitive, buf, prim_pos.len()).map_err(|e| err(&e))?;
 
@@ -2890,6 +3390,12 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .extend(prim_nrm.iter().map(|n| mat_dir(&xform, *n)));
             data.colors.extend(prim_col);
             data.slots.extend(prim_slots);
+            if prim_leaf.is_some() || !data.flutter.is_empty() {
+                data.flutter.resize(base as usize, 254);
+                let leaf =
+                    prim_leaf.unwrap_or_else(|| vec![254; data.positions.len() - base as usize]);
+                data.flutter.extend(leaf.into_iter().map(|f| f.min(254)));
+            }
             data.toon_attrs
                 .extend(prim_ramp.into_iter().zip(prim_line).map(|(r, l)| [r, l]));
             if let Some(lod_p) = prim_lod {
@@ -3209,6 +3715,10 @@ pub(crate) fn scene_library(
         return Err(format!("scene `{file}`: library error: {e}"));
     }
     facts.fill(&mut lib);
+    // (A bake loop's facts carry none.)
+    if lib.collision.is_empty() {
+        lib.collision = crate::collision::ground_meshes(assets_root);
+    }
     lib.impostors = crate::impostor::baked(assets_root);
     Ok(lib)
 }
@@ -3319,9 +3829,13 @@ pub struct ModelFacts {
     /// The levels the bake made of each model with `lods` (issue #376),
     /// nearest first: what `lod: Auto` draws.
     pub lods: std::collections::BTreeMap<String, Vec<trino_scene::ModelLod>>,
+    /// The collision meshes ([`crate::collision::ground_meshes`]).
+    pub collision: std::collections::BTreeMap<u32, std::sync::Arc<[u8]>>,
     /// The maps the manifest gives their glTF materials (issue #365, ADR
     /// 0121). None on a console, which draws no surface with maps.
     pub maps: ModelMapsMap,
+    /// The surface palette each palette model is baked with (issue #367).
+    pub palettes: std::collections::BTreeMap<String, String>,
     tris: std::collections::BTreeMap<String, usize>,
     /// A level to the model it is of and its error.
     levels: std::collections::BTreeMap<String, (String, f32)>,
@@ -3342,6 +3856,9 @@ impl ModelFacts {
             self.submeshes.insert(logical.into(), made.submeshes);
         }
         self.tris.insert(logical.into(), made.tris);
+        if let Some(palette) = &decl.palette {
+            self.palettes.insert(logical.into(), palette.clone());
+        }
         if let (Some(g), Some(error)) = (&decl.generated, made.lod_error) {
             let of = format!("models/{}", g.of);
             self.lods
@@ -3400,9 +3917,11 @@ impl ModelFacts {
     /// Hand it to a scene's library.
     pub fn fill(self, lib: &mut trino_scene::Library) {
         lib.model_bounds = self.bounds;
+        lib.collision = self.collision;
         lib.model_submeshes = self.submeshes;
         lib.model_lods = self.lods;
         lib.model_maps = self.maps;
+        lib.model_palettes = self.palettes;
     }
 }
 
@@ -3447,10 +3966,13 @@ pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> Mo
     let (pc, made) = (crate::Platform::Pc, |platform, which: Which| {
         baked_facts(assets_root, &manifest, platform, which)
     });
-    if platform == pc {
-        return made(pc, Which::All);
-    }
-    platform_boxes(assets_root, &manifest, platform).with_levels(&made(platform, Which::Levels))
+    let mut facts = if platform == pc {
+        made(pc, Which::All)
+    } else {
+        platform_boxes(assets_root, &manifest, platform).with_levels(&made(platform, Which::Levels))
+    };
+    facts.collision = crate::collision::ground_meshes(assets_root);
+    facts
 }
 
 /// What every platform is told alike: the boxes and submeshes of the PC's

@@ -40,6 +40,12 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// The report's layout of this name.
+fn layout<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    let all = report["layouts"].as_array().unwrap();
+    all.iter().find(|l| l["name"] == name).unwrap()
+}
+
 #[test]
 fn the_shipped_layout_passes_on_every_platform() {
     for platform in ["pc", "web", "3ds", "n64"] {
@@ -47,15 +53,23 @@ fn the_shipped_layout_passes_on_every_platform() {
         assert!(o.status.success(), "{platform}: {}", said(&o));
         let v = json(&o);
         assert_eq!(v["ok"], true, "{v}");
-        let layout = &v["layouts"][0];
-        assert_eq!(layout["name"], "doorway");
+        let layout = layout(&v, "doorway");
         assert_eq!(layout["maps"], serde_json::json!(["normal"]));
         let sheets = layout["sheets"].as_array().unwrap();
-        assert_eq!(sheets.len(), 2, "{v}");
-        // Every strip survives, the N64's 64x64 sheets included.
-        for sheet in sheets {
-            for strip in sheet["strips"].as_array().unwrap() {
-                assert_eq!(strip["survives"], true, "{platform}: {strip}");
+        assert_eq!(sheets.len(), 3, "{v}");
+        assert!(
+            sheets
+                .iter()
+                .any(|s| s["sheet"] == "sprites/street_dressed"),
+            "{v}"
+        );
+        // Every strip of every layout survives, the consoles' small sheets
+        // included.
+        for layout in v["layouts"].as_array().unwrap() {
+            for sheet in layout["sheets"].as_array().unwrap() {
+                for strip in sheet["strips"].as_array().unwrap() {
+                    assert_eq!(strip["survives"], true, "{platform}: {strip}");
+                }
             }
         }
         if platform == "n64" {
@@ -69,7 +83,9 @@ fn the_shipped_layout_passes_on_every_platform() {
 #[test]
 fn the_bleed_of_each_strip_comes_with_a_distance() {
     let v = json(&xtask(&["trim", "check", "--json"]));
-    let strips = v["layouts"][0]["sheets"][0]["strips"].as_array().unwrap();
+    let strips = layout(&v, "doorway")["sheets"][0]["strips"]
+        .as_array()
+        .unwrap();
     let of = |name: &str| strips.iter().find(|s| s["name"] == name).unwrap();
     // Padding 8: level floor(log2 8) + 2 = 5; padding 4: level 4.
     assert_eq!(of("cornice")["bleed_mip"], 5);

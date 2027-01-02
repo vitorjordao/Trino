@@ -177,6 +177,7 @@ mod tests {
 
     fn geom(min: [f32; 3], max: [f32; 3], sockets: &[([f32; 3], [f32; 3])]) -> PartGeom {
         PartGeom {
+            faces: Vec::new(),
             tris: Vec::new(),
             sockets: sockets
                 .iter()

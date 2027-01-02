@@ -21,6 +21,7 @@ use eframe::egui::{
 use eframe::egui_wgpu::RenderState;
 use trino_asset_pipeline::MeshData;
 use trino_asset_pipeline::particles::ParticlesDef;
+use trino_core::foliage::{Foliage, FoliageView};
 use trino_core::{
     Color, DebugView, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
@@ -33,6 +34,7 @@ use crate::carried::{self, Effects, Through};
 use crate::gizmo::{self, AxisEvent, OrbitCam, Proj, RenderCam};
 use crate::index::{self, Index};
 use crate::overlay::{Frame, Into, Items, Overlay};
+use crate::play::PlaySession;
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 use crate::tools::gizmo::{GizmoMode, Handle};
@@ -128,8 +130,33 @@ impl AssetPayload {
     }
 }
 
+/// A decal material dropped on a surface.
+pub(crate) struct DecalDrop {
+    pub entity: trino_scene::Entity,
+    /// The draw item it lands on.
+    pub on: String,
+    /// The entity that has to become `static` for it to show.
+    pub make_static: Option<Vec<usize>>,
+}
+
+/// What of a view's picture is under a point.
+struct SurfaceHit<'a> {
+    /// Along the ray, in its own length.
+    distance: f32,
+    sub: usize,
+    submeshes: usize,
+    item: &'a trino_scene::DrawItem,
+    /// Its own model is what is drawn there, not a LOD level.
+    own: bool,
+    impostor: bool,
+    /// Out of the face, toward the camera.
+    normal: Vec3,
+}
+
 pub struct ViewInput<'a> {
     pub scene: &'a Scene,
+    /// The strokes no paint file holds yet (issue #372).
+    pub kept: &'a [crate::tools::brush::PaintedFile],
     pub resolved: &'a Resolved,
     /// The scene's products (issue #381), drawn over `resolved`.
     pub products: Option<&'a crate::products::Overlay>,
@@ -258,11 +285,17 @@ pub enum ViewAction {
     SetTransforms(Vec<(Vec<usize>, Transform)>),
     /// The same, of a collider, a light, a prop or the sun (the Shape tool).
     SetShape(knobs::Edit),
+    /// A brush stroke ended: its paint files, and the scene's `paint:` lines,
+    /// as one undo step (issue #372).
+    Paint(Vec<crate::tools::brush::PaintedFile>),
     /// The session's snap steps become the project's (`assets/editor.ron`).
     SaveSnapSteps,
     Drop(AssetPayload, Vec3),
     /// This material goes on that model.
     PutMaterial(crate::dress::Target, String),
+    /// A decal material dropped on a surface: a new projector there, and the
+    /// entity to make `static`, where the surface is not.
+    AddDecal(Box<trino_scene::Entity>, Option<Vec<usize>>),
     /// It was dropped on something that takes none: why.
     Refused(String),
     ToggleAnimate,
@@ -398,6 +431,8 @@ pub struct Viewport {
     uploaded_gen: u64,
     /// The key of the products whose meshes the renderer holds.
     uploaded_products: u64,
+    /// The masks it holds, the products' and the brush's.
+    masks: Vec<u32>,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
     /// Why the last frame was drawn, for a test that expected none.
@@ -420,6 +455,8 @@ pub struct Viewport {
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
+    /// The paint brush (issue #372); the Scene view's.
+    pub brush: Box<crate::tools::brush::Brush>,
     /// The frame it was last drawn in.
     drawn: u64,
     /// Delete is held on after it took a point of a path out.
@@ -489,6 +526,29 @@ fn with_stops(
     Some(post)
 }
 
+impl ViewInput<'_> {
+    /// Whether the `stand_in` card `item` is to be seen: its portal is
+    /// selected, and its door is not previewed open.
+    fn card_asked_for(&self, item: &trino_scene::DrawItem) -> bool {
+        let own = |path: &[usize]| path == item.owner;
+        let selected = self.selected.is_some_and(own) || self.extra.iter().any(|p| own(p));
+        let open = self.doors.all || self.doors.some.contains(&item.name);
+        selected && !item.from_prefab && !open
+    }
+
+    /// The cards asked for, by item: selecting a door is no edit.
+    fn cards(&self) -> Vec<usize> {
+        if !self.index.has(crate::index::VOLUME) {
+            return Vec::new();
+        }
+        let items = self.resolved.items.iter().enumerate();
+        items
+            .filter(|(_, i)| i.stand_in() && self.card_asked_for(i))
+            .map(|(n, _)| n)
+            .collect()
+    }
+}
+
 /// From where a view looks, for what is drawn of a scene.
 struct Sight {
     /// Where its LOD levels are measured from.
@@ -508,9 +568,11 @@ impl Sight {
     /// the Inspector's preview distance, for the entity being tuned). `None`
     /// is in a cell out of view, or past a camera's `far`.
     fn pick(&self, input: &ViewInput, item: &trino_scene::DrawItem) -> Option<LodPick> {
-        // (A view that culls by cells is the game's: no stand-in.)
+        // A doorway's `stand_in` card is the game's, while the room is not
+        // loaded: a view that culls by cells never draws it, one that shows
+        // everything only for the door that is selected.
         if !trino_core::vis::in_view(item.cell, self.cells)
-            || (self.cells != u64::MAX && item.stand_in())
+            || (item.stand_in() && !(self.cells == u64::MAX && input.card_asked_for(item)))
             || input.doors.hides(input.resolved, item)
         {
             return None;
@@ -552,7 +614,11 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
     /// The key of the products drawn (issue #381).
     products: u64,
+    /// The brush's version (issue #372).
+    paint: u64,
     doors: crate::interior::DoorPreview,
+    /// The doorway cards the selection asks for.
+    cards: Vec<usize>,
 }
 
 /// A plain white light from where the camera looks, a little from above: what
@@ -712,6 +778,7 @@ impl Viewport {
             wire_lines: 0,
             uploaded_gen: u64::MAX,
             uploaded_products: 0,
+            masks: Vec::new(),
             rendered: None,
             flash: None,
             #[cfg(test)]
@@ -738,6 +805,7 @@ impl Viewport {
             hovered_by: None,
             camera_was: None,
             box_start: None,
+            brush: Default::default(),
             drawn: 0,
             deleting: false,
             deleted_at: None,
@@ -780,6 +848,7 @@ impl Viewport {
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
             self.uploaded_gen = project.generation;
             self.uploaded_products = 0;
+            self.brush.forget();
             self.profile = profile;
             self.quality_applied = None;
             self.reregister();
@@ -1132,6 +1201,11 @@ impl Viewport {
         self.surface_drawn = shown.ask(&mut self.renderer, space);
     }
 
+    /// The platform whose `[art]` target the `density` view reads.
+    pub fn density_platform(&self) -> trino_asset_pipeline::Platform {
+        trino_asset_pipeline::Platform::of(target_of(self.profile))
+    }
+
     /// The surface views this look has, and the depth's range.
     pub fn surface_menu(&mut self, ui: &mut egui::Ui) {
         let r = &self.renderer;
@@ -1169,6 +1243,7 @@ impl Viewport {
         // Water surfaces flow with the preview clock; ripples dropped from
         // the material inspector ring out.
         r.set_water(input.water.0, input.water.1);
+        r.set_wind(input.water.0, env.core_wind().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // What the selected camera sees, before any draw of this view.
@@ -1356,6 +1431,26 @@ impl Viewport {
         };
     }
 
+    /// The bytes of the painted masks on the renderer, for tests.
+    #[cfg(test)]
+    pub fn mask_bytes(&self) -> u64 {
+        self.renderer.mask_bytes()
+    }
+
+    /// Play `session` here, with the meshes its scene's products made.
+    pub fn play_here(&mut self, session: PlaySession) {
+        for m in &session.models {
+            self.renderer.upload_mesh(m.id, m.tmdl.clone());
+        }
+        for (id, blob) in &session.masks {
+            self.renderer.upload_mask(*id, blob);
+            self.masks.push(*id);
+        }
+        // (The view's own are uploaded again when it draws the scene.)
+        self.uploaded_products = 0;
+        self.play = Some(session);
+    }
+
     /// Draw the scene's 3D as `shot` sees it, on the target or the screen.
     fn draw_shot(&mut self, input: &ViewInput, shot: &Shot) -> Drew {
         let Shot {
@@ -1367,7 +1462,30 @@ impl Viewport {
             for m in &o.models {
                 self.renderer.upload_mesh(m.id, m.tmdl.clone());
             }
+            for (id, blob) in &o.mask_blobs {
+                self.renderer.upload_mask(*id, blob);
+                self.masks.push(*id);
+            }
             self.uploaded_products = o.key;
+        }
+        // The brush's masks go over the products' until those have the paint.
+        self.brush.products(input.products.map(|o| o.key));
+        for (id, blob) in self.brush.uploads() {
+            self.renderer.upload_mask(id, &blob);
+            self.masks.push(id);
+        }
+        // Those nothing names any more go (a stroke's, an older scene's).
+        if let Some(o) = input.products {
+            self.masks.sort_unstable();
+            self.masks.dedup();
+            let (renderer, brush) = (&mut self.renderer, &self.brush);
+            self.masks.retain(|&id| {
+                let named = brush.shows(id) || o.mask_blobs.iter().any(|(m, _)| *m == id);
+                if !named {
+                    renderer.remove_mask(id);
+                }
+                named
+            });
         }
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
@@ -1395,11 +1513,37 @@ impl Viewport {
         let lod = &mut drew.lod;
         let overlay = input.products;
         let shown = input.resolved.items.iter().enumerate();
+        // Each item with the painted mask it draws (issue #372).
+        let brush = &self.brush;
+        // (While the brush paints an item that a copy stands for, a burn's,
+        // the item itself draws with the brush's mask, and its copy waits.)
+        let painting =
+            |i: usize| brush.mask(i).is_some() && overlay.is_some_and(|o| o.copies.contains(&i));
+        // (While it paints a piece a cluster draws for, the clusters are away
+        // and their pieces draw as they are: the two would lie on each other.)
+        let apart = overlay.is_some_and(|o| o.merged.iter().any(|&i| brush.mask(i).is_some()));
         let shown = shown
-            .filter(|(i, _)| !overlay.is_some_and(|o| o.hidden.contains(i)))
-            .map(|(_, item)| item)
-            .chain(overlay.into_iter().flat_map(|o| &o.extra));
-        for item in shown.filter(|_| *look == Look::Shaded) {
+            .filter(|(i, _)| {
+                painting(*i)
+                    || overlay
+                        .is_none_or(|o| !o.hidden.contains(i) || apart && o.merged.contains(i))
+            })
+            .map(|(i, item)| {
+                let mask = brush.mask(i);
+                let mask = mask.or_else(|| overlay.and_then(|o| o.masks.get(&i).copied()));
+                (mask, item)
+            })
+            .chain(overlay.into_iter().flat_map(|o| {
+                let masks = o.extra_masks.iter().copied().chain(std::iter::repeat(None));
+                let extra = masks.zip(&o.extra).enumerate();
+                extra
+                    .filter(move |(n, (_, item))| {
+                        !o.copies.get(*n).is_some_and(|&i| painting(i))
+                            && !(apart && o.is_cluster(item))
+                    })
+                    .map(|(_, drawn)| drawn)
+            }));
+        for (mask, item) in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
             };
@@ -1464,7 +1608,33 @@ impl Viewport {
                 ..trino_core::scene::NodeAccess::NONE
             };
             let item = flashing.as_ref().unwrap_or(item);
+            r.set_draw_mask(mask);
             item.draw_with(r, *id, &place(&item.matrix), &params, &access);
+            r.set_draw_mask(None);
+        }
+        // The scene's plants (issue #374): thinned with distance in the Game
+        // view, as a game draws them; whole in the Scene view.
+        if *look == Look::Shaded
+            && let Some(o) = input.products
+            && input.resolved.plants_seen(sight.cells)
+        {
+            let eye = shot.camera.eye;
+            let view = match self.kind {
+                ViewKind::Game => {
+                    let q = self.quality_applied.filter(|_| self.profile.is_native());
+                    FoliageView::with_quality(eye, &q.unwrap_or(QualitySettings::HIGH))
+                }
+                ViewKind::Scene => FoliageView {
+                    near: f32::MAX / 4.0,
+                    far: f32::MAX / 2.0,
+                    ..FoliageView::new(eye)
+                },
+            };
+            for (_, blob) in &o.foliage {
+                if let Ok(foliage) = Foliage::parse(blob) {
+                    foliage.draw_under(r, &view, ortho.then_some(&rc.world));
+                }
+            }
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
@@ -1570,6 +1740,91 @@ impl Viewport {
         pos: Pos2,
         whole: bool,
     ) -> Option<Result<crate::dress::Target, String>> {
+        let hit = match self.hit_at(proj, input, pos)? {
+            Ok(hit) => hit,
+            Err(why) => return Some(Err(why)),
+        };
+        let item = hit.item;
+        if hit.impostor {
+            return Some(Err(format!(
+                "`{}` is a picture of itself from this far (an impostor): go nearer",
+                item.name
+            )));
+        }
+        // What is there has the entity's `material`: the whole model's.
+        if !hit.own && !whole && !item.surfaces.is_empty() {
+            return Some(Err(format!(
+                "`{}` is a lighter model from this far, and has a material for each submesh: \
+                 go nearer, or hold Alt for the whole model",
+                item.name
+            )));
+        }
+        let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
+        Some(part.and_then(|part| {
+            let target = crate::dress::Target {
+                path: item.owner.clone(),
+                part,
+                slot: (hit.own && !whole).then_some((hit.sub, hit.submeshes)),
+                platform: self.target(),
+            };
+            crate::dress::check(input.scene, input.lib, &target).map(|()| target)
+        }))
+    }
+
+    /// The projector a decal material dropped at `pos` makes: on the surface
+    /// there, facing out of it.
+    pub(crate) fn decal_at(
+        &self,
+        proj: &Proj,
+        input: &ViewInput,
+        pos: Pos2,
+        material: &str,
+    ) -> Option<Result<DecalDrop, String>> {
+        let hit = match self.hit_at(proj, input, pos)? {
+            Ok(hit) => hit,
+            Err(why) => return Some(Err(why)),
+        };
+        let item = hit.item;
+        // A decal is cut from `static` surfaces alone: the one it is dropped
+        // on becomes one, or it would show nothing.
+        let make_static = match item.art.as_ref().is_some_and(|a| a.fixed) {
+            true => None,
+            false => {
+                if input.resolved.of_a_leaf(item) {
+                    return Some(Err(format!(
+                        "no decal shows on `{}`, a door's leaf: it moves with the door",
+                        item.name
+                    )));
+                }
+                if let Some(why) = crate::dress::not_static(input.scene, input.lib, &item.owner) {
+                    return Some(Err(format!(
+                        "no decal shows on `{}`, which cannot be `static` ({why})",
+                        item.name
+                    )));
+                }
+                Some(item.owner.clone())
+            }
+        };
+        let (o, d) = proj.ray(pos);
+        let at = o + d * hit.distance;
+        let mut entity = crate::dress::projector(material, at, hit.normal);
+        if let Some(decal) = &mut entity.decal {
+            crate::dress::take_strip(decal, input.lib, &input.project.trims);
+        }
+        Some(Ok(DecalDrop {
+            entity,
+            on: item.name.clone(),
+            make_static,
+        }))
+    }
+
+    /// The surface this view shows under `pos`.
+    fn hit_at<'i>(
+        &self,
+        proj: &Proj,
+        input: &ViewInput<'i>,
+        pos: Pos2,
+    ) -> Option<Result<SurfaceHit<'i>, String>> {
         use trino_scene::DrawItem;
         if !proj.rect.contains(pos) {
             return None;
@@ -1610,9 +1865,9 @@ impl Viewport {
         };
         let mut bounds: Vec<_> = input.resolved.items.iter().filter_map(bound).collect();
         bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut best: Option<(f32, usize, usize, &DrawItem, bool, bool)> = None;
+        let mut best: Option<SurfaceHit<'i>> = None;
         for (t, item, asset, impostor) in bounds {
-            if best.is_some_and(|(near, ..)| near < t) {
+            if best.as_ref().is_some_and(|b| b.distance < t) {
                 break; // every bound from here on begins behind that surface
             }
             let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
@@ -1627,37 +1882,21 @@ impl Viewport {
                 double_sided: item.params.double_sided,
                 any_scale,
             };
-            if let Some((t, sub)) = crate::dress::ray_mesh(o, d, &mesh, &drawn)
-                && best.is_none_or(|(near, ..)| t < near)
+            if let Some((t, sub, normal)) = crate::dress::ray_mesh_at(o, d, &mesh, &drawn)
+                && best.as_ref().is_none_or(|b| t < b.distance)
             {
-                best = Some((t, sub, mesh.submesh_count(), item, own, impostor));
+                best = Some(SurfaceHit {
+                    distance: t,
+                    sub,
+                    submeshes: mesh.submesh_count(),
+                    item,
+                    own,
+                    impostor,
+                    normal,
+                });
             }
         }
-        let (_, sub, submeshes, item, own, impostor) = best?;
-        if impostor {
-            return Some(Err(format!(
-                "`{}` is a picture of itself from this far (an impostor): go nearer",
-                item.name
-            )));
-        }
-        // What is there has the entity's `material`: the whole model's.
-        if !own && !whole && !item.surfaces.is_empty() {
-            return Some(Err(format!(
-                "`{}` is a lighter model from this far, and has a material for each submesh: \
-                 go nearer, or hold Alt for the whole model",
-                item.name
-            )));
-        }
-        let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
-        Some(part.and_then(|part| {
-            let target = crate::dress::Target {
-                path: item.owner.clone(),
-                part,
-                slot: (own && !whole).then_some((sub, submeshes)),
-                platform: self.target(),
-            };
-            crate::dress::check(input.scene, input.lib, &target).map(|()| target)
-        }))
+        best.map(Ok)
     }
 
     // -------------------------------------------------------------- show --
@@ -1742,7 +1981,9 @@ impl Viewport {
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
             products: input.products.map_or(0, |o| o.key),
+            paint: self.brush.version,
             doors: input.doors.clone(),
+            cards: input.cards(),
         };
         let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
@@ -1766,6 +2007,8 @@ impl Viewport {
         self.picture = picture_px;
         // The effects play on, wherever this frame is drawn.
         let scale = self.quality_settings().map_or(1.0, |q| q.particle_scale);
+        let quality =
+            (self.quality_settings()).unwrap_or(trino_core::quality::QualitySettings::HIGH);
         let effects = self.play.is_none() && {
             let seen = (self.sight(input).eye, scale);
             self.effects.step(input, self.target(), seen, dt)
@@ -1778,6 +2021,7 @@ impl Viewport {
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
             session.particle_scale = scale;
+            session.quality = quality;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
             self.surface_drawn = self.surface.ask(&mut self.renderer, Space::WORLD);
             self.surface_rendered = self.surface;
@@ -1928,9 +2172,11 @@ impl Viewport {
         let busy = self.tools.busy();
         let mode = busy.unwrap_or(self.gizmo);
         let hand = self.hand && busy.is_none();
-        let shaping = mode == GizmoMode::Shape;
+        // The brush has the left button while it is on (issue #372).
+        let brushing = self.brush.on && editing && !input.prefab && self.play.is_none() && !hand;
+        let shaping = mode == GizmoMode::Shape && !brushing;
         // A part picked in the Kit tab takes the pointer: no handles to hit.
-        let placing = input.kit.is_some() && editing && !hand && self.play.is_none();
+        let placing = input.kit.is_some() && editing && !hand && !brushing && self.play.is_none();
         if placing {
             if let Some(m) = mouse {
                 let (from, dir) = proj.ray(m);
@@ -1944,7 +2190,7 @@ impl Viewport {
                 actions.push(ViewAction::KitPlace(from, dir));
             }
         }
-        let gizmo = if hand || sel_item.is_none() || !editing || shaping || placing {
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping || brushing || placing {
             None
         } else {
             self.tools.gizmo(mode, &proj, input)
@@ -2022,6 +2268,11 @@ impl Viewport {
         }
         if self.tools.dragging() && !ui.input(|i| i.pointer.primary_down()) {
             self.tools.end();
+        }
+
+        let painting = brushing && self.brush.input(ui, &response, &proj, input, &mut actions);
+        if !brushing && self.brush.painting() {
+            self.brush.forget();
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
@@ -2132,6 +2383,7 @@ impl Viewport {
             if response.drag_started_by(egui::PointerButton::Primary)
                 && !alt
                 && !self.hand
+                && !painting
                 && press_handle.is_none()
                 && !on_dot
             {
@@ -2231,6 +2483,7 @@ impl Viewport {
             None => None,
         };
         if response.clicked_by(egui::PointerButton::Primary)
+            && !painting
             && !on_dot
             && !placing
             && !(self.hand && self.kind == ViewKind::Scene)
@@ -2303,6 +2556,15 @@ impl Viewport {
             let shown = (frame, input.content);
             self.collider_marks.show(to, shown, items, key, draw);
             vis_volumes(&painter, &proj, input);
+        }
+        if editing
+            && self.choice.clusters
+            && let Some(o) = input.products
+        {
+            let stroke = Stroke::new(1.0, c::CLUSTER.gamma_multiply(0.8));
+            for b in &o.clusters {
+                wire_box(&painter, &proj, b, stroke);
+            }
         }
         if self.kind == ViewKind::Scene && !playing {
             cameras(
@@ -2434,6 +2696,10 @@ impl Viewport {
             let at = ui.input(|i| i.pointer.interact_pos());
             self.tools.draw_shape(&painter, &proj, dots, at);
         }
+        if brushing {
+            self.brush.draw(&painter, &proj, mouse);
+            self.brush.panel(ui, image_rect);
+        }
 
         if placing && let Some(lines) = input.kit {
             for [a, b] in lines {
@@ -2458,7 +2724,50 @@ impl Viewport {
                 painter.rect_filled(plate, CornerRadius::same(6), c::BG1.gamma_multiply(0.9));
                 painter.galley(at, text, color);
             };
-            if let AssetPayload::Material(l) = &*payload {
+            // (Shift: on the model as its material, for a quad that is one.)
+            let decal = match &*payload {
+                AssetPayload::Material(l) => {
+                    let says = input.lib.materials.get(l).is_some_and(|m| m.decal);
+                    says && !ui.input(|i| i.modifiers.shift)
+                }
+                _ => false,
+            };
+            if let AssetPayload::Material(l) = &*payload
+                && decal
+            {
+                let on = match playing {
+                    true => Some(Err("this is the game running: stop it first".to_string())),
+                    false => self.decal_at(&proj, input, m, l),
+                };
+                match on {
+                    Some(Ok(drop)) => {
+                        let also = match drop.make_static {
+                            Some(_) => ", which becomes static",
+                            None => "",
+                        };
+                        let on = &drop.on;
+                        note(
+                            m,
+                            format!(
+                                "{} decal {l} on {on}{also} (Shift: as its material)",
+                                icon::PALETTE
+                            ),
+                            c::ACCENT_TEXT,
+                        );
+                        if dropped {
+                            let entity = Box::new(drop.entity);
+                            actions.push(ViewAction::AddDecal(entity, drop.make_static));
+                        }
+                    }
+                    Some(Err(why)) => {
+                        note(m, format!("{} {why}", icon::WARNING), c::WARN);
+                        if dropped {
+                            actions.push(ViewAction::Refused(why));
+                        }
+                    }
+                    None => note(m, "Drop it on a surface".into(), c::TEXT_WEAK),
+                }
+            } else if let AssetPayload::Material(l) = &*payload {
                 // Alt: every submesh of the model.
                 let whole = ui.input(|i| i.modifiers.alt);
                 let on = match playing {
@@ -3250,7 +3559,7 @@ impl Viewport {
                             ] {
                                 if theme::toggle_icon(
                                     ui,
-                                    !self.hand && self.gizmo == mode,
+                                    !self.hand && !self.brush.on && self.gizmo == mode,
                                     glyph,
                                     tip,
                                 )
@@ -3258,12 +3567,13 @@ impl Viewport {
                                 {
                                     self.gizmo = mode;
                                     self.hand = false;
+                                    self.brush.on = false;
                                 }
                             }
                             ui.separator();
                             // (Before the grid, the colliders, the clips, the
                             // effects.)
-                            if self.tools.toolbar(ui, self.gizmo, 4) {
+                            if self.tools.toolbar(ui, self.gizmo, 5) {
                                 actions.push(ViewAction::SaveSnapSteps);
                             }
                             if theme::toggle_icon(ui, self.show_grid, icon::GRID_FOUR, "Grid (G)")
@@ -3336,6 +3646,21 @@ impl Viewport {
                                 }
                                 if !input.animate {
                                     actions.push(ViewAction::ToggleAnimate);
+                                }
+                            }
+                            // (No room for it in a narrow window: B, or View ›
+                            // Paint brush.)
+                            if ui.available_width() >= 33.0 {
+                                let on = self.brush.on;
+                                let tip = "Paint brush (B): masks on the selected instances, or a lawn's plants";
+                                let r = theme::toggle_icon(ui, on, icon::PAINT_BRUSH, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Checkbox;
+                                    egui::WidgetInfo::selected(kind, true, on, "Paint brush")
+                                });
+                                if r.clicked() {
+                                    self.brush.on = !on;
+                                    self.hand = false;
                                 }
                             }
                             // The AO menu, when the toolbar has room for it and

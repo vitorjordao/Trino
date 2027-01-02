@@ -121,6 +121,13 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `UV2 ` (issue #366, ADR 0129): per vertex a second texture coordinate,
+///   `f32 u, f32 v`: of a projected decal over a marched surface, that
+///   surface's. Read on the PC and the Web, which alone march.
+/// - `FLUT` (issue #374, ADR 0130): per vertex `u8` leaf flutter mask,
+///   0..=254 (0 stiff, 254 shakes fully), glTF attribute `_FLUTTER`. Read on
+///   the PC and the Web, which alone sway; a mesh without it shakes by its
+///   height above the root.
 /// - `SUBM` (issue #177, ADR 0059): the index array split into **submeshes**,
 ///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
 ///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
@@ -141,6 +148,11 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   joint that owns vertices, in that joint's space at the bind pose. `u32
 ///   count`, then per entry `u8 joint, min f32*3, max f32*3`
 ///   ([`Mesh::joint_bounds`]). Not read by the T&L.
+/// - `SURF` (issue #367, ADR 0123; PC and Web only): what each vertex of a
+///   model with a surface palette is. `u32 flags` (0), `u32` the palette's
+///   id ([`Mesh::surf_palette`]), then 4 bytes per vertex: entry index
+///   (0..=15), dirt, occlusion (255: none), free ([`Mesh::surf`]). The consoles' bake puts the entries' mean colors in
+///   the vertex colors instead.
 /// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
 ///   (twist and bend correctives) evaluated after clips, layers and foot IK.
 ///   Compiled out of N64 (`target_os = "none"`), skipped by older readers.
@@ -283,6 +295,9 @@ pub struct Mesh<'a> {
     wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
+    /// `FLUT`: how much each vertex shakes in the wind, 0..=254.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<&'a [u8]>,
     /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
     submeshes: &'a [[u8; SUBMESH_BYTES]],
     /// `MRKR`: the section body, `u32 count` first (empty: no markers),
@@ -298,6 +313,21 @@ pub struct Mesh<'a> {
     /// as raw bytes (PC and Web only).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<&'a [[u8; 3]]>,
+    /// `SURF`: per-vertex surface values of a palette model (PC and Web
+    /// only).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<&'a [[u8; 4]]>,
+    /// The id of the palette the surface values were baked against.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
+    /// `RLFW`: what of a parallax's depth the march draws at each vertex
+    /// (PC and Web: nothing else marches).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    march: Option<&'a [u8]>,
+    /// `UV2 `: a second texture coordinate, two `f32` a vertex. A decal over
+    /// a marched surface holds that surface's (PC and Web).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    uv2: Option<&'a [[u8; 8]]>,
     /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
     /// none baked), checked once at parse. Compiled out of N64.
     #[cfg(not(target_os = "none"))]
@@ -374,6 +404,16 @@ pub struct MeshLayout {
     toon_attrs: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    surf_palette: u32,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    march: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    uv2: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    flutter: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -421,6 +461,16 @@ impl MeshLayout {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -711,6 +761,16 @@ impl<'a> Mesh<'a> {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -876,6 +936,15 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.slots = Some(&body[..v]);
                 }
+                b"FLUT" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v || body[..v].iter().any(|&f| f > 254) {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.flutter = Some(&body[..v]);
+                    }
+                }
                 b"SUBM" => mesh.submeshes = mesh.parse_submeshes(body)?,
                 b"MRKR" => {
                     if !Self::check_markers(body, mesh.joint_count()) {
@@ -919,6 +988,46 @@ impl<'a> Mesh<'a> {
                         }
                     }
                 }
+                b"SURF" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        let end = v
+                            .checked_mul(4)
+                            .and_then(|b| b.checked_add(8))
+                            .ok_or(MeshError::BadSection)?;
+                        if len < end || rd_u32(body, 0) != 0 {
+                            return Err(MeshError::BadSection);
+                        }
+                        let surf: &[[u8; 4]] = body[8..end].as_chunks().0;
+                        // A shader indexes the palette with it.
+                        if surf
+                            .iter()
+                            .any(|s| s[0] as usize >= crate::palette::MAX_ENTRIES)
+                        {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.surf = Some(surf);
+                        mesh.surf_palette = rd_u32(body, 4);
+                    }
+                }
+                b"RLFW" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.march = Some(&body[..v]);
+                    }
+                }
+                b"UV2 " => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v * 8 {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.uv2 = Some(body[..v * 8].as_chunks().0);
+                    }
+                }
                 b"HLPR" => {
                     #[cfg(not(target_os = "none"))]
                     {
@@ -946,6 +1055,12 @@ impl<'a> Mesh<'a> {
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
+        }
+        // A skinned mesh's spare words are its joints': it marches whole,
+        // and no path reads a share (the bake writes none).
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if mesh.skeleton.is_some() {
+            mesh.march = None;
         }
         // Four weights replace two.
         if mesh.wide.is_some() {
@@ -985,6 +1100,16 @@ impl<'a> Mesh<'a> {
             toon_attrs: self.toon_attrs.map(|a| span(a.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: self.surf.map(|s| span(s.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: self.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: self.march.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: self.uv2.map(|u| span(u.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1041,6 +1166,16 @@ impl<'a> Mesh<'a> {
             toon_attrs: l.toon_attrs.map(|a| a.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf: l.surf.map(|s| s.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            surf_palette: l.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: l.march.map(|m| m.get(blob)),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: l.uv2.map(|u| u.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: l.flutter.map(|f| f.get(blob)),
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1105,6 +1240,13 @@ impl<'a> Mesh<'a> {
             wide: self.wide.map(|_| none),
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
+            surf: self.surf.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: self.march.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            uv2: self.uv2.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            flutter: self.flutter.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1263,6 +1405,12 @@ impl<'a> Mesh<'a> {
     #[inline]
     pub fn submesh_draws(&self) -> usize {
         self.submeshes.len().max(1)
+    }
+
+    /// The vertex colors, one per vertex.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn colors(&self) -> &'a [[u8; 4]] {
+        self.colors
     }
 
     /// This mesh as [`ModelParams::submesh`] `sel` selects it: `0` is the
@@ -1505,6 +1653,21 @@ impl<'a> Mesh<'a> {
         self.slots.map_or(0, |s| s[i])
     }
 
+    /// How much vertex `i` shakes in the wind (`FLUT`, 0..=254); `None`
+    /// when the mesh has no mask, and on the consoles, which don't sway.
+    #[inline]
+    pub fn flutter(&self, i: usize) -> Option<u8> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.flutter.map(|f| f[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
+        }
+    }
+
     /// Color slots present (`SLOT`): [`ModelParams::palette`] recolors
     /// this mesh.
     pub fn has_slots(&self) -> bool {
@@ -1523,6 +1686,44 @@ impl<'a> Mesh<'a> {
         }
     }
 
+    /// Per-vertex surface values (`SURF` section: the model names a
+    /// surface palette, issue #367) present. Never on a console.
+    pub fn has_surf(&self) -> bool {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.is_some()
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            false
+        }
+    }
+
+    /// The palette the surface values index ([`crate::PaletteId`] of its
+    /// logical path), which a material's palette must be; `None` without
+    /// `SURF`.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn surf_palette(&self) -> Option<crate::palette::PaletteId> {
+        self.surf
+            .map(|_| crate::palette::PaletteId(self.surf_palette))
+    }
+
+    /// Vertex `i`'s surface values `[entry, dirt, occlusion, free]`: which
+    /// surface of the palette it is (0..=15), how much dirt, how open it is
+    /// (255: not occluded) and one value for the game.
+    #[inline]
+    pub fn surf(&self, i: usize) -> Option<[u8; 4]> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.surf.map(|s| s[i])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
+        }
+    }
+
     /// Welded smooth outline normals (`TOON` section, `outline_normals = true`)
     /// present.
     pub fn has_toon_normals(&self) -> bool {
@@ -1534,6 +1735,31 @@ impl<'a> Mesh<'a> {
         {
             false
         }
+    }
+
+    /// What of a parallax's depth the march draws at vertex `i` (`RLFW`,
+    /// `relief_edges`): 255 all of it, which is every vertex of a mesh
+    /// without the section.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[inline]
+    pub fn march_weight(&self, i: usize) -> u8 {
+        self.march.map_or(255, |m| m[i])
+    }
+
+    /// Whether some vertex leaves part of a parallax's depth to its place
+    /// (`RLFW`).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn has_march_weights(&self) -> bool {
+        self.march.is_some()
+    }
+
+    /// Vertex `i`'s second texture coordinate (`UV2 `), `None` without one.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[inline]
+    pub fn uv2(&self, i: usize) -> Option<Vec2> {
+        let c = &self.uv2?[i];
+        let at = |b: usize| le_f32([c[b], c[b + 1], c[b + 2], c[b + 3]]);
+        Some(Vec2::new(at(0), at(4)))
     }
 
     /// Per-vertex ramp threshold bias byte (`128` = no shift; `0` = always
@@ -3365,8 +3591,16 @@ pub fn rsp_hull_inside(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> bool {
 pub fn rsp_hull_check(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> Result<(), RspReject> {
     let band = RSP_BAND / GUARD;
     let (lx, ly) = (ctx.lim_x * band, ctx.lim_y * band);
-    for p in mesh.positions {
-        let v = mv.transform_point(vec3_of(p));
+    // A submesh's draw holds its own vertices only: the others don't count.
+    let by_index = !mesh.submeshes.is_empty();
+    let n = if by_index {
+        mesh.index_count
+    } else {
+        mesh.positions.len()
+    };
+    for i in 0..n {
+        let at = if by_index { mesh.index(i) as usize } else { i };
+        let v = mv.transform_point(mesh.position(at));
         let (ax, ay) = (
             if v.x < 0.0 { -v.x } else { v.x },
             if v.y < 0.0 { -v.y } else { v.y },
@@ -4457,6 +4691,31 @@ impl TnlContext {
             || outside(self.lim_y * c.z - c.y, self.lim_y)
             || outside(self.lim_y * c.z + c.y, self.lim_y))
     }
+    /// Whether a world box can touch the guard-band frustum: false when all
+    /// of its corners are past one plane of it.
+    pub fn box_visible(&self, min: Vec3, max: Vec3) -> bool {
+        // (Behind, left, right, below, above.)
+        let mut past = 0b1_1111u8;
+        for i in 0..8 {
+            let c = self
+                .view
+                .transform_point(crate::foliage::corner(min, max, i));
+            let planes = [
+                c.z <= self.near,
+                self.lim_x * c.z - c.x < 0.0,
+                self.lim_x * c.z + c.x < 0.0,
+                self.lim_y * c.z - c.y < 0.0,
+                self.lim_y * c.z + c.y < 0.0,
+            ];
+            let of = planes
+                .iter()
+                .enumerate()
+                .fold(0u8, |m, (k, &out)| m | (u8::from(out) << k));
+            past &= of;
+        }
+        past == 0
+    }
+
     /// This context with `lights` (the first [`MAX_VERTEX_LIGHTS`]) added to
     /// the vertex colors of every lit draw they reach — the per-vertex
     /// tier ([`crate::LightTier::PerVertex`]). Lights with no radius or no
@@ -6402,6 +6661,51 @@ pub(crate) mod tests {
             b.extend_from_slice(&[9, 255]);
         }
         section(&mut bad, b"SKW2", &b);
+        assert_eq!(Mesh::from_tmdl(&bad).unwrap_err(), MeshError::BadSection);
+    }
+
+    #[test]
+    fn a_second_coordinate_is_two_numbers_a_vertex() {
+        let mut blob = cube_tmdl();
+        let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+        assert_eq!(Mesh::from_tmdl(&blob).unwrap().uv2(0), None);
+        let pairs: std::vec::Vec<u8> = (0..n)
+            .flat_map(|i| [i as f32, -(i as f32) * 0.5])
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        section(&mut blob, b"UV2 ", &pairs);
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        let last = (n - 1) as f32;
+        assert_eq!(mesh.uv2(n - 1), Some(Vec2::new(last, -last * 0.5)));
+        let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
+        assert_eq!(again.uv2(2), Some(Vec2::new(2.0, -1.0)));
+        let mut short = cube_tmdl();
+        section(&mut short, b"UV2 ", &pairs[..n * 8 - 4]);
+        assert!(Mesh::from_tmdl(&short).is_err());
+    }
+
+    #[test]
+    fn march_weights_are_a_byte_a_vertex() {
+        let mut blob = cube_tmdl();
+        let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+        assert!(!Mesh::from_tmdl(&blob).unwrap().has_march_weights());
+        assert_eq!(Mesh::from_tmdl(&blob).unwrap().march_weight(0), 255);
+        let weights: std::vec::Vec<u8> = (0..n).map(|i| i as u8).collect();
+        section(&mut blob, b"RLFW", &weights);
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(mesh.has_march_weights());
+        assert_eq!(mesh.march_weight(n - 1), (n - 1) as u8);
+        // A skinned mesh marches whole.
+        let mut skinned = skinned_cube();
+        let n_skinned = Mesh::from_tmdl(&skinned).unwrap().vertex_count;
+        section(&mut skinned, b"RLFW", &std::vec![0; n_skinned]);
+        let skinned = Mesh::from_tmdl(&skinned).unwrap();
+        assert!(!skinned.has_march_weights());
+        assert_eq!(skinned.march_weight(0), 255);
+        let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
+        assert_eq!(again.march_weight(1), 1);
+        let mut bad = cube_tmdl();
+        section(&mut bad, b"RLFW", &weights[..n - 1]);
         assert_eq!(Mesh::from_tmdl(&bad).unwrap_err(), MeshError::BadSection);
     }
 

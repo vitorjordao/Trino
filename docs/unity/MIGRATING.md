@@ -42,6 +42,10 @@ code translates, and how far the result is from the original.
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files with `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
+| Modular level kits, level-building scripts | `kits/<name>.kit.ron` over prefabs, with `snap.<type>` empties in the models and runs along a path; `cargo xtask kit check`; Blender helpers in `tools/blender/arch_tools.py` | **By hand**: no importer for a Unity kit ([ADR 0126](../adr/0126-modular-kits.md), [ADR 0127](../adr/0127-building-helpers.md)) |
+| Trim sheets | A layout in `assets/trims/`, `tools/blender/trim_tools.py` for the UVs, `cargo xtask trim check` | **By hand** ([ADR 0125](../adr/0125-trim-sheets.md)) |
+| LOD Group, mesh simplification | `model.lod`, which `unity import` writes from a LOD Group ([IMPORT.md](IMPORT.md)); or `lods = { .. }` on a `[models.*]` entry makes the levels and `lod: Auto` picks them | **Today** ([ADR 0132](../adr/0132-levels-of-detail-made-by-the-bake.md)) |
+| Occlusion culling, Occlusion Portals, building interiors | Cells and portals placed in the scene; `Portal(open: false)` for a shut door and `Cell(exterior: true)` for the street | **By hand**: nothing is computed from the geometry ([ADR 0133](../adr/0133-house-interiors.md)) |
 | Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**: `assets/props.schema.ron` says each field's type, range and unit, and the Inspector shows it |
 | FBX models | glTF baked to TMDL | **Today**; several materials per model with `submeshes = true` ([#177](https://github.com/vitorjordao/Trino/issues/177), up to 8); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | Up to 32 joints on every target; **up to 128 joints and 4 weights on the PC and the Web** (`skinning = "smooth4"`, [ADR 0055](../adr/0055-skeleton-tier.md)) |
@@ -66,6 +70,7 @@ code translates, and how far the result is from the original.
 | Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
+| Terrain details (grass, ferns) and a `WindZone` | `foliage:` rules scattered over an area, painted with the Scene view's brush (B), `environment.wind` for the scene ([ADR 0130](../adr/0130-foliage.md)); the consoles draw merged patches, still | **Today** on the PC and the Web |
 | Timeline for a painted cutscene (images, camera moves, subtitles, voice) | `stories/*.story.ron` ([ADR 0136](../adr/0136-story-scenes.md)) | **By hand** |
 | Timeline for a 3D cutscene, NavMesh, Terrain | None | Not planned |
 | Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |
@@ -267,6 +272,8 @@ Limits to plan for:
 | Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model: `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
 | Empties used as sockets | Baked as named markers on their joint (`MRKR`): `Renderer::marker_world(model, name, anim, &matrix)`; per-part boxes with `joint_bounds = true` (ADR 0057) | Name the empty after the Unity transform and keep it a leaf under its bone |
 | Blend shapes | None | Bake to clips, or drop |
+| Static batching (the `Static` checkbox), `Mesh.CombineMeshes` | `static: true` on the entity, inherited: the bake merges the pieces per platform ([ADR 0134](../adr/0134-static-merging-and-proxies.md)) | Mark what never moves, hides or is looked up; `cargo xtask scene budget` shows the draws before and after |
+| HLOD, `LODGroup` on a parent | `proxy: Auto`, `At(meters)` or `Model("models/x", meters)` on the building's root | Mark the building `static` and give its root the proxy |
 
 ### 3.4 Animation
 
@@ -301,10 +308,12 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
 | Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
 | Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
-| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
+| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today** |
+| Decal Projector (URP/HDRP) | `decal: Some((material: .., size: ..))` on an entity, or drop a `decal: true` material on a wall in the editor. Cut into a mesh at the bake, on every target ([ADR 0129](../adr/0129-projected-decals.md)) | **Today**, on static surfaces; no run-time decals, none on characters |
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
-| Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map | **Today**; parallax is #366 |
+| Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |
+| Displacement or tessellation on a stone or brick surface | `relief_edges` on the model: the bake cuts its sharp edges and pushes them in by the height ([ADR 0124](../adr/0124-relief-that-breaks-the-outline.md)); the middle of a face stays flat | **Today** for edges (a bake, not a shader) |
 | Detail maps | `detail` (a color, multiplied); layers in the file (`layers: (slots: [..])`) | **Today**; no detail normal map |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |
@@ -330,6 +339,11 @@ Then take each custom shader and ask, in this order:
 3. **Does the result depend only on where the piece sits?** Then bake it: compute the
    shader's UVs and masks once per placed piece and write them into the mesh and a
    texture ([#191](https://github.com/vitorjordao/Trino/issues/191)).
+
+Vertex painting on placed objects (Polybrush, a paint tool writing per instance) is the
+editor's brush (B in the Scene view) or `cargo xtask paint fill`: dirt, occlusion, wet and
+a palette entry per vertex of each placed instance, over the automatic masks
+(`auto_masks`), with the mesh shared (ADR 0128).
 
 In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in the third.
 
@@ -381,6 +395,11 @@ This is where a URP game differs most, so measure it first.
   toward its outer angle (ADR 0089); by default each falloff has its own.
 - **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
   under `linear_light` (ADR 0089); by default they take the full sun.
+- **Shadow cascades and distance.** URP's Shadow Distance is `environment.shadows.distance`;
+  its Cascade Count is `cascades` (1 to 4, or 0 for the player's quality preset) with one
+  `cascade_split` instead of a split per cascade (0 even, 1 logarithmic; ADR 0135). The
+  scene player, exported code and baked scenes all keep it. PC and
+  Web only: the consoles draw blobs and planar shadows.
 - **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
   8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a
   `LightPicker` and call `pick` and `apply` each frame. Unity's angles are the whole cone's;

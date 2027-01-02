@@ -69,6 +69,16 @@ pub fn fpu_control() -> u32 {
     unsafe { crate::ffi::trino_fpu_control() }
 }
 
+/// Deepest main-stack use since boot, in bytes ([`stack_size`] is all of it).
+pub fn stack_used() -> u32 {
+    unsafe { crate::ffi::trino_stack_used() }
+}
+
+/// The main stack's size in bytes.
+pub fn stack_size() -> u32 {
+    unsafe { crate::ffi::trino_stack_size() }
+}
+
 pub fn now_us() -> u32 {
     unsafe { ffi::trino_ticks_us() }
 }

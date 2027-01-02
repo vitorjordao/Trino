@@ -934,6 +934,37 @@ fn painted_floor() -> Case {
     }
 }
 
+/// The march's share of `relief_edges` (`RLFW`, issue #368) travels in the
+/// weights' alpha, which a painted liquid's border is: a draw that marches
+/// nothing keeps its paint.
+#[test]
+fn a_painted_liquid_keeps_its_border_on_a_mesh_with_march_weights() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let case = painted_floor();
+    let mut blob = case.piece.mesh(true);
+    blob.extend_from_slice(b"RLFW");
+    blob.extend_from_slice(&4u32.to_le_bytes());
+    blob.extend_from_slice(&[0; 4]);
+    assert!(
+        trino_core::Mesh::from_tmdl(&blob)
+            .unwrap()
+            .has_march_weights()
+    );
+    for hw in [false, true] {
+        r.set_hw_tnl(hw);
+        let plain = case.draw(&mut r);
+        case.begin(&mut r);
+        r.upload_mesh(PIECE, blob.clone());
+        let p = case.params(&mut r);
+        r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, &p);
+        r.end_frame();
+        same(&plain, &r.read_offscreen(), "with march weights");
+    }
+}
+
 /// The two texture flags of a draw on a liquid, which `scene check` speaks of:
 /// a decal is one (a puddle on its floor), and the mask repeats whatever the
 /// draw's wrap says.

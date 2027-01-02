@@ -54,11 +54,19 @@ pub struct Library {
     pub kits: BTreeMap<String, crate::kit::Kit>,
     /// `models/<name>` -> local AABB (see [`ModelBounds`]).
     pub model_bounds: BTreeMap<String, ModelBounds>,
+    /// The id of `collision/<name>` -> its `TCOL`, of the models with a
+    /// `collision` key: the meshes a run stands on (issue #370). Filled with
+    /// `model_bounds`; without it a mesh collider is no ground.
+    pub collision: BTreeMap<u32, std::sync::Arc<[u8]>>,
     /// `models/<name>` -> how many submeshes it has (TMDL `SUBM`, issue
     /// #177), for the models that have any. Filled with `model_bounds` by tools that bake
     /// models; with no bounds known the check that an entity's `materials` has one
     /// entry per submesh is skipped.
     pub model_submeshes: BTreeMap<String, usize>,
+    /// `foliage/<name>` -> the models its rules file plants
+    /// (`assets/foliage/<name>.foliage.ron`, issue #374). A file that does not
+    /// parse is not in it: the bake says why.
+    pub foliage_species: BTreeMap<String, Vec<String>>,
     /// `models/<name>` -> the levels of detail the bake made of it, nearest
     /// first (issue #376). Filled with `model_bounds`; with no bounds known an
     /// `Auto` chain is not checked and has no level.
@@ -73,6 +81,12 @@ pub struct Library {
     /// issue #365), one entry for a model without submeshes. Filled like
     /// `model_submeshes`; only models that have maps are in it.
     pub model_maps: BTreeMap<String, Vec<Option<trino_core::Surface>>>,
+    /// `surfaces/<name>` -> the surface palette's file
+    /// (`assets/surfaces/<name>.palette.ron`, issue #367).
+    pub surface_palettes: BTreeMap<String, crate::PaletteDef>,
+    /// `models/<name>` -> the `surfaces/<name>` the manifest bakes it with
+    /// (`[models.x] palette`). Filled like `model_submeshes`.
+    pub model_palettes: BTreeMap<String, String>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the
@@ -91,6 +105,16 @@ pub struct Library {
     pub tags: Option<crate::tags::TagList>,
     /// Files that failed to parse (path: error) — shown, never fatal.
     pub errors: Vec<String>,
+}
+
+/// Where the surface palettes are, and what ends their files.
+const PALETTES_DIR: &str = "assets/surfaces";
+const PALETTE_EXT: &str = ".palette.ron";
+
+fn load_palette(path: &Path) -> Result<crate::PaletteDef, String> {
+    let read = std::fs::read_to_string(path).map_err(|e| e.to_string());
+    read.and_then(|text| crate::PaletteDef::from_ron(&text))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `prefix/<relative path without ext>` for every `*ext` file under `dir`.
@@ -120,6 +144,32 @@ fn scan(dir: &Path, ext: &str, prefix: &str) -> Vec<(String, PathBuf)> {
 }
 
 impl Library {
+    /// [`MaterialDef::surface`], its palette's tints read from the file.
+    pub fn material_surface(&self, def: &MaterialDef) -> Option<trino_core::Surface> {
+        let mut surface = def.surface()?;
+        if let (Some(used), Some(file)) = (&mut surface.palette, self.material_palette(def)) {
+            used.tints = file.default_tints();
+        }
+        Some(surface)
+    }
+
+    /// The palette file `def` names.
+    pub fn material_palette(&self, def: &MaterialDef) -> Option<&crate::PaletteDef> {
+        self.surface_palettes.get(&def.palette.as_ref()?.set)
+    }
+
+    /// The surface palette an entity's model is drawn with (issue #367): the
+    /// one its material or a submesh's names, else the one the manifest bakes
+    /// the model with.
+    pub fn entity_palette(&self, model: &crate::ModelComponent) -> Option<&crate::PaletteDef> {
+        let mut materials = model.material.iter().chain(&model.materials);
+        let named = materials.find_map(|m| self.material_palette(self.materials.get(m)?));
+        named.or_else(|| {
+            let baked = self.model_palettes.get(&model.path)?;
+            self.surface_palettes.get(baked)
+        })
+    }
+
     /// Load every material and prefab under the project root.
     pub fn load(root: &Path) -> Library {
         let mut lib = Library::default();
@@ -138,6 +188,14 @@ impl Library {
         match crate::tags::TagList::load(root) {
             Ok(t) => lib.tags = t,
             Err(e) => lib.errors.push(e),
+        }
+        for (logical, path) in scan(&root.join(PALETTES_DIR), PALETTE_EXT, "surfaces") {
+            match load_palette(&path) {
+                Ok(p) => {
+                    lib.surface_palettes.insert(logical, p);
+                }
+                Err(e) => lib.errors.push(e),
+            }
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {
             match MaterialDef::load(&path) {
@@ -160,6 +218,7 @@ impl Library {
                 Err(e) => lib.errors.push(e),
             }
         }
+        lib.load_foliage(root);
         lib.derive_variants();
         for (name, path) in crate::kit::kit_files(root) {
             match crate::kit::Kit::load(&path) {
@@ -171,6 +230,22 @@ impl Library {
             }
         }
         lib
+    }
+
+    /// Read [`Library::foliage_species`] again from the project's rules files.
+    pub fn load_foliage(&mut self, root: &Path) {
+        use crate::foliage::{FOLIAGE_DIR, FOLIAGE_SUFFIX, FoliageRules};
+        self.foliage_species = scan(&root.join(FOLIAGE_DIR), FOLIAGE_SUFFIX, "foliage")
+            .into_iter()
+            .filter_map(|(logical, path)| {
+                let text = std::fs::read_to_string(path).ok()?;
+                let rules = FoliageRules::from_ron(&text).ok()?;
+                Some((
+                    logical,
+                    rules.species.into_iter().map(|s| s.model).collect(),
+                ))
+            })
+            .collect();
     }
 
     /// File backing a material logical path (`materials/wood`).
@@ -186,7 +261,8 @@ impl Library {
         root.join(PREFABS_DIR).join(format!("{rel}{PREFAB_EXT}"))
     }
 
-    /// Logical path for a file on disk, if it is a material, prefab or kit.
+    /// Logical path for a file on disk, if it is a material, prefab, kit or
+    /// surface palette.
     /// `./` components are ignored on both sides (`./prefabs/a` and
     /// `prefabs/a` are the same file to a watcher).
     pub fn logical_for_file(root: &Path, file: &Path) -> Option<String> {
@@ -200,6 +276,7 @@ impl Library {
         };
         rel(MATERIALS_DIR, MATERIAL_EXT, "materials")
             .or_else(|| rel(PREFABS_DIR, PREFAB_EXT, "prefabs"))
+            .or_else(|| rel(PALETTES_DIR, PALETTE_EXT, "surfaces"))
             .or_else(|| {
                 rel(
                     crate::kit::KITS_DIR,
@@ -217,6 +294,7 @@ impl Library {
         if !file.exists() {
             self.materials.remove(&logical);
             self.kits.remove(&logical);
+            self.surface_palettes.remove(&logical);
             if self.prefabs.remove(&logical).is_some() {
                 self.derive_from(&logical);
             }
@@ -225,6 +303,9 @@ impl Library {
         if logical.starts_with("materials/") {
             self.materials
                 .insert(logical.clone(), MaterialDef::load(file)?);
+        } else if logical.starts_with("surfaces/") {
+            self.surface_palettes
+                .insert(logical.clone(), load_palette(file)?);
         } else if logical.starts_with("kits/") {
             self.kits
                 .insert(logical.clone(), crate::kit::Kit::load(file)?);

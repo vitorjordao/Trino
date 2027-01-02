@@ -72,6 +72,14 @@ fn declared(assets: &Path) -> Result<Vec<Declared>, String> {
                         .and_then(|t| {
                             ParticlesDef::from_ron(&t).map_err(|e| format!("{}: {e}", p.display()))
                         })
+                        .and_then(|d| match manifest.is_palette_only(&d.sprite) {
+                            true => Err(format!(
+                                "{}: sprite `{}` is `palette_only`: it is not baked",
+                                p.display(),
+                                d.sprite
+                            )),
+                            false => Ok(d),
+                        })
                 });
             (name.clone(), def)
         })

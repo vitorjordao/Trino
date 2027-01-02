@@ -1,5 +1,5 @@
 //! Scenes that existed before doors bake and export the bytes they did
-//! (issue #377): hashes of what the epic's base (88fe6c0c) gave for every
+//! (issue #377): hashes of what the engine before epic #381 (commit 88fe6c0c) gave for every
 //! committed scene, on each target. A scene added since has nothing to
 //! compare with and is left out; one of these that goes away fails.
 
@@ -282,6 +282,10 @@ const PINNED: &[(&str, &str, u64, u64)] = &[
     ),
 ];
 
+/// What every exported node gained with painted masks (issue #372), left out of
+/// the text hashed: the pins go on meaning that nothing else moved.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
+
 fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
@@ -302,6 +306,7 @@ fn committed_scenes_bake_and_export_what_they_did() {
     let mut got = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        // A scene added since the base has nothing to compare with.
         if !PINNED.iter().any(|p| p.0 == name) {
             continue;
         }
@@ -309,6 +314,7 @@ fn committed_scenes_bake_and_export_what_they_did() {
         for (label, target) in TARGETS {
             let blob = bake::to_tscn_for(&scene, &lib, target).0;
             let code = codegen::to_rust_for(&scene, &lib, target).0;
+            let code = code.replace(MASK_LINES, "");
             got.push((name.clone(), label, hash(&blob), hash(code.as_bytes())));
         }
     }

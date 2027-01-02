@@ -3,6 +3,8 @@
 
 use trino_core::render3d::{Mesh, POSE_JOINTS};
 use trino_core::{AnimRef, Mat34, SubmeshSurface, Vec3};
+use trino_scene::art::DecalDef;
+use trino_scene::trim::{Strip, TrimLayout};
 use trino_scene::{Entity, Library, ModelComponent, Override, Scene, Variant};
 
 /// Whose model a material goes on.
@@ -296,9 +298,89 @@ thread_local! {
     pub static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A decal's projector on the face at `at` whose normal is `out`: a box a
+/// metre across and half a metre deep, looking into the face.
+pub fn projector(material: &str, at: Vec3, out: Vec3) -> Entity {
+    let leaf = material.rsplit('/').next().unwrap_or("decal");
+    let mut e = Entity::new(leaf);
+    e.fixed = Some(true);
+    e.transform.pos = [at.x, at.y, at.z];
+    // (It projects along its own -Z: +Z is `out`. Angles as a file has
+    // them, on whole tenths.)
+    let tenth = |v: f32| (v.to_degrees() * 10.0).round() / 10.0;
+    let pitch = -out.y.clamp(-1.0, 1.0).asin();
+    let yaw = if out.x.abs() + out.z.abs() < 1e-6 {
+        0.0
+    } else {
+        out.x.atan2(out.z)
+    };
+    e.transform.rot = [tenth(pitch), tenth(yaw), 0.0];
+    e.decal = Some(new_decal(material));
+    e
+}
+
+/// What keeps the entity at `path`, or one under it, from being `static`:
+/// what of it moves or is the game's.
+pub fn not_static(scene: &Scene, lib: &Library, path: &[usize]) -> Option<String> {
+    fn find(e: &Entity, lib: &Library) -> Option<String> {
+        let mut alone = e.clone();
+        alone.fixed = Some(true);
+        let said = trino_scene::art::problems(&alone, lib);
+        let moving = said.into_iter().find(|p| p.contains("`static` with"));
+        moving.or_else(|| e.children.iter().find_map(|c| find(c, lib)))
+    }
+    find(scene.get(path)?, lib)
+}
+
+/// The decal a dropped material makes, and what a reset puts back.
+pub(crate) fn new_decal(material: &str) -> DecalDef {
+    DecalDef {
+        material: material.to_string(),
+        size: [1.0, 1.0, 0.5],
+        angle: 60.0,
+        fade: 0.0,
+        order: 0,
+        on: Vec::new(),
+        rect: None,
+    }
+}
+
+/// A mark of a trim sheet takes its strip: a material `<name>-<strip>` whose
+/// texture is a sheet of a layout with that strip. The rect is the strip and
+/// the box as long and as high as the strip is on the sheet. Any other
+/// material leaves the decal as it is.
+pub(crate) fn take_strip(decal: &mut DecalDef, lib: &Library, trims: &[(String, TrimLayout)]) {
+    let material = lib.materials.get(&decal.material);
+    let Some(texture) = material.and_then(|m| m.texture.as_deref()) else {
+        return;
+    };
+    let named = |s: &&Strip| {
+        let rest = decal.material.strip_suffix(s.name.as_str());
+        rest.is_some_and(|r| r.ends_with('-'))
+    };
+    let sheets = trims.iter().filter(|(_, l)| l.sheet_of(texture).is_some());
+    let found = sheets
+        .flat_map(|(_, l)| l.strips.iter().map(move |s| (l, s)))
+        .find(|(_, s)| named(s));
+    let Some((layout, strip)) = found else {
+        return;
+    };
+    let (w, h) = layout.size;
+    let v = |y: u32| y as f32 / h as f32;
+    decal.rect = Some([0.0, v(strip.y), 1.0, v(strip.y + strip.h)]);
+    let metres = |texels: u32| texels as f32 / layout.density;
+    decal.size = [metres(w), metres(strip.h), decal.size[2]];
+}
+
 /// Where the ray meets what is drawn of a mesh: the distance and the submesh.
 /// It goes through every vertex: for a mesh whose bound the ray enters.
 pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, usize)> {
+    ray_mesh_at(o, d, mesh, drawn).map(|(t, sub, _)| (t, sub))
+}
+
+/// [`ray_mesh`], with the side of the face that was hit: a unit normal out of
+/// it, toward the ray's origin.
+pub fn ray_mesh_at(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, usize, Vec3)> {
     #[cfg(test)]
     WALKED.set(WALKED.get() + 1);
     let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
@@ -314,7 +396,7 @@ pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, us
         0 => mesh.submesh_draws(),
         n => mesh.submesh_draws().min(n),
     };
-    let mut best: Option<(f32, usize)> = None;
+    let mut best: Option<(f32, usize, Vec3)> = None;
     for sub in 0..submeshes {
         let range = mesh.with_submesh(sub as u8 + 1);
         let own = drawn.surfaces.get(sub).map(|s| s.double_sided);
@@ -325,8 +407,11 @@ pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, us
             let Some(t) = ray_triangle(o, d, tri, both) else {
                 continue;
             };
-            if best.is_none_or(|(bt, _)| t < bt) {
-                best = Some((t, sub));
+            if best.is_none_or(|(bt, ..)| t < bt) {
+                let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized();
+                // (A back face of a two-sided surface is seen from behind.)
+                let n = if n.dot(d) > 0.0 { n * -1.0 } else { n };
+                best = Some((t, sub, n));
             }
         }
     }
@@ -685,6 +770,54 @@ mod tests {
 
     /// Of the faces under the pointer the nearest one is meant, wherever it is
     /// in the file.
+    /// The starter marks (issue #373): a mark's material takes its strip of
+    /// the sheet, in the strip's own shape.
+    #[test]
+    fn a_mark_of_a_trim_sheet_takes_its_strip() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = Library::load(&root);
+        let (trims, errors) = trino_scene::trim::load_layouts(&root);
+        assert!(errors.is_empty(), "{errors:?}");
+        for (name, v, size) in [
+            ("leak", [0.0, 0.25], [2.0, 1.0]),
+            ("damp", [0.25, 0.4375], [2.0, 0.75]),
+            ("soot", [0.4375, 0.625], [2.0, 0.75]),
+            ("crack", [0.625, 0.75], [2.0, 0.5]),
+            ("moss", [0.75, 0.875], [2.0, 0.5]),
+            ("wear", [0.875, 1.0], [2.0, 0.5]),
+        ] {
+            let mut decal = new_decal(&format!("materials/decal-{name}"));
+            take_strip(&mut decal, &lib, &trims);
+            assert_eq!(decal.rect, Some([0.0, v[0], 1.0, v[1]]), "{name}");
+            assert_eq!(decal.size, [size[0], size[1], 0.5], "{name}");
+            // The material's comment says what the drop gives.
+            let file = root.join(format!("assets/materials/decal-{name}.material.ron"));
+            let text = std::fs::read_to_string(file).unwrap();
+            let [u, t, w, b] = decal.rect.unwrap();
+            let [x, y, z] = decal.size;
+            let said = format!("rect: ({u:?}, {t:?}, {w:?}, {b:?}), size: ({x:?}, {y:?}, {z:?}).");
+            assert!(text.contains(&said), "{name}: {said}");
+        }
+        // A material of no sheet stays as it was.
+        let mut plain = new_decal("materials/grime");
+        take_strip(&mut plain, &lib, &trims);
+        assert_eq!(plain, new_decal("materials/grime"));
+    }
+
+    #[test]
+    fn a_dropped_projector_looks_into_the_face() {
+        let (up, side) = (Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        let slope = Vec3::new(0.0, 0.6, -0.8);
+        for out in [up, up * -1.0, side, slope, Vec3::new(0.0, 0.0, 1.0)] {
+            let e = projector("materials/leak", Vec3::new(1.0, 2.0, 3.0), out);
+            let z = e.transform.matrix().transform_dir(Vec3::new(0.0, 0.0, 1.0));
+            // (The core's sine is a fast one.)
+            assert!((z - out).dot(z - out) < 1e-4, "{out:?}: {z:?}");
+            assert_eq!(e.name, "leak");
+            assert_eq!(e.fixed, Some(true));
+        }
+    }
+
     #[test]
     fn the_nearest_face_is_the_one() {
         let face = |y: f32| {

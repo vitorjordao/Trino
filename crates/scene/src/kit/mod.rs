@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Target;
 use crate::anim::{bare, bare_ser};
 
 /// Where a project's kits are.
@@ -74,7 +75,8 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub hide: Option<f32>,
-    /// The kit's surface palette (#367); not checked yet.
+    /// The kit's surface palette (#367, `surfaces/<name>`): `kit check` holds
+    /// the parts' palette models to it.
     #[serde(
         default,
         deserialize_with = "bare",
@@ -82,7 +84,9 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub palette: Option<String>,
-    /// The kit's trim sheet (#369); not checked yet.
+    /// The kit's trim sheet (#369): the name of a layout under
+    /// `assets/trims/`. `kit check` holds the faces that draw its sheets to
+    /// one strip each.
     #[serde(
         default,
         deserialize_with = "bare",
@@ -90,7 +94,9 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub trims: Option<String>,
-    /// Pixels per meter the parts are made for (#363); not checked yet.
+    /// Pixels per meter the parts are made for (#363): `kit check` holds
+    /// each textured submesh to it, within `[art] tolerance`, on the PC's
+    /// pictures.
     #[serde(
         default,
         deserialize_with = "bare",
@@ -98,6 +104,11 @@ pub struct Kit {
         skip_serializing_if = "Option::is_none"
     )]
     pub texel_density: Option<f32>,
+    /// The builds the parts are for (`pc`, `n64`, `3ds`, `web`; none written:
+    /// every one). `kit check` leaves the others out: a kit a console draws a
+    /// light copy of has no mesh there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<String>,
     pub parts: Vec<Part>,
     /// Which sockets may meet: `("wall.side", "corner.side")`, each side a
     /// part's kind or name, a dot and a socket type. Both ways round.
@@ -228,6 +239,13 @@ impl Kit {
         self.socket_grid.unwrap_or(self.snap / 2.0)
     }
 
+    /// Those of `asked` that the kit's parts are for.
+    pub fn targets(&self, asked: &[Target]) -> Vec<Target> {
+        let mine =
+            |t: &Target| self.platforms.is_empty() || self.platforms.iter().any(|p| p == t.key());
+        asked.iter().copied().filter(mine).collect()
+    }
+
     pub fn hide(&self) -> f32 {
         self.hide.unwrap_or(0.05)
     }
@@ -301,6 +319,11 @@ impl Kit {
         }
         if self.hide.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
             out.push("hide: must be 0 or more".into());
+        }
+        for name in &self.platforms {
+            if !Target::ALL.iter().any(|t| t.key() == name) {
+                out.push(format!("platforms: `{name}` is not pc, n64, 3ds or web"));
+            }
         }
         if self.parts.is_empty() {
             out.push("parts: a kit needs at least one part".into());
@@ -458,6 +481,19 @@ mod tests {
         assert!(err("name: \"wall_door\"", "name: \"wall\"").contains("two parts"));
         assert!(err("max_turn: 12", "max_turn: 200").contains("retaining_wall"));
         assert!(err("footprint:", "footprnt:").contains("footprnt"));
+    }
+
+    #[test]
+    fn a_kit_says_which_builds_its_parts_are_for() {
+        let all = Kit::from_ron(KIT).unwrap();
+        assert_eq!(all.targets(&Target::ALL), Target::ALL.to_vec());
+        let text = KIT.replacen("parts:", "platforms: [\"pc\", \"web\"], parts:", 1);
+        let two = Kit::from_ron(&text).unwrap();
+        assert_eq!(two.targets(&Target::ALL), vec![Target::Pc, Target::Web]);
+        assert_eq!(two.targets(&[Target::N64]), Vec::new());
+        assert_eq!(Kit::from_ron(&two.to_ron()).unwrap(), two);
+        let bad = KIT.replacen("parts:", "platforms: [\"n64_expanded\"], parts:", 1);
+        assert!(Kit::from_ron(&bad).unwrap_err().contains("n64_expanded"));
     }
 
     #[test]

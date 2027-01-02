@@ -81,6 +81,14 @@ the frame means the GPU (resolution, MSAA, post); `batch`/`tnl` spikes mean CPU-
 draws; `update` spikes are the game's own. `scene budget` predicts the same split
 offline.
 
+**Parallax** (ADR 0122) runs in the scene pass, so `gpu_us` and the dynamic resolution see
+it. `TRINO_VIEW=steps` (or the editor's Surface view, or `scene shot --view steps --probe x,y
+--json`) shows the march's samples per pixel: black a pixel that takes none (past the fade, or
+no parallax), white for 32 and more. It counts the march alone: the eight samples of the
+relief's own shadow (High) and the three height reads of a surface without a normal map are
+not in it, so a pixel costs more than its color says. A wall that stays hot far away wants a
+shorter `fade` or fewer `steps`.
+
 **See it on the picture.** Two surface views (ADR 0119) show what the report counts:
 
 - `TRINO_VIEW=batches`: one color per draw call. A wall of one material in many colors is copies that
@@ -121,7 +129,9 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   `trace::frame_mark(n)` (the renderers already mark frames at `begin_frame`).
 - Names are `&'static str` literals (interned, ≤ 128 per ring).
 - The PC's GPU zones are a list (`renderer/gpu_zones.rs::ZONES`, asserted in debug): a new pass
-  adds its name there and calls the `Mark` it is handed where it starts. What a linear frame costs
+  adds its name there and calls the `Mark` it is handed where it starts. The sun's map is
+  `sun map` with one map; with cascades (ADR 0135) each map drawn is `cascade 0`..`cascade 3`,
+  a kept map has no zone, and `PcFrameTimes::cascades_drawn`/`cascades_kept` count them. What a linear frame costs
   by zone, the base way and the new one in turns: `cargo test --release -p trino-platform-pc
   --features trino-core/trace --test linear_frame -- --ignored --nocapture` (`TRINO_POWER=low` for
   the integrated GPU, `TRINO_BENCH_SIZE`, `TRINO_BENCH_FRAMES`).
@@ -207,6 +217,11 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
 2. Add `trace diff --json` of the scene before/after (`--trace` builds of both commits,
    each in its own worktree and `target/`) and a Perfetto screenshot of the changed frame.
 3. Quote zones' mean and p95 per frame, not a single frame.
+
+A PC shader that costs the same whatever its uniforms say (steps, distances, flags) is likely
+paying for registers, not work: `RADV_DEBUG=shaderstats,nocache <program>` prints each shader's
+`VGPRs` and `Subgroups per SIMD` (AMD; 84 registers ran 3 waves, 64 ran 4). Code that is dead at
+run time still holds registers, and two blocks can each hold them alone (ADR 0122 §12).
 
 ## Code map
 

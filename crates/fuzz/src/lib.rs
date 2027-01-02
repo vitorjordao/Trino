@@ -66,8 +66,8 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "tscn",
-        // (DOOR and CENV are chunks of a TSCN, read only from one.)
-        formats: &["TSCN", "DOOR", "CENV"],
+        // (FOLI, PNTM, DOOR, CENV and CASC are chunks of a TSCN, read only from one.)
+        formats: &["TSCN", "FOLI", "PNTM", "DOOR", "CENV", "CASC"],
         run: c::tscn,
         max_len: 1 << 18,
         seeds: Seeds::Magic(&[b"TSCN"]),
@@ -78,6 +78,15 @@ pub const TARGETS: &[Target] = &[
         name: "props",
         formats: &["props section"],
         run: c::props,
+        max_len: 1 << 14,
+        seeds: Seeds::Committed,
+    },
+    Target {
+        // A painted instance's mask as the PC and the Web draw it (issue
+        // #372).
+        name: "tpnm",
+        formats: &["TPNM"],
+        run: c::tpnm,
         max_len: 1 << 14,
         seeds: Seeds::Committed,
     },
@@ -187,6 +196,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Committed,
     },
     Target {
+        name: "tpal",
+        formats: &["TPAL"],
+        run: c::tpal,
+        max_len: 1 << 10,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tlut",
         formats: &["TLUT"],
         run: c::tlut,
@@ -206,6 +222,13 @@ pub const TARGETS: &[Target] = &[
         run: c::tphy,
         max_len: 256,
         seeds: Seeds::Magic(&[b"TPHY"]),
+    },
+    Target {
+        name: "tfol",
+        formats: &["TFOL"],
+        run: c::tfol,
+        max_len: 1 << 14,
+        seeds: Seeds::Committed,
     },
     Target {
         name: "tbnd",
@@ -343,6 +366,16 @@ pub const TARGETS: &[Target] = &[
     },
     #[cfg(feature = "host")]
     Target {
+        // Painted masks of an instance (issue #372), read by the bake and
+        // the editor.
+        name: "tpnt",
+        formats: &["TPNT"],
+        run: host_targets::tpnt,
+        max_len: 1 << 16,
+        seeds: Seeds::Committed,
+    },
+    #[cfg(feature = "host")]
+    Target {
         name: "ron",
         formats: &[
             "material RON",
@@ -350,6 +383,7 @@ pub const TARGETS: &[Target] = &[
             "i18n RON",
             "achievements RON",
             "tuning RON",
+            "palette RON",
             "trim RON",
         ],
         run: host_targets::ron,
@@ -374,7 +408,9 @@ pub const TARGETS: &[Target] = &[
     #[cfg(feature = "host")]
     Target {
         name: "pc_asset",
-        formats: &["TSPR", "TSPM", "TSPD", "TBCN", "TBCS", "TSND", "PC asset"],
+        formats: &[
+            "TSPR", "TSPM", "TSPD", "TSPL", "TSPN", "TBCN", "TBCS", "TSND", "PC asset",
+        ],
         run: host_targets::pc_asset,
         max_len: 1 << 16,
         seeds: Seeds::Committed,

@@ -49,7 +49,8 @@ fn keep<T>(v: T) {
 // ------------------------------------------------------------------ TMDL
 
 /// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`, `SKW4`,
-/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`): parse, read every
+/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`,
+/// `RLFW`, `UV2 `): parse, read every
 /// vertex and index, pose each clip, and run one draw through the CPU T&L.
 pub fn tmdl(data: &[u8]) {
     let Ok(mesh) = Mesh::from_tmdl(data) else {
@@ -67,6 +68,9 @@ pub fn tmdl(data: &[u8]) {
         keep(mesh.normal(i));
         keep(mesh.color(i));
         keep(mesh.slot(i));
+        keep(mesh.march_weight(i));
+        keep(mesh.uv2(i));
+        keep(mesh.surf(i));
         keep(mesh.joint_of_vertex(i));
         keep(mesh.blend_of(i));
         keep(mesh.wide_raw(i));
@@ -571,6 +575,17 @@ pub fn tscn(data: &[u8]) {
                 scene.light(),
                 scene.shadows(),
             ));
+            // v28's cascades (issue #379), through the splits a frame makes.
+            if let Some(s) = scene.shadows() {
+                keep(trino_core::shadow_cascades::Splits::new(
+                    0.1,
+                    s.distance,
+                    s.cascade_count(0),
+                    s.cascade_split,
+                ));
+            }
+            // v29's wind, as a frame reads it.
+            keep(scene.wind().map(|w| w.at_time(1.0)));
             for r in scene.receivers() {
                 keep(r);
             }
@@ -631,8 +646,18 @@ pub fn tscn(data: &[u8]) {
             for cell in 0..64 {
                 keep(scene.cell_env(cell));
             }
-            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+            for tag in [*b"DOOR", *b"CENV", *b"CASC", *b"PNTM", *b"AAA1"] {
                 keep(scene.chunk(tag));
+            }
+            // v25's painted instance masks (issue #372).
+            let masks = scene.masks();
+            for i in 0..scene.node_count().min(64) {
+                keep(trino_core::scene::mask_of(masks, i));
+            }
+            // v26's plants (issue #374).
+            let plants = scene.chunk(trino_core::foliage::FOLI_TAG);
+            if let Some(ids) = plants.and_then(trino_core::foliage::foli_ids) {
+                keep(ids.take(4096).count());
             }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
@@ -732,6 +757,19 @@ pub fn tpfx(data: &[u8]) {
     }
     sys.draw(&mut Null::default());
     keep(sys.len());
+}
+
+/// TPNM: a painted instance's mask, and every vertex color under it.
+pub fn tpnm(data: &[u8]) {
+    let Some(mask) = trino_core::paint::MaskBlob::parse(data) else {
+        return;
+    };
+    for (model, surf) in mask.meshes() {
+        for surf in surf {
+            keep(trino_core::paint::painted_color([200; 4], *surf));
+        }
+        keep(model);
+    }
 }
 
 /// TIMP: every region, the view picked from a few angles, a draw.
@@ -1185,6 +1223,21 @@ pub fn tfac(data: &[u8]) {
     face.update(&rig, &head, 0.05);
 }
 
+/// TPAL: every surface and layer of a palette.
+pub fn tpal(data: &[u8]) {
+    let Ok(p) = trino_core::palette::SurfacePalette::parse(data) else {
+        return;
+    };
+    keep((p.size(), p.span_m(), p.blend(), p.dirt_scale(), p.vary()));
+    keep((p.dirt(), p.tints()));
+    for i in 0..=p.len() {
+        keep(p.entry(i));
+    }
+    for i in 0..=p.layers() {
+        keep((p.color_layer(i), p.maps_layer(i)));
+    }
+}
+
 /// TLUT: the grade, applied to a few colors.
 pub fn tlut(data: &[u8]) {
     let Ok(lut) = trino_core::post::Lut::parse(data) else {
@@ -1235,6 +1288,34 @@ pub fn tcol(data: &[u8]) {
         &Aabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
         &mut out,
     ));
+}
+
+/// TFOL: a scene's foliage patches.
+pub fn tfol(data: &[u8]) {
+    let Ok(f) = trino_core::foliage::Foliage::parse(data) else {
+        return;
+    };
+    for i in 0..=f.species_count() {
+        keep(f.species(i).map(|s| s.model.0));
+    }
+    // No plant is two runs', nor a run two patches': the walk is the file's.
+    let mut walked = 0usize;
+    for patch in f.patches() {
+        for run in patch.runs() {
+            assert!((run.species as usize) < f.species_count());
+            keep(run.plant(run.len()).is_none());
+            walked += run.len();
+        }
+    }
+    assert!(walked <= f.plant_count());
+    // What a game does each frame.
+    let eye = trino_core::Vec3::new(0.0, 2.0, 0.0);
+    f.visit(
+        &trino_core::foliage::FoliageView::new(eye),
+        |i, instance| {
+            keep((i, instance.matrix));
+        },
+    );
 }
 
 /// TPHY: the layer matrix.

@@ -5,8 +5,8 @@ use trino_scene::art::{
     self, ArtItem, AutoLod, DecalDef, LodChain, LoosenDef, MergeDef, ProxyDef, RunGround,
 };
 use trino_scene::{
-    Library, MaterialDef, Prefab, SCENE_BASE_VERSION, SCENE_VERSION, Scene, Target, resolve_for,
-    resolve_part,
+    Entity, Library, MaterialDef, Prefab, SCENE_BASE_VERSION, SCENE_VERSION, Scene, Target,
+    resolve_for, resolve_part,
 };
 
 const STREET: &str = r#"(version: 18, name: "street", entities: [
@@ -264,6 +264,7 @@ fn an_item_has_what_it_inherits_and_what_its_platform_says() {
             fade: 0.1,
             order: 1,
             on: vec!["world".into()],
+            rect: None,
         })
     );
     // `proxy: false` is of the entity it is said on.
@@ -312,8 +313,8 @@ fn each_problem_names_the_entity() {
             "`props`",
         ),
         (
-            r#"(name: "a", static: true, platforms: (n64: Some((disabled: true))))"#,
-            "`platforms`",
+            r#"(name: "a", static: true, platforms: (n64: Some((visible: Some(false)))))"#,
+            "`platforms` with `visible`",
         ),
         (r#"(name: "a", proxy: Auto)"#, "not `static`"),
         (r#"(name: "a", static: true, proxy: At(0.0))"#, "distance"),
@@ -334,6 +335,10 @@ fn each_problem_names_the_entity() {
             "with a `model`",
         ),
         (r#"(name: "a", paint: Some("paint/a"))"#, "no `model`"),
+        (
+            r#"(name: "a", model: Some((path: "m")), paint: Some("art/a"))"#,
+            "not under `paint/`",
+        ),
         (
             r#"(name: "a", model: Some((path: "m")), paint: Some("paint/a.tpnt"))"#,
             ".tpnt",
@@ -424,6 +429,24 @@ fn a_lod_error_is_at_the_files_line() {
 }
 
 #[test]
+fn a_lod_error_is_at_the_bad_levels_line() {
+    // (Not at the end of the list, four lines further down.)
+    let e = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a", model: Some((path: "m", lod: [
+                (distance: 10.0),
+                (distanse: 20.0),
+                (distance: 30.0),
+                (distance: 40.0),
+            ]))),
+        ])"#,
+    )
+    .unwrap_err();
+    assert!(e.contains(" 4:"), "{e}");
+    assert!(!e.contains("lines-up"), "{e}");
+}
+
+#[test]
 fn a_runs_points_do_not_keep_it_from_being_static() {
     let lib = library();
     let say = |entities: &str| {
@@ -469,4 +492,102 @@ fn a_proxy_root_resolved_alone_keeps_its_place_in_the_scene() {
     scene.get_mut(&[1]).unwrap().transform.pos[0] += 1.0;
     assert!(resolve_part(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]).is_some());
     assert_eq!(out, resolve_for(&scene, &lib, 0.0, Target::Pc));
+}
+
+/// A `paint:` line is where the brush and `xtask` write: one that leaves the
+/// project is refused as the file is read, for a mask, a lawn and an
+/// instance's part alike.
+#[test]
+fn a_paint_line_may_not_leave_the_project() {
+    let scene = |entity: &str| format!("(version: 18, name: \"s\", entities: [{entity}])");
+    for path in ["paint/../../other/a", "paint/s/..", "paint\\\\..\\\\a"] {
+        for entity in [
+            format!(r#"(name: "a", model: Some((path: "m")), paint: Some("{path}"))"#),
+            format!(
+                r#"(name: "a", foliage: Some((rules: "foliage/x", area: Box((1.0, 1.0, 1.0)),
+                    paint: Some("{path}"))))"#
+            ),
+            format!(
+                r#"(name: "a", prefab: Some((path: "prefabs/p", overrides: [
+                    (target: "x", paint: Some("{path}"))])))"#
+            ),
+        ] {
+            let e = Scene::from_ron(&scene(&entity)).expect_err(&entity);
+            assert!(e.contains("may not leave the project"), "{entity}: {e}");
+        }
+    }
+    let good = r#"(name: "a", model: Some((path: "m")), paint: Some("paint/s/a..b"))"#;
+    assert!(Scene::from_ron(&scene(good)).is_ok());
+}
+
+/// A `paint:` line goes where the scene writes the item, and the scene then
+/// draws it painted: on the entity, or as the override of a prefab's part by
+/// its name below the prefab's root. A name that is not under the entity, or a
+/// part of another prefab inside it, is refused and nothing is written
+/// (issue #372).
+#[test]
+fn set_paint_names_the_part_the_scene_draws() {
+    let model = || trino_scene::ModelComponent::new("models/a");
+    let mut lib = Library::default();
+    let inner = Entity::new("lamp").with_model(model());
+    lib.prefabs
+        .insert("prefabs/lamp".into(), trino_scene::Prefab::new(inner));
+    let mut root = Entity::new("cottage").with_model(model());
+    let mut shell = Entity::new("shell").with_model(model());
+    shell.children.push(Entity::new("door").with_model(model()));
+    let mut nested = Entity::new("light");
+    nested.prefab = Some(trino_scene::PrefabInstance::new("prefabs/lamp"));
+    root.children.extend([shell, nested]);
+    lib.prefabs
+        .insert("prefabs/cottage".into(), trino_scene::Prefab::new(root));
+
+    let mut scene = Scene::new("t");
+    // (Named as the prefab's root, and not.)
+    for name in ["cottage", "house"] {
+        let mut e = Entity::new(name);
+        e.prefab = Some(trino_scene::PrefabInstance::new("prefabs/cottage"));
+        scene.entities.push(e);
+    }
+    let painted = |scene: &Scene, item: &str| {
+        let resolved = trino_scene::resolve(scene, &lib, 0.0);
+        assert_eq!(resolved.warnings, Vec::<String>::new(), "{item}");
+        let of = resolved.items.iter().find(|i| i.name == item).unwrap();
+        of.art.as_ref().and_then(|a| a.paint.clone())
+    };
+    for (i, own) in ["cottage", "house"].into_iter().enumerate() {
+        for part in ["cottage", "cottage/shell", "cottage/shell/door"] {
+            let item = format!("{own}/{part}");
+            let path = format!("paint/t/{i}-{}", part.replace('/', "-"));
+            assert_eq!(painted(&scene, &item), None, "{item}");
+            scene.entities[i]
+                .set_paint(own, &item, &path, &lib)
+                .unwrap();
+            assert_eq!(painted(&scene, &item), Some(path), "{item}");
+        }
+        let before = scene.clone();
+        for other in ["other/shell", "cottages", "house-2"] {
+            let e = scene.entities[i].set_paint(own, other, "paint/t/x", &lib);
+            assert!(e.unwrap_err().contains("is no part of"), "{other}");
+        }
+        for (gone, says) in [
+            ("cottage/light/lamp", "in the prefab that writes it"),
+            ("cottage/roof", "is not a part `prefabs/cottage` writes"),
+        ] {
+            let item = format!("{own}/{gone}");
+            let e = scene.entities[i].set_paint(own, &item, "paint/t/x", &lib);
+            assert!(e.unwrap_err().contains(says), "{item}");
+        }
+        assert!(scene == before);
+    }
+    // An entity of the scene's own.
+    let mut plain = Entity::new("rock").with_model(model());
+    plain
+        .set_paint("rock", "rock", "paint/t/rock", &lib)
+        .unwrap();
+    assert_eq!(plain.paint.as_deref(), Some("paint/t/rock"));
+    assert!(
+        plain
+            .set_paint("rock", "rock/moss", "paint/t/x", &lib)
+            .is_err()
+    );
 }

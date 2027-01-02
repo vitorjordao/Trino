@@ -327,6 +327,18 @@ fn list(app: &App) -> Vec<Tile> {
             }
         }
         AssetTab::Materials => {
+            for (l, p) in &app.lib.surface_palettes {
+                tiles.push(Tile {
+                    logical: None,
+                    sel: Some(AssetSel::Palette(l.clone())),
+                    payload: None,
+                    path: l.clone(),
+                    sub: format!("{} surface(s)", p.entries.len()),
+                    glyph: icon::SWATCHES,
+                    color: c::MATERIAL,
+                    badge: None,
+                });
+            }
             for (l, d) in &app.lib.materials {
                 tiles.push(Tile {
                     logical: None,
@@ -757,7 +769,7 @@ fn ask(app: &App, sel: Option<&AssetSel>) {
         Some(AssetSel::Sprite(l)) => Picture::Sprite(l.clone()),
         Some(AssetSel::Prefab(l)) => Picture::Prefab(l.clone()),
         Some(AssetSel::Material(l)) => Picture::Material(l.clone()),
-        Some(AssetSel::Particles(_) | AssetSel::Audio(_)) | None => return,
+        Some(AssetSel::Particles(_) | AssetSel::Audio(_) | AssetSel::Palette(_)) | None => return,
     };
     app.wanted.want(picture);
 }
@@ -769,7 +781,7 @@ fn picture(app: &App, sel: &AssetSel) -> Option<egui::TextureId> {
         AssetSel::Sprite(l) => app.project.sprites.get(l)?.thumb.as_ref(),
         AssetSel::Prefab(l) => app.prefab_thumbs.get(l).map(|(_, t)| t),
         AssetSel::Material(l) => app.material_thumbs.get(l).map(|(_, t)| t),
-        AssetSel::Particles(_) | AssetSel::Audio(_) => None,
+        AssetSel::Particles(_) | AssetSel::Audio(_) | AssetSel::Palette(_) => None,
     };
     made.map(egui::TextureHandle::id)
 }
@@ -980,7 +992,8 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, name: &str) -> Did {
                 | AssetSel::Material(l)
                 | AssetSel::Prefab(l)
                 | AssetSel::Sprite(l)
-                | AssetSel::Audio(l) => l.clone(),
+                | AssetSel::Audio(l)
+                | AssetSel::Palette(l) => l.clone(),
                 AssetSel::Particles(n) => format!("particles/{n}"),
             };
             if ui

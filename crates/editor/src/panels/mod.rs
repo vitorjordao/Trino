@@ -15,6 +15,7 @@ pub mod memory;
 pub mod mixer;
 pub mod net;
 pub mod overrides;
+pub mod palette;
 pub mod particles;
 pub mod pickers;
 pub mod platforms;

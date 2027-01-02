@@ -178,6 +178,7 @@ impl Problems {
         }
         // The files as they are, like the command; what the models are like
         // is known already.
+        let palettes = lib.model_palettes.clone();
         let (bounds, submeshes, lods, maps, impostors) = (
             lib.model_bounds.clone(),
             lib.model_submeshes.clone(),
@@ -185,14 +186,17 @@ impl Problems {
             lib.model_maps.clone(),
             lib.impostors.clone(),
         );
+        let collision = lib.collision.clone();
         let (say, done) = channel();
         self.job = Some(done);
         std::thread::spawn(move || {
             let mut lib = Library::load(&root);
             lib.model_bounds = bounds;
+            lib.collision = collision;
             lib.model_submeshes = submeshes;
             lib.model_lods = lods;
             lib.model_maps = maps;
+            lib.model_palettes = palettes;
             lib.impostors = impostors;
             let mut check = Checker::new(&root, &lib);
             for s in &scenes {

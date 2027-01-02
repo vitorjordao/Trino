@@ -77,9 +77,19 @@ impl Action {
 }
 
 struct Toast {
+    /// Its number, for its area's id: one numbered by its place became another
+    /// area when an older toast went, and egui sized it again for a frame over
+    /// whatever the pointer was on.
+    id: u64,
     born: Instant,
     level: Level,
     text: String,
+}
+
+impl Toast {
+    fn area(&self) -> egui::Id {
+        egui::Id::new(("toast", self.id))
+    }
 }
 
 const TOAST_SECS: f32 = 3.2;
@@ -92,6 +102,7 @@ const OUTPUT_ENTRIES: usize = 1200;
 pub struct Log {
     pub entries: VecDeque<Entry>,
     toasts: VecDeque<Toast>,
+    next_toast: u64,
     start: Instant,
     pub filter: [bool; 4],
     pub search: String,
@@ -107,6 +118,7 @@ impl Log {
         Log {
             entries: VecDeque::new(),
             toasts: VecDeque::new(),
+            next_toast: 0,
             start: Instant::now(),
             filter: [true; 4],
             search: String::new(),
@@ -182,7 +194,9 @@ impl Log {
         if self.toasts.len() >= 4 {
             self.toasts.pop_front();
         }
+        self.next_toast += 1;
         self.toasts.push_back(Toast {
+            id: self.next_toast,
             born: Instant::now(),
             level,
             text: text.into(),
@@ -241,7 +255,7 @@ impl Log {
         }
         let screen = ctx.content_rect();
         let mut y = screen.max.y - 40.0;
-        for (i, t) in self.toasts.iter().enumerate().rev() {
+        for t in self.toasts.iter().rev() {
             let age = t.born.elapsed().as_secs_f32();
             // Ease in (slide from the right) and fade out at the end.
             let appear = (age / 0.22).min(1.0);
@@ -250,7 +264,7 @@ impl Log {
             let alpha = ease.min(fade);
             let offset = (1.0 - ease) * 60.0;
             let pos = egui::pos2(screen.max.x - 16.0 + offset, y);
-            let area = egui::Area::new(egui::Id::new(("toast", i, t.born)))
+            let area = egui::Area::new(t.area())
                 .order(egui::Order::Tooltip)
                 .anchor(Align2::RIGHT_BOTTOM, pos - screen.right_bottom())
                 .interactable(false)
@@ -417,6 +431,27 @@ fn box_of(ui: &mut egui::Ui, room: f32, id: Instant, text: RichText) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An older toast that goes leaves the others the area they had, or egui
+    /// sizes them anew in the middle of somebody's drag.
+    #[test]
+    fn a_toast_keeps_its_area_when_an_older_one_goes() {
+        let ctx = egui::Context::default();
+        let mut log = Log::new();
+        log.toast(Level::Info, "first");
+        log.toast(Level::Info, "second");
+        let draw = |log: &mut Log| {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                log.show_toasts(ui.ctx());
+            });
+        };
+        draw(&mut log);
+        let second = log.toasts[1].area();
+        log.toasts.pop_front();
+        draw(&mut log);
+        assert!(ctx.memory(|m| m.area_rect(second)).is_some());
+        assert_eq!(log.toasts[0].area(), second);
+    }
 
     /// A game that logs every frame pushes its own old lines out of the
     /// Console, never what the editor itself said.

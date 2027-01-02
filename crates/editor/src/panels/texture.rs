@@ -34,7 +34,7 @@ fn label(p: Platform) -> &'static str {
 pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     let key = crate::textures::key(&app.project.manifest_path(), app.project.generation);
     let assets = app.project.assets_dir();
-    let (insp, errors) = app.textures.inspect(ui.ctx(), &assets, logical, key);
+    let (insp, errors) = (app.textures).inspect(ui.ctx(), &assets, logical, key, app.ships);
     let ready = insp.is_some();
     // A bake error once in the Console (and a toast), always in the panel.
     for e in errors {
@@ -42,8 +42,11 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     }
     let measuring = app.textures.measuring();
     // The color-vision icon (issue #96), for sprites.
-    let icon_row = logical.starts_with("sprites/").then(|| {
-        let icon = app.textures.icon(&assets, logical, key);
+    let color_icon = logical
+        .starts_with("sprites/")
+        .then(|| app.textures.icon(&assets, logical, key))
+        .flatten();
+    let icon_row = color_icon.map(|icon| {
         let sprites: Vec<String> = app
             .project
             .sprites

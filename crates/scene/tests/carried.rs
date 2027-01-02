@@ -424,6 +424,10 @@ fn a_table_that_is_empty_here_is_written_all_the_same() {
     assert_eq!(tables(hidden, Target::Pc), (None, None));
 }
 
+/// What every node gained with painted masks (issue #372): compiled out on the
+/// consoles, `None` where a baked scene names the mask.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
+
 /// A scene with each, baked and exported for each platform, to the byte: a
 /// spark the N64 goes without and a camera that is the 3DS's own.
 /// (`TRINO_BLESS=1` writes the files.)
@@ -449,6 +453,8 @@ fn every_platforms_bake_is_the_golden() {
         let (blob, warnings) = bake::to_tscn_for(&s, &lib, target);
         assert!(warnings.is_empty(), "{key}: {warnings:?}");
         let (code, _) = codegen::to_rust_for(&s, &lib, target);
+        // (The goldens are the text without the painted masks' field.)
+        let code = code.replace(MASK_LINES, "");
         let b = BakedScene::parse(blob.clone().leak()).unwrap();
         assert_eq!(
             (b.effects().len(), b.cameras().len()),

@@ -57,6 +57,10 @@ pub enum PcGpuReject {
     /// its triangles goes to the GPU path (ADR 0016 §15). The budget can't
     /// see textures and doesn't predict it.
     TextureAlpha,
+    /// A painted instance (issue #372) of a model without a palette: its
+    /// colors are the mask's, which the CPU path reads in place of the
+    /// mesh's (ADR 0128).
+    Painted,
     /// The GPU path is turned off (`TRINO_PC_TNL=cpu`,
     /// `PcRenderer::set_hw_tnl(false)`): a draw it would have taken.
     Disabled,
@@ -72,11 +76,12 @@ impl PcGpuReject {
         PcGpuReject::FlatSkinned,
         PcGpuReject::Offscreen,
         PcGpuReject::TextureAlpha,
+        PcGpuReject::Painted,
         PcGpuReject::Disabled,
     ];
 
     /// Reasons in all ([`PcGpuReject::ALL`]'s length).
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     /// The reason's slot in a per-reason histogram (`[u32; COUNT]`).
     pub const fn index(self) -> usize {
@@ -90,6 +95,7 @@ impl PcGpuReject {
             PcGpuReject::FlatSkinned => "flat-shaded skeleton",
             PcGpuReject::Offscreen => "off screen",
             PcGpuReject::TextureAlpha => "texture alpha",
+            PcGpuReject::Painted => "painted",
             PcGpuReject::Disabled => "GPU T&L off",
         }
     }
@@ -101,6 +107,7 @@ impl PcGpuReject {
             PcGpuReject::FlatSkinned => "flat_skinned",
             PcGpuReject::Offscreen => "offscreen",
             PcGpuReject::TextureAlpha => "texture_alpha",
+            PcGpuReject::Painted => "painted",
             PcGpuReject::Disabled => "disabled",
         }
     }

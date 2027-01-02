@@ -23,6 +23,7 @@
 //! ```
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use trino_core::HwTier;
@@ -317,7 +318,7 @@ pub fn plan_of_the_rest(
     platform: Platform,
     tier: HwTier,
 ) -> Result<(MemoryPlan, Vec<(String, String)>), String> {
-    let manifest = Manifest::load(&assets_root.join("manifest.toml"))?;
+    let manifest = Arc::new(Manifest::load(&assets_root.join("manifest.toml"))?);
     let (reserve, game) = manifest.memory_reserve(platform, tier)?;
     let mut assets = Vec::new();
     let mut assets_of = |logical: &str, follows: &str, kind: &'static str, category, bytes: u64| {
@@ -350,6 +351,17 @@ pub fn plan_of_the_rest(
             MemoryCategory::Textures,
             texture(&logical)?,
         );
+    }
+    // A surface palette's arrays (issue #367): the PC and the Web hold them.
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        for name in manifest.palettes.keys() {
+            let logical = format!("surfaces/{name}");
+            if !manifest.palette_bakes_for(&logical, platform) {
+                continue;
+            }
+            let bytes = crate::palette::texture_bytes(assets_root, &manifest, platform, &logical)?;
+            add(&logical, "palette", MemoryCategory::Textures, bytes);
+        }
     }
     for (name, decl) in &manifest.fonts {
         let logical = format!("fonts/{name}");
@@ -392,10 +404,11 @@ pub fn plan_of_the_rest(
     };
     let models: Vec<_> = manifest.models.iter().filter(|(_, d)| here(d)).collect();
     let sources = crate::model::ModelSources::new(&manifest, models.iter().map(|(n, _)| &***n));
+    let palettes = crate::palette::PaletteMemo::default();
     for (name, decl) in models {
         let logical = format!("models/{name}");
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let opts = decl.options_for(platform, name);
+        let opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
         let (blob, lod_error) = sources
             .bake(&manifest, name, &source, &opts)
             .map_err(|e| format!("`{logical}`: {e}"))?;
@@ -440,7 +453,7 @@ pub fn plan_of_the_rest(
     let mut generated = Vec::new();
     // What the scenes' products are made from (issue #381): a model is baked
     // again, and held, only when a scene that makes some asks for it.
-    let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
+    let meshes = crate::products::SourceMeshes::new(assets_root, target, manifest.clone());
     // (No console draws a surface with maps.)
     facts.maps = match platform {
         Platform::Pc | Platform::Web => {
@@ -512,7 +525,7 @@ pub fn plan_of_the_rest(
     let root = assets_root.parent().unwrap_or(assets_root);
     let console = matches!(platform, Platform::N64 | Platform::N3ds);
     for b in crate::ui::bake(root, &manifest, platform)? {
-        // An animation graph rides its model's groups on the consoles.
+        // A graph and a collision mesh ride their model's groups on the consoles.
         let follows = b.follows.as_deref().filter(|_| console);
         assets_of(
             &b.logical,

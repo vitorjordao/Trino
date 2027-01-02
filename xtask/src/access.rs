@@ -297,6 +297,7 @@ fn scene_shot(
     for m in assets.models {
         r.upload_mesh(ModelId(m.id), m.tmdl);
     }
+    crate::post::upload_blobs(&mut r, &assets.blobs)?;
     if let Some(mode) = opts.simulate() {
         r.set_cvd_view(mode);
     }
@@ -327,7 +328,7 @@ fn scene_shot(
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
         r.set_camera(&camera);
         r.set_light(&env.core_light());
-        for item in &resolved.items {
+        for item in resolved.items.iter().filter(|i| !i.stand_in()) {
             let scales = (r.lod_bias(), r.lod_view());
             if let Some(id) = item.lod_in(camera.eye, scales).model() {
                 let params = item.params_for(&access);

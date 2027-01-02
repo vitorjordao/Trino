@@ -198,6 +198,26 @@ fn the_shader_precompile_step_warms_the_pc_and_skips_the_consoles() {
     }
 }
 
+/// The `foliage` step (issue #374): the native profile also leans the cards
+/// in the wind, which the console looks have no tier for.
+#[test]
+fn the_foliage_step_draws_and_sways_on_the_native_profile() {
+    use trino_core::Renderer as _;
+    let save_dir = tempfile::tempdir().unwrap();
+    for gpu in [true, false] {
+        let Some((mut renderer, _)) = pc_target(SimProfile::Native, save_dir.path()) else {
+            return;
+        };
+        assert!(renderer.caps().wind_sway);
+        renderer.set_hw_tnl(gpu);
+        assert_eq!(
+            castle64::selftest::foliage(&mut renderer),
+            Ok(true),
+            "GPU path {gpu}"
+        );
+    }
+}
+
 /// The `dynamic mesh` step on the PC's profiles: the native one draws the
 /// two quads and the rewrite on both T&L paths; the console profiles take
 /// none.
@@ -297,6 +317,37 @@ fn the_linear_sky_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `cascades` step (ADR 0135): the native profile shows a shadow near
+/// and one far on both T&L paths, under the linear tier too; the console
+/// profiles have one map or none.
+#[test]
+fn the_cascades_step_probes_the_native_profile_only() {
+    use castle64::selftest::{DynamicProbe, cascades, cascades_frame, check_cascades};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = if profile == SimProfile::Native {
+            DynamicProbe::Probed
+        } else {
+            DynamicProbe::NoneHere
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(cascades(&mut renderer), Ok(want), "GPU path {gpu}");
+            if profile == SimProfile::Native {
+                for step in castle64::selftest::CASCADES_STEPS {
+                    cascades_frame(&mut renderer, true, step);
+                }
+                let size = renderer.internal_size();
+                let read = |x, y| trino_core::Renderer::read_pixel(&mut renderer, x, y);
+                assert_eq!(check_cascades(size, read), Ok(true), "linear, GPU {gpu}");
+            }
+        }
+    }
+}
+
 /// The `surface maps` step (issue #365, ADR 0121): each cell of its cards
 /// shows what the core works out, on both T&L paths and both tiers, and the
 /// picture is the golden; the console profiles draw no maps.
@@ -328,6 +379,69 @@ fn the_surface_maps_step_probes_the_native_profile_only() {
                 trino_golden::Goldens::new(root, "pc")
                     .check("surface_maps", &(w, h, img))
                     .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
+/// The `parallax` step (issue #366, ADR 0122): each probe of its cards shows
+/// the cell the core's march says, on both T&L paths, and the picture is the
+/// golden; the console profiles draw no parallax.
+#[test]
+fn the_parallax_step_probes_the_native_profile_only() {
+    use castle64::parallax::{
+        MARK_MODEL, SHARE_MODEL, check_mark, check_parallax, check_share, mark_frame, mark_model,
+        parallax, parallax_frame, share_frame, share_model,
+    };
+    type Frame = fn(&mut dyn trino_core::Renderer) -> Result<(), &'static str>;
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(parallax(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                parallax_frame(&mut renderer).unwrap();
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let caps = *trino_core::Renderer::caps(&renderer);
+                let moved = check_parallax(&caps, (w, h), |x, y| {
+                    let i = ((y * w + x) * 4) as usize;
+                    Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                });
+                println!("GPU path {gpu}: {moved:?} probes moved");
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("parallax", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+                // The same cards, the marched one from a mesh whose strip
+                // took all of the march (`RLFW`): read flat.
+                renderer.upload_mesh(SHARE_MODEL, share_model());
+                for (shared, frame) in [(true, share_frame as Frame), (false, parallax_frame)] {
+                    frame(&mut renderer).unwrap();
+                    let img = renderer.read_offscreen();
+                    let read = |x: u32, y: u32| {
+                        let i = ((y * w + x) * 4) as usize;
+                        Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                    };
+                    let flat = check_share(&caps, (w, h), read);
+                    assert_eq!(flat.is_ok(), shared, "GPU path {gpu}: {flat:?}");
+                }
+                // A mark over the march, drawn and then not.
+                renderer.upload_mesh(MARK_MODEL, mark_model());
+                for (marked, frame) in [(true, mark_frame as Frame), (false, parallax_frame)] {
+                    frame(&mut renderer).unwrap();
+                    let img = renderer.read_offscreen();
+                    let moved = check_mark(&caps, (w, h), |x, y| {
+                        let i = ((y * w + x) * 4) as usize;
+                        Some(trino_core::Color::rgb(img[i], img[i + 1], img[i + 2]))
+                    });
+                    assert_eq!(moved.is_ok(), marked, "GPU path {gpu}: {moved:?}");
+                }
             }
         }
     }
@@ -1570,5 +1684,46 @@ fn the_draw_2d_step_probes_the_sprite_filter_where_it_is_on() {
                 "{profile:?} at {w}x{h}"
             );
         }
+    }
+}
+
+/// The `surface palette` step (issue #367, ADR 0123): each square of its two
+/// rows has its entry's color, on both T&L paths.
+#[test]
+fn the_surface_palette_step_reads_every_layer() {
+    use castle64::surface_palette as step;
+    use trino_core::Renderer;
+    use trino_core::palette::PaletteId;
+    use trino_platform_pc::PaletteArray;
+    let save_dir = tempfile::tempdir().unwrap();
+    let Some((mut renderer, _)) = pc_target(SimProfile::Native, save_dir.path()) else {
+        return;
+    };
+    for (name, model, n) in step::PALETTES {
+        let id = PaletteId::from_name(name);
+        renderer
+            .upload_palette(id, &step::table(n))
+            .expect("a table");
+        for (k, which) in [PaletteArray::Color, PaletteArray::Maps]
+            .into_iter()
+            .enumerate()
+        {
+            let layers = trino_core::palette::array_layers(n);
+            let data: Vec<_> = (0..layers).map(|i| step::layer(n, i)[k].clone()).collect();
+            let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
+            let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
+            assert!(renderer.upload_palette_layers(id, which, None, &refs));
+        }
+        renderer.upload_mesh(trino_core::ModelId::from_path(model), step::mesh(name, n));
+    }
+    let caps = *renderer.caps();
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    for gpu in [true, false] {
+        renderer.set_hw_tnl(gpu);
+        for _ in 0..2 {
+            step::frame(&mut renderer);
+        }
+        let read = step::check(&caps, size, |x, y| renderer.read_pixel(x, y));
+        assert!(matches!(read, Ok(Some(_))), "GPU path {gpu}: {read:?}");
     }
 }

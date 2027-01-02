@@ -146,6 +146,11 @@ An impostor is drawn under the textures baked into its model, its submeshes' too
 cut out. The hash in its table covers those textures, so an edit of one makes it stale. An impostor
 of a model without any keeps its bytes.
 
+Its settings may also name `material` and `materials` (`--material` on `impostor new`), as a scene's
+entity does: each submesh is drawn with the material's texture, tint, shading, glow and sides, and
+the hash covers what they say. Settings without them keep their hash. Surface maps and layers are
+not baked into an impostor.
+
 ## What was left out
 
 - **A target of triangles** in the manifest: `SimplifyOptions::target_tris` exists for tools. A
@@ -157,7 +162,6 @@ of a model without any keeps its bytes.
   output. Elsewhere the change shares its pipelines with every texture that has holes, and those would
   write a mask in every frame for the sake of a quarter of a second; pipelines of its own would be
   compiled at the first change of level, which is a hitch.
-- **A material's own texture on an impostor**: the texture baked into the model is the one drawn.
 
 ## Measured
 
@@ -171,6 +175,18 @@ The showcase's and castle64's models, each level from where it starts
 object's pixels with nothing like them one pixel around. Three small round things of a few hundred
 pixels are further off, up to 21.72 and 11.17 %: their outline holds, and the one broad gradient of
 light their few triangles carry does not.
+
+**The levels' and the fade's time** (#376). The old street at High, 1920 × 1080, native PC
+(Radeon Renoir, 2027-01-02), cameras street / wall / threshold / inside: without its levels the
+GPU frame is 1.2 / 0.4 / 0 / 0.3 ms longer (489,275 triangles against 366,733 at the street, 19
+draw calls fewer; the street has 339,000 since house A's corners are at one division). With every levelled item between two levels at once (948 drawn twice at the
+street camera, a worst case no walk gives) it is 13.4 / 15.2 / 16.3 / 10.6 ms longer, about
+14 µs an item; a real change of level is a few items for a quarter of a second.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): at Medium the levels save 7.1 ms at the
+street camera (rounds 2.4 to 8.1) and 2.4 ms at a wall (0.5 to 4.4); the same worst-case fade costs
+15.0 and 13.4 ms.
 
 ## Consequences
 

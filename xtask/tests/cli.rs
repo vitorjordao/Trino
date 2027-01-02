@@ -429,10 +429,11 @@ fn assets_pc_bakes_the_repo_manifest() {
     // are not the PC's.
     let parsed =
         trino_asset_pipeline::Manifest::load(&root().join("assets/manifest.toml")).unwrap();
+    let pc = trino_asset_pipeline::Platform::Pc;
     let not_pc = parsed
         .models
         .values()
-        .filter(|d| !d.bakes_for(trino_asset_pipeline::Platform::Pc))
+        .filter(|d| d.generated.is_none() && !d.bakes_for(pc))
         .count();
     assert!(not_pc > 0, "the self-test's tier-only model");
     let all = declared(&[
@@ -449,6 +450,10 @@ fn assets_pc_bakes_the_repo_manifest() {
         // Tuning tables the PC follows (issue #184): all are `live`.
         "tuning",
     ]) - not_pc;
+    // A `palette_only` sprite is read into its palette and baked nowhere
+    // (issue #367).
+    let palette_only = parsed.sprites.values().filter(|d| d.palette_only).count();
+    let all = all - palette_only;
     // A font bakes twice under one handle: atlas sprite + glyph table; the
     // project mix (`assets/audio.toml`) is one more asset, `audio/mixer`.
     // `per_language` fonts (issue #59) add an atlas per other language.
@@ -456,6 +461,13 @@ fn assets_pc_bakes_the_repo_manifest() {
     let atlases = fonts - declared(&["fonts"]);
     assert!(atlases > 0, "the self-test's per-language font");
     let all = all + atlases;
+    // The levels of detail a model asks the bake to make (`lods`, issue #376)
+    // are models of their own (`models/x.lod1`).
+    let levels = parsed
+        .models
+        .values()
+        .filter(|d| d.generated.is_some() && d.bakes_for(pc))
+        .count();
     let mix = root().join("assets/audio.toml").exists() as usize;
     // UI screens (`ui/*.ui.ron`) and string tables (`assets/i18n/*.ron`)
     // bake to blobs with no manifest entry (issue #58).
@@ -472,6 +484,8 @@ fn assets_pc_bakes_the_repo_manifest() {
     let tables = files("assets/i18n", ".ron");
     let ui = files("ui", ".ui.ron") + tables + (tables > 0) as usize;
     assert!(ui > 0, "the self-test's screen");
+    // A `[scenes.*]` with `blob = false` bakes its products and no TSCN.
+    let unbaked = parsed.scenes.values().filter(|d| !d.blob).count();
     // The accessibility data (palettes, captions, icons; issue #60) is one
     // more generated blob, `access/data`.
     let access = root().join("assets/palettes.ron").exists() as usize;
@@ -482,6 +496,9 @@ fn assets_pc_bakes_the_repo_manifest() {
     assert!(graphs >= 2, "the strider's and the robots' graphs");
     // Faces (`assets/art/*.face.ron`, issue #397): `face/<name>`.
     let faces = files("assets/art", ".face.ron");
+    // Painted masks (issue #372): one blob per painted instance, each with its
+    // own `.tpnt`.
+    let masks = files("assets/paint", ".tpnt");
     // Story scenes (issue #380): `stories/<name>`.
     let stories = files("stories", ".story.ron");
     // Collision (issue #66): `collision/<name>` per model with a
@@ -492,20 +509,46 @@ fn assets_pc_bakes_the_repo_manifest() {
         .filter(|l| l.trim_start().starts_with("collision ="))
         .count()
         + root().join("assets/physics.ron").exists() as usize;
+    let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
+    // Scene products (issue #373): the meshes the decals of a baked scene
+    // cut, which no manifest line names.
+    let products = index.matches("/gen/decal-").count();
+    assert!(products > 0, "the self-test's decal");
+    // The plants a baked scene's rules put down (issue #374), a blob each.
+    let plants = index.matches("/gen/foliage-").count();
+    assert!(plants > 0, "the old street's lawn");
     assert_eq!(
         count,
-        all + fonts + mix + ui + access + services + graphs + faces + collision + stories,
+        all + fonts
+            + mix
+            + ui
+            + access
+            + services
+            + graphs
+            + faces
+            + collision
+            + masks
+            + products
+            + plants
+            + stories
+            + levels
+            - unbaked,
         "every manifest entry is baked"
     );
-    let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
     assert_eq!(index.matches("[[asset]]").count(), count);
     let kind = |k: &str| index.matches(&format!("kind = \"{k}\"")).count();
-    assert_eq!(kind("model"), declared(&["models"]) - not_pc);
+    assert_eq!(
+        kind("model"),
+        declared(&["models"]) - not_pc + levels + products
+    );
     assert_eq!(kind("sound"), declared(&["sounds"]));
     assert_eq!(kind("music"), declared(&["music"]));
     assert_eq!(kind("font"), fonts);
     assert_eq!(kind("mixer"), mix);
-    assert_eq!(kind("sprite"), declared(&["sprites"]) + fonts);
+    assert_eq!(
+        kind("sprite"),
+        declared(&["sprites"]) - palette_only + fonts
+    );
     // Baked scenes (TSCN), particle effects (TPFX), grading LUTs (TLUT) and
     // live tuning tables (TTUN) are blobs, served like any other blob.
     assert_eq!(
@@ -517,7 +560,10 @@ fn assets_pc_bakes_the_repo_manifest() {
             + graphs
             + faces
             + collision
+            + masks
+            + plants
             + stories
+            - unbaked
     );
     assert_eq!(
         index.matches("format = \"TLUT\"").count(),

@@ -26,7 +26,7 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
         | (((flags >> 19u) & 255u) << 5u) | (((flags >> 27u) & 1u) << 13u);
     // The metal is the first palette color's spare byte.
     let metal = inst.palette.x >> 24u;
-    let e = unpack(inst.misc.y);
+    let e = glow_of(inst);
     out.glow = vec4<f32>(
         // Strength first, then the decode (`trino_core::lit::emission`): the
         // light the base tier's emissive gives.

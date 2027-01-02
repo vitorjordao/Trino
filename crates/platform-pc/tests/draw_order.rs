@@ -124,6 +124,78 @@ fn back() -> [f32; 3] {
     [BACK.r as f32, BACK.g as f32, BACK.b as f32]
 }
 
+/// A room of `2 * half` around `c`, its six faces seen from inside.
+fn room(c: Vec3, half: f32) -> Vec<u8> {
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    let axes = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    for a in 0..3 {
+        for side in [-1.0f32, 1.0] {
+            let (n, r, u) = (axes[a] * side, axes[(a + 1) % 3], axes[(a + 2) % 3]);
+            let first = v.len() as u16;
+            for (x, y) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
+                let p = c + (n + r * x + u * y) * half;
+                v.push(DynVertex::new(p, n * -1.0, Color::WHITE));
+            }
+            i.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+        }
+    }
+    let mesh = DynamicMesh::new(&v, &i);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut blob).unwrap();
+    blob
+}
+
+/// A mesh around the eye sorts at the near plane, whatever it hides behind:
+/// a material's `order: 1` draws it after the rest, which is the same picture
+/// with what is covered left unshaded.
+#[test]
+fn a_room_around_the_eye_drawn_late_is_the_same_picture_shaded_less() {
+    const ROOM: ModelId = ModelId(2);
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    // (The CPU path draws opaque triangles far to near, whatever their order.)
+    r.set_hw_tnl(true);
+    let eye = Vec3::new(0.0, 0.0, -5.0);
+    r.upload_mesh(ROOM, room(eye, 20.0));
+    let material = |text: &str| {
+        trino_scene::MaterialDef::from_ron(text)
+            .unwrap()
+            .params(None)
+    };
+    let late = material("(version: 1, shading: Unlit, tint: (90, 140, 220, 255), order: 1)");
+    let first = material("(version: 1, shading: Unlit, tint: (90, 140, 220, 255))");
+    // The sheet, three times its size, covers the whole view.
+    let mut wall = Mat34::IDENTITY;
+    (wall.m[0][0], wall.m[1][1]) = (3.0, 3.0);
+    let draw = |r: &mut PcRenderer, around: &ModelParams| {
+        frame_from(r, eye, |r| {
+            r.draw_model_matrix(ROOM, &Mat34::IDENTITY, Material::VertexLit, around);
+            let paint = paint(Color::rgb(200, 90, 40));
+            r.draw_model_matrix(SHEET, &wall, Material::VertexLit, &paint);
+        })
+    };
+    let shaded = |r: &mut PcRenderer, around: &ModelParams| {
+        let picture = draw(r, around);
+        assert!(r.set_debug_view(trino_core::DebugView::Overdraw));
+        draw(r, around);
+        let values = r.read_view_values().unwrap();
+        let fragments: f32 = values.iter().filter(|v| v[3] > 0.0).map(|v| v[0]).sum();
+        assert!(r.set_debug_view(trino_core::DebugView::Off));
+        (picture, fragments / values.len() as f32)
+    };
+    let (with_first, overdraw_first) = shaded(&mut r, &first);
+    let (with_late, overdraw_late) = shaded(&mut r, &late);
+    assert!(with_first == with_late, "the picture moved");
+    assert!(overdraw_first > 1.8, "{overdraw_first}");
+    assert!(overdraw_late < 1.05, "{overdraw_late}");
+}
+
 /// How a sheet reaches the renderer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {

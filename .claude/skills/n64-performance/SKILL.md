@@ -463,6 +463,9 @@ same image. Code is RAM on the N64: for a feature, diff both ELFs' symbol sizes 
 and, under it, one copy of the UI per `Ui<N>` size (60 KB), now shared (`UiCore`). Closures
 don't inherit `optimize(size)`: move big ones into `fn`s. A hot function near or above 16 KB (the I-cache) is a lever on its own:
 `tessellate_with` was 60 KB until 1i. Code layout then moves less between builds too.
+`optimize(size)` readers don't take an `#[inline]` hint either: a blob parsed in a hot path
+reads one record with one checked `first_chunk` and `#[inline(always)]` field helpers (the
+collision mesh, 2027-01-02: -0.4 ms of a 5.7 ms update).
 
 Then find the function (`grep` its mangled name, e.g. `tessellate_joints`) and count
 `div.s` (~29 cycles each), `cvt`/`trunc`, `jal` targets (non-inlined helpers,
@@ -506,6 +509,15 @@ They are in `docs/plans/n64-throughput.md`.
     submission. That split CPU 4.6 ms from engine 29 ms in one run.
   - A `TRINO_FRAME` scene must not include a camera transition (an eased zoom):
     with the memo, every frame of the transition is a rebuild.
+
+## Draws of a scene made of pieces (ADR 0134)
+
+Every RSP draw costs the CPU about 90 us (`N64_COST.us_per_rsp_draw`), so a building of kit
+parts is bound by its draws, not its triangles. Mark the pieces `static: true` and read `cargo
+xtask scene budget <scene> --platform n64`: each cluster with its bytes and the CPU it saves,
+and what stays apart with why. `[products] merge_kb` (64 KB base) is the memory it may take;
+clusters are 8 m and 1536 vertices so that they are still culled and stay on the RSP
+(`crates/asset-pipeline/tests/merge.rs::a_cluster_stays_on_the_rsp`).
 
 ## Remaining levers (BACKLOG P0)
 
@@ -704,6 +716,31 @@ frame at 128 entities, spread under 4 %:
 Columns beat a lean struct only on the query over one hot column (flushed: −23 %,
 −48 µs at 128; −24 % at 512). Whole `Entity` slots as a game's hot data cost ~4.5× the
 update. Measure a new layout question with this step before building a framework.
+
+## The old street's walk (2027-01-02, #361): 280 to 54 ms
+
+In the order of what paid (ares, frames 61 on; `docs/OLD_STREET.md` has the table):
+
+- **Draw a world of long textured edges smaller.** `split_policy`'s 3 units are absolute: 1/4 scale,
+  280 to 86 ms.
+- **Give every material of a UV mesh a texture** (a white 4x4 I4): without one the draw is the CPU's.
+  Keep UVs under 32 repeats (shift each material's UVs by whole repeats).
+- **Measure per draw before cutting content:** reason, triangles in and out, µs (a `println` patch in
+  `renderer.rs` on the runner, never committed). One far mesh split for fog was 20 ms; a flat
+  `fill_rect` band behind the street replaced it.
+- **Leave out what no camera sees** (house backs), not whole meshes into tiles: 196 small draws were
+  slower than 52 big ones.
+- **Per-frame uploads:** `tex_upload` in the `--trace` counters; ordering RSP draws by texture halved
+  them (1 ms).
+- **No gain:** snapping the camera so that its rotation stays bit for bit (`memo_miss` did not move:
+  textured commands were then only reused unmoved).
+- **A textured draw is moved from the memo when only its translation changed** (2027-01-02): count the
+  rebuilds first (a measurement patch on the runner: textured rebuilds, their µs, the ones whose
+  old entry only needed moving, frames the view turned). On the walk: 15.9 rebuilds a frame, 5.7 of
+  them movable, and 59% of frames turned the camera, which no memo covers.
+- **The CPU sampler on one part of the frame:** start and stop it around `update_with` only (patch
+  `prof::sample` to accumulate), then take self time per function from `nm -S -C`. The walk's
+  simulation was two thirds the ground's collision-mesh queries.
 
 ## Workflow for a perf change
 

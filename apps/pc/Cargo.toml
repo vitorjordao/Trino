@@ -30,6 +30,7 @@ trino-runner-pc = { workspace = true }
 castle64 = { workspace = true }
 trino-scene = { workspace = true }
 showcase = { workspace = true }
+old-street = { workspace = true }
 solid-eleven = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }

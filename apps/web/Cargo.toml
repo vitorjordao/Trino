@@ -16,6 +16,7 @@ trino-core = { workspace = true }
 castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
+old-street = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 trino-platform-web = { workspace = true }

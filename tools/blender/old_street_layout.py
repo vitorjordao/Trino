@@ -7,7 +7,7 @@
 # Trino's `rot.y` is the same number with the other sign.
 import math
 
-from old_street_kit import BAND, CELL, EAVE, HALF, HOLD, PARTS, PITCH, RISE, SPAN, STEP_D, STEP_H, STEP_N
+from old_street_kit import BAND, CELL, DOOR_SPRING, DOOR_W, EAVE, HALF, HOLD, PARTS, PITCH, RISE, SPAN, STEP_D, STEP_H, STEP_N, STONE_T, arch
 from old_street_mesh import Mesh, Place, TILE, add, fbm, lerp, mul, noise2, rnd, smooth, spread, steps
 
 ROAD = 2.1          # half the cobbles
@@ -161,7 +161,9 @@ def inside_house(x, y):
     return None
 
 
-GREEN, DRY, DIRT = (0.50, 0.66, 0.35), (0.80, 0.72, 0.44), (0.76, 0.62, 0.48)
+# Linear tints over the grass picture, which is warm already: a green with its blue kept
+# down read as neon beside the stone.
+GREEN, DEEP, DRY, DIRT = (0.54, 0.57, 0.41), (0.42, 0.46, 0.33), (0.74, 0.65, 0.44), (0.76, 0.62, 0.48)
 
 
 def soil(s, d, x, y):
@@ -173,7 +175,9 @@ def soil(s, d, x, y):
     dirt = max(0.0, min(1.0, max(dirt, bare)))
     dry = smooth(-0.15, 0.5, fbm(x * 0.09 + 4, y * 0.09, 912)) * 0.9
     moss = smooth(0.1, 0.6, fbm(x * 0.5, y * 0.5, 913)) * (1 - dirt)
-    c = lerp(lerp(GREEN, DRY, dry), DIRT, dirt)
+    # Thicker and thinner patches a few steps wide, which hold at a distance.
+    tuft = smooth(-0.3, 0.35, fbm(x * 0.55, y * 0.55, 915))
+    c = lerp(lerp(lerp(DEEP, GREEN, tuft), DRY, dry), DIRT, dirt)
     k = 0.92 + 0.10 * fbm(x * 0.6, y * 0.6, 914)
     c = lerp(tuple(min(1.0, v * k) for v in c), land_tone(x, y), smooth(9.0, 17.0, abs(d)))
     return c, (dirt, dry, moss)
@@ -182,31 +186,55 @@ def soil(s, d, x, y):
 def near_rows(coarse):
     right = [2.25, 2.46, 2.78, 3.05, 3.55, 4.3, 5.4, 6.8, 8.4, 10.2, 12.0, 14.4, 17.0, 21.0]
     left = [-2.25, -2.46, -2.78, -3.20, -3.22, -3.6, -4.1, -4.8, -5.6, -6.8, -8.4, -10.2, -12.0, -14.4, -17.0, -21.0]
-    return ([2.25, 3.05, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
+    return ([2.25, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
+
+
+def near_columns(coarse, s0=-30.0, s1=58.0):
+    if coarse:
+        return steps(s0, s1, max(1, round((s1 - s0) / 3.0)))
+    return sorted(set(steps(s0, -14, 11) + steps(-14, 20, 68) + steps(20, 40, 28) + steps(40, s1, 9)
+                      + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+
+
+def near_point(s, d):
+    x, y = at(s, d)
+    z = ground(s, d)
+    floor_ = inside_house(x, y)
+    if floor_ is not None:
+        z = min(z, floor_ - 0.45)
+    if abs(d) > 17.0:
+        z -= 1.2   # the last strip dives under the hills: no edge to see
+    return (x, y, z)
+
+
+# Where the lawn grows (issue #374), as (rows of the drawn ground, from s, to s): the feet of
+# the walls, between kerb and wall, and the gardens.
+LAWN = [((2.46, 2.78, 3.05), -13.0, 43.0), ((-2.46, -2.78, -3.20), -13.0, 43.0),
+        ((3.55, 4.3, 5.4, 6.8, 8.4), -12.0, 2.0), ((-3.6, -4.1, -4.8, -5.6, -6.8), -12.0, 12.0)]
+
+
+def lawn_ground(name="street_lawn"):
+    """What the lawn is scattered on, drawn nowhere: pieces of the drawn ground, vertex for
+    vertex, so that every plant stands on it. Nothing on the stair."""
+    m = Mesh(name)
+    for rows, s0, s1 in LAWN:
+        ss = [s for s in near_columns(False) if s0 <= s <= s1]
+
+        def keep(s, d):
+            return d > 0 or abs(s - STAIR_S) > 1.0
+        # Faces up: the rows run away from the street's middle, to the right or to the left.
+        m.sheet(ss, list(rows), near_point, "grass", keep=keep, flip=rows[0] > 0)
+    return m
 
 
 def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None):
     """The ground each side of the cobbles, finer by the street. `weights` beside each face's
     color are for the layers of a surface."""
     m = mesh or Mesh(name)
-    if coarse:
-        ss = steps(s0, s1, max(1, round((s1 - s0) / 3.0)))
-    else:
-        ss = sorted(set(steps(s0, -14, 11) + steps(-14, 20, 68) + steps(20, 40, 28) + steps(40, s1, 9)
-                        + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+    ss = near_columns(coarse, s0, s1)
     right, left = near_rows(coarse)
-
-    def point(s, d):
-        x, y = at(s, d)
-        z = ground(s, d)
-        floor_ = inside_house(x, y)
-        if floor_ is not None:
-            z = min(z, floor_ - 0.45)
-        if abs(d) > 17.0:
-            z -= 1.2   # the last strip dives under the hills: no edge to see
-        return (x, y, z)
     for ds, flip in ((right, False), (left, True)):
-        P = {(s, d): point(s, d) for s in ss for d in ds}
+        P = {(s, d): near_point(s, d) for s in ss for d in ds}
         C = {k: soil(k[0], k[1], p[0], p[1]) for k, p in P.items()}
         for a, b in zip(ss, ss[1:]):
             for d0, d1 in zip(ds, ds[1:]):
@@ -214,15 +242,39 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
                 if flip:
                     q.reverse()
                 pts = [P[k] for k in q]
-                uv = [(p[0] / 2.0, p[1] / 2.0) for p in pts]
+                uv = [(p[0] / 1.4, p[1] / 1.4) for p in pts]
                 m.face(pts, "grass", uv, [C[k][0] + C[k][1] for k in q], out=(0, 0, 1))
+    return m
+
+
+# The drawn cobbles' columns, which the walkable ground shares.
+COBBLE_DS = steps(-ROAD - 0.2, ROAD + 0.2, 14)
+
+
+def walk_ground(name="street_walk", s0=-14.0, s1=43.0):
+    """What a walker stands on (issues #370, #375), the collision of `street_walk`: the drawn
+    cobbles' own points, a row a metre (every other drawn one), within 1.5 cm of what is drawn,
+    and the ground beside them."""
+    m = Mesh(name)
+    ss = sorted(set(steps(s0, s1, round(s1 - s0))
+                    + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))
+    ds = [-8.4, -5.6, -3.22, -3.20] + COBBLE_DS + [5.4, 8.4]
+
+    def point(s, d):
+        x, y = at(s, d)
+        if abs(d) <= ROAD + 0.21:
+            return (x, y, road(s, d))
+        z = ground(s, d)
+        floor_ = inside_house(x, y)
+        return (x, y, z if floor_ is None else min(z, floor_ - 0.45))
+    m.sheet(ss, ds, point, "grass", flip=True)
     return m
 
 
 def cobbles(name="street_cobbles", s0=-30.0, s1=58.0, coarse=False, mesh=None):
     m = mesh or Mesh(name)
     ss = steps(s0, s1, max(1, round((s1 - s0) / (3.0 if coarse else 0.5))))
-    ds = steps(-ROAD - 0.2, ROAD + 0.2, 2 if coarse else 14)
+    ds = steps(-ROAD - 0.2, ROAD + 0.2, 2) if coarse else COBBLE_DS
 
     def tone(s, d):
         k = 0.90 + 0.12 * fbm(s * 0.35, d * 0.5, 920) - 0.18 * smooth(1.3, 2.1, abs(d)) + 0.05 * math.exp(-((abs(d) - 0.75) / 0.3) ** 2)
@@ -235,8 +287,8 @@ def cobbles(name="street_cobbles", s0=-30.0, s1=58.0, coarse=False, mesh=None):
 def land_tone(x, y):
     """The hills' color: grass, dry patches, woods far off."""
     wood = smooth(0.02, 0.22, fbm(x * 0.022 + 7, y * 0.022, 930) + 0.1 * noise2(x * 0.2, y * 0.2, 931))
-    e = lerp((0.54, 0.67, 0.37), (0.74, 0.69, 0.43), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
-    return lerp(e, (0.34, 0.42, 0.26), wood * smooth(30, 60, math.hypot(x, y - 20)))
+    e = lerp((0.51, 0.56, 0.39), (0.70, 0.63, 0.43), smooth(-0.2, 0.4, fbm(x * 0.03, y * 0.03, 932)))
+    return lerp(e, (0.32, 0.38, 0.27), wood * smooth(30, 60, math.hypot(x, y - 20)))
 
 
 def far_land(name="street_far", cell=8.0, size=200.0, tile=2.0):
@@ -432,6 +484,52 @@ UPPER = {"wall_a": (0, 1), "wall_c": (0, 1), "wall_window": (1, 1), "wall_b": (0
 LOWER = {"wall_stone_a": (0, 1), "wall_stone_b": (0, 1), "wall_stone_window": (1, 1), "wall_door": (0, 0), "foundation": (1, 0)}
 
 
+def facade_uv(part, x, z):
+    """Where (x, z) of a ground floor cell lies on the sheet of facades."""
+    u, v = LOWER[part]
+    return (u / 2 + 0.008 + (x + HALF) / CELL * 0.484, v / 2 + 0.008 + z / CELL * 0.484)
+
+
+def door_shade(z):
+    k = 0.82 + 0.18 * z / CELL      # as a wall's quad: darker at its foot
+    return (k, k, k)
+
+
+def door_cut(m, p):
+    """The door's cell of a console house, its picture cut round the doorway, with the reveal
+    and the sill through the wall (issue #377)."""
+    def face(points):
+        m.face([p((x, 0.0, z)) for x, z in points], "low_lower", [facade_uv("wall_door", x, z) for x, z in points],
+               [door_shade(z) for _, z in points], out=turn_dir(p, (0, -1, 0)), smooth=False)
+    line = arch(DOOR_W, 4)
+    for a, b in ((-HALF, -DOOR_W), (DOOR_W, HALF)):
+        face([(a, 0.0), (b, 0.0), (b, DOOR_SPRING), (a, DOOR_SPRING)])
+        face([(a, DOOR_SPRING), (b, DOOR_SPRING), (b, CELL), (a, CELL)])
+    for (ax, az), (bx, bz) in zip(line[1:-1], line[2:-1]):
+        face([(ax, az), (bx, bz), (bx, CELL), (ax, CELL)])
+    for (ax, az), (bx, bz) in zip(line, line[1:]):
+        inward = (-(ax + bx) / 2, 0.0, min(0.0, DOOR_SPRING - (az + bz) / 2))
+        m.face([p((ax, 0.0, az)), p((bx, 0.0, bz)), p((bx, STONE_T, bz)), p((ax, STONE_T, az))], "low_flat",
+               col=(0.46, 0.42, 0.37), out=turn_dir(p, inward), smooth=False)
+    m.face([p((-DOOR_W, 0.0, 0.015)), p((DOOR_W, 0.0, 0.015)), p((DOOR_W, STONE_T, 0.015)), p((-DOOR_W, STONE_T, 0.015))],
+           "low_flat", col=(0.40, 0.36, 0.32), out=(0, 0, 1), smooth=False)
+
+
+def door_low():
+    """The consoles' door leaf: the doorway's picture, as it was painted shut."""
+    m = Mesh("street_door_low")
+    line = arch(DOOR_W, 4)
+    m.face([(x, 0.0, z) for x, z in line], "low_lower", [facade_uv("wall_door", x, z) for x, z in line],
+           [door_shade(z) for _, z in line], out=(0, -1, 0), smooth=False)
+    return m
+
+
+# The sides of each house no camera of the walk can see (the street's end walls hold it to
+# x -3.5..6.5, z -17..16.5): the consoles' copies leave them out.
+UNSEEN = {"house-a": ("back",), "house-b": ("back", "left"), "house-c": ("back", "left"),
+          "house-d": ("back",), "house-e": ("right",), "house-f": ("back", "left"), "house-g": ("back", "right")}
+
+
 def light_house(h, name=None):
     """A house for the consoles and for the far hill: its silhouette, with the jetty and the
     eaves, and a picture of each wall."""
@@ -447,8 +545,14 @@ def light_house(h, name=None):
         m.face([p((-HALF, -out, 0)), p((HALF, -out, 0)), p((HALF, 0, high)), p((-HALF, 0, high))], sheet, uv,
                [(foot, foot, foot)] * 2 + [(head, head, head)] * 2, smooth=False)
     tint = PLASTER[h["plaster"]]
+    unseen = UNSEEN.get(h["name"], ())
     for side, i, x, y, deg in ring(w, d):
-        quad(x, y, 0, deg, h["ground"][side][i], foot=0.82)
+        if side in unseen:
+            continue
+        if h.get("open") and h["ground"][side][i] == "wall_door":
+            door_cut(m, Place(x, y, 0, deg))
+        else:
+            quad(x, y, 0, deg, h["ground"][side][i], foot=0.82)
         quad(x, y, -3.0, deg, "foundation", out=0.35, foot=0.6, head=0.82)
     top, shift = CELL, 0.0
     for n, storey in enumerate(h["upper"]):
@@ -460,7 +564,8 @@ def light_house(h, name=None):
         shift -= step
         n0 = len(m.faces)
         for side, i, x, y, deg in ring(w, d):
-            quad(x, y + shift, top, deg, storey[side][i], high=CELL + BAND, foot=0.92, head=0.80)
+            if side not in unseen:
+                quad(x, y + shift, top, deg, storey[side][i], high=CELL + BAND, foot=0.92, head=0.80)
         m.faces[n0:] = [(p, t, uv, [tuple(c[k] * tint[k] for k in range(3)) for c in cs], sm) for p, t, uv, cs, sm in m.faces[n0:]]
         top += BAND + CELL
     k = RISE / SPAN
@@ -505,6 +610,21 @@ def turn_dir(place, v):
 PLASTER = {"lime": (1.0, 0.96, 0.88), "ochre": (0.98, 0.83, 0.60), "rose": (0.96, 0.76, 0.66), "sage": (0.84, 0.86, 0.74), "cream": (1.0, 0.91, 0.72)}
 
 
+def joints(d, s0, length_, far):
+    """The s of every joint of a wall laid along the line `d` in pieces of `length_`: what
+    `along` puts a piece between, for a run's path."""
+    out, s = [s0], s0
+    while True:
+        a = at(s, d)
+        e = s
+        while math.hypot(at(e, d)[0] - a[0], at(e, d)[1] - a[1]) < length_:
+            e += 0.01
+        if e > far + 0.4:
+            return out
+        out.append(e)
+        s = e
+
+
 def along(d, s0, length_, far=None):
     """Places every `length_` metres along the line `d`, from s0 to `far`: (s, x, y, degrees),
     each in the middle of its stretch."""
@@ -536,7 +656,20 @@ def light_street(i, s0, s1):
                 m.face([(p[0], p[1], zs), (q[0], q[1], ze), (q[0], q[1], top + 0.13), (p[0], p[1], top + 0.13)], "stone",
                        [(u0, zs / 3), (u1, ze / 3), (u1, top / 3), (u0, top / 3)], [(0.66, 0.65, 0.58)] * 2 + [(0.96, 0.94, 0.86)] * 2,
                        out=(at(s, 0)[0] - p[0], at(s, 0)[1] - p[1], 0), smooth=False)
+    near_zero(m)
     return m
+
+
+def near_zero(m):
+    """Each material's UVs moved by whole repeats, which a tiling texture doesn't show, until
+    their middle is within one of 0: the N64's RSP reads them as s5.10, and a mesh with one
+    past 32 repeats is the CPU's whole (`RspReject::TexturedMesh`)."""
+    shift = {}
+    for mat in {f[1] for f in m.faces}:
+        uvs = [c for f in m.faces if f[1] == mat for c in f[2]]
+        shift[mat] = tuple(math.floor((min(c[k] for c in uvs) + max(c[k] for c in uvs)) / 2) for k in (0, 1))
+    m.faces = [(pts, mat, [(u - shift[mat][0], v - shift[mat][1]) for u, v in uv], cols, smooth_)
+               for pts, mat, uv, cols, smooth_ in m.faces]
 
 
 STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0), (31.0, 43.0)]
@@ -544,13 +677,15 @@ STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0)
 
 def worlds():
     """Every mesh that is not a part of the kit: name -> how it is made."""
-    out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky,
-           "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0, 16.0)}
+    out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky, "street_walk": walk_ground,
+           "street_lawn": lawn_ground,
+           "street_far_low": lambda: far_land("street_far_low", 50.0, 100.0, 16.0)}
     for i, (a, b) in enumerate(STRETCHES):
         out[f"street_low_{i}"] = lambda i=i, a=a, b=b: light_street(i, a, b)
     for h in HOUSES:
         out["street_" + h["name"].replace("-", "_") + "_low"] = lambda h=h: light_house(h)
     out["street_room_low"] = light_room
+    out["street_door_low"] = door_low
     return out
 
 
@@ -572,10 +707,13 @@ def light_room():
     plane(us, steps(0, h, 2), lambda x, z: (x, 2.95, z), "plaster", warm)
     plane(steps(-r, 2.95, 4), steps(0, h, 2), lambda y, z: (-r, y, z), "plaster", warm)
     plane(steps(-r, 2.95, 4), steps(0, h, 2), lambda y, z: (r, y, z), "plaster", warm, flip=True)
-    door = -HALF   # the doorway, in the wall towards the street, with the evening behind it
-    for a, b in ((-r, door - 0.6), (door + 0.6, r)):
-        plane([a, b], steps(0, h, 2), lambda x, z: (x, -r, z), "plaster", warm, flip=True)
-    plane([door - 0.6, door + 0.6], [2.15, h], lambda x, z: (x, -r, z), "plaster", warm, flip=True)
+    door = -HALF   # the doorway, in the wall towards the street
+    for a, b in ((-r, door - DOOR_W), (door + DOOR_W, r)):
+        plane([a, b], [0.0, DOOR_SPRING, h], lambda x, z: (x, -r, z), "plaster", warm, flip=True)
+    line = arch(DOOR_W, 4)[1:-1]
+    for (ax, az), (bx, bz) in zip(line, line[1:]):
+        points = [(door + ax, -r, az), (door + bx, -r, bz), (door + bx, -r, h), (door + ax, -r, h)]
+        m.face(points, "plaster", [(x / 1.5, z / 1.5) for x, _, z in points], [tone(warm)(q) for q in points], out=(0, 1, 0), smooth=False)
     for x in (-1.9, -0.65, 0.65, 1.9):
         m.beam((x, -r, h - 0.10), (x, 2.95, h - 0.10), 0.18, 0.18, mat="low_flat", col=(0.30, 0.22, 0.16), seg=1, bevel=0.0, rough=0, ends=False)
 

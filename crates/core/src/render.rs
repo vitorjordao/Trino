@@ -1285,6 +1285,10 @@ pub trait Renderer {
     /// alone gets those layers' id. Targets where [`Caps::surface_maps`] is
     /// false hand out its layers' id, or [`crate::LayersId::NONE`]: the draw
     /// shows its texture. [`crate::Surface::over`] asks and fills the draw.
+    /// Calling it when a level loads lets a warm-up
+    /// ([`precompile`](Self::precompile)) asked before build what the
+    /// surface alone needs (a parallax that writes depth) ahead of its first
+    /// frame.
     fn surface(&mut self, _surface: &crate::surface_set::Surface) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }
@@ -1512,6 +1516,13 @@ pub trait Renderer {
     /// native and the Web); the consoles and their PC profiles ignore it.
     fn set_alpha_cutoff(&mut self, _cutoff: Option<f32>) {}
 
+    /// Draw the next draws of the mask's model with a painted instance's
+    /// surfaces (a `TPNM` blob the host uploaded, issue #372, ADR 0128),
+    /// until `None`. An id nobody uploaded draws the model as it is. PC and
+    /// Web only: a console's painted instance is a model of its own.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn set_draw_mask(&mut self, _mask: Option<u32>) {}
+
     /// Draw only back faces (`only == true`) for subsequent single-sided 3D
     /// draws (`ModelParams::double_sided == false`), used for inverted-hull
     /// outlines (issue #222, ADR 0085). Composes with mirrored matrices
@@ -1531,6 +1542,36 @@ pub trait Renderer {
     /// **Cleared at `begin_frame`** (time 0, no ripples), like the local
     /// lights: set it every frame, before the water draws.
     fn set_water(&mut self, _time: f32, _ripples: &[crate::water::Ripple]) {}
+
+    /// The height, in world units, below which this frame's surfaces that
+    /// [`wet`](crate::SurfaceLayers::wets) darken and shine: a tide against
+    /// masonry. `None` is no water. **Cleared at `begin_frame`**; set it every
+    /// frame, before those draws. Only the targets with surface maps show it.
+    fn set_waterline(&mut self, _line: Option<f32>) {}
+
+    /// The wind of this frame ([`crate::wind`], issue #374): `time` in
+    /// seconds moves its gusts. Draws move only by what
+    /// [`set_sway`](Self::set_sway) gives them. **Cleared at `begin_frame`**
+    /// (`None`: no wind), like the water. Where [`Caps::wind_sway`] is true
+    /// (PC native and the Web); elsewhere plants stand still.
+    fn set_wind(&mut self, _time: f32, _wind: Option<&crate::wind::Wind>) {}
+
+    /// The step the size of a plant that casts shadows moves in
+    /// ([`Foliage::draw`](crate::foliage::Foliage::draw)): with the sun's map
+    /// in cascades (ADR 0135), a size that changed at every step of the camera
+    /// would redraw the maps. 0 (no steps) elsewhere. Read after
+    /// [`set_shadows`](Self::set_shadows).
+    fn plant_size_step(&self) -> f32 {
+        0.0
+    }
+
+    /// How much the following 3D draws move with the wind of
+    /// [`set_wind`](Self::set_wind): 0 (the default) not at all, 1 fully, in
+    /// steps of 1/15 ([`crate::wind::sway_steps`]). The draw's root is its
+    /// matrix's translation, and shadows move with it. Skinned meshes and
+    /// water stand. **Cleared at `begin_frame`** (0). Does not end the 3D
+    /// batch.
+    fn set_sway(&mut self, _response: f32) {}
 
     /// Draw a 3D model (vertex-lit, engine-side T&L — see `render3d`).
     ///
@@ -1937,6 +1978,25 @@ pub trait Renderer {
     /// [`Caps::max_ui_draws`] (the N64's budget on the N64 profile). A no-op
     /// on the consoles.
     fn ui_stats(&mut self, _stats: crate::ui::UiStats) {}
+
+    /// Whether anything in the world box `min..max`, moved by the frame's
+    /// wind, can show with the camera as set. A caller drops a whole group
+    /// before it builds the group's draws (the patches of
+    /// [`crate::foliage`]). A backend that cannot tell says `true`, as this
+    /// default does.
+    fn box_in_view(&self, min: Vec3, max: Vec3) -> bool {
+        let _ = (min, max);
+        true
+    }
+
+    /// Draw patches' plants of one species (`runs` share a model) from
+    /// instances this renderer keeps, thinning them there
+    /// ([`crate::foliage`], the sway set as for any draw). `false`, as
+    /// here: nothing was drawn, and the caller sends them one by one.
+    fn draw_plant_runs(&mut self, runs: &[crate::foliage::PlantRun<'_>]) -> bool {
+        let _ = runs;
+        false
+    }
 
     /// Build ahead the pipelines this renderer would otherwise compile the
     /// first time a frame needs them (issue #101, [`crate::precompile`]):

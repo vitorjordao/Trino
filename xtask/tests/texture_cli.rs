@@ -108,7 +108,10 @@ fn report_lists_every_texture_biggest_first_with_totals() {
     // Every sprite and font atlas, the per-language ones (issue #59) too.
     let manifest =
         trino_asset_pipeline::Manifest::load(&root().join("assets/manifest.toml")).unwrap();
-    let declared = manifest.sprites.len() + manifest.fonts.len();
+    // (A `palette_only` sprite is no texture of its own, its palette is one,
+    // issue #367.)
+    let sprites = manifest.sprites.values().filter(|d| !d.palette_only);
+    let declared = sprites.count() + manifest.fonts.len() + manifest.palettes.len();
     assert_eq!(textures.len(), declared);
     // Biggest first: the largest platform size never grows down the list.
     let size = |t: &serde_json::Value| {

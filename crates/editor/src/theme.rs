@@ -53,6 +53,8 @@ pub mod c {
     pub const CELL: Color32 = Color32::from_rgb(120, 170, 255);
     /// Physics of an unloaded cell (issue #115).
     pub const UNLOADED: Color32 = Color32::from_rgb(110, 110, 120);
+    /// A merged cluster's box.
+    pub const CLUSTER: Color32 = Color32::from_rgb(190, 130, 255);
     /// A camera of the scene: its lines and its picture (issue #339).
     pub const CAMERA: Color32 = Color32::from_rgb(200, 214, 255);
     pub const PROPS: Color32 = Color32::from_rgb(120, 220, 190);
@@ -847,6 +849,7 @@ impl Drag<'_> {
 impl<'a> Slider<'a> {
     forward!(
         suffix(text: impl ToString),
+        text(text: impl Into<egui::WidgetText>),
         max_decimals(n: usize),
         step_by(step: f64),
         logarithmic(on: bool),

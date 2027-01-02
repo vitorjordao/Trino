@@ -230,6 +230,16 @@ impl Memory {
         !self.mesh_budget.is_some_and(full)
     }
 
+    /// [`has_room`](Self::has_room) for a run of kept plants, which has
+    /// another way to be drawn: plants take at most half of the budget, so
+    /// that meshes, which have none, are not left to wait for them. The first
+    /// run of a frame may pass that half, as a mesh may pass the whole.
+    pub fn has_room_for_plants(&self, bytes: u32, times: &PcFrameTimes) -> bool {
+        let sent = times.plant_upload_bytes;
+        let over_half = |b| sent > 0 && sent.saturating_add(bytes) > b / 2;
+        self.has_room(bytes, times) && !self.mesh_budget.is_some_and(over_half)
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.
@@ -332,7 +342,8 @@ impl PcRenderer {
                     .filter(|m| m.texture() != s.view.texture());
                 view_bytes(&s.view) + mips.map_or(0, view_bytes)
             })
-            .sum();
+            .sum::<u64>()
+            + self.palettes.bytes();
         VideoMemory {
             targets,
             textures,
@@ -527,11 +538,13 @@ impl PcRenderer {
                 .flatten()
                 .map(|p| p.bytes())
                 .sum::<u64>()
+            + self.post_scaled.as_ref().map_or(0, |p| p.bytes())
             + self.layer.as_ref().map_or(0, |l| l.bytes())
             + self.linear_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.cvd.as_ref().map_or(0, |p| p.bytes())
             + self.stereo_pass.as_ref().map_or(0, |p| p.bytes())
+            + self.cascade_atlas.as_ref().map_or(0, |a| a.bytes())
     }
 
     /// Let go of them: each pass makes its own again when it runs.
@@ -548,6 +561,14 @@ impl PcRenderer {
         {
             p.release();
         }
+        // The sun's cascades: drawn into a new atlas by the next frame that
+        // reads them, and the composites' groups bind the scene's depth.
+        if let Some(a) = &mut self.cascade_atlas {
+            a.release();
+        }
+        for c in &mut self.cascade_maps {
+            c.invalidate();
+        }
         let parked = &mut self.parked;
         for s in self.hdr_sets.iter_mut().chain(&mut parked.sets).flatten() {
             s.ao.invalidate();
@@ -561,6 +582,9 @@ impl PcRenderer {
             .into_iter()
             .flatten()
         {
+            p.release();
+        }
+        if let Some(p) = &mut self.post_scaled {
             p.release();
         }
         self.layer = None;

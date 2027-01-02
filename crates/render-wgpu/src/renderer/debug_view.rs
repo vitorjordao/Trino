@@ -18,12 +18,15 @@ use trino_core::debug_view::{
 use trino_core::render3d::{
     ScreenTri, SurfaceScratch, TexWrap, TnlContext, tessellate_surface, tessellate_water_surface,
 };
+use trino_core::texel_density;
 use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
 use super::cut::{self, Cut, Share};
 use super::gpu_tnl::{self, Faces};
-use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
+use super::{
+    OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface, writes_depth,
+};
 
 const VALUES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -32,6 +35,30 @@ const TRI: &str = include_str!("debug_view_tri.wgsl");
 const MESH: &str = include_str!("debug_view_mesh.wgsl");
 const PLAIN: &str = include_str!("debug_view_plain.wgsl");
 const MAPS: &str = include_str!("debug_view_maps.wgsl");
+const PALETTE: &str = include_str!("debug_view_palette.wgsl");
+const DEEP: &str = include_str!("debug_view_deep.wgsl");
+
+/// What a draw's textures are, which decides the module that reads them and
+/// its textures' layout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Read {
+    /// A texture, its layers, its detail.
+    Plain,
+    /// A surface's maps besides (`TexKey::has_maps`).
+    Maps,
+    /// A palette's surfaces (`palette.wgsl`).
+    Palette,
+}
+
+impl Read {
+    pub(super) fn of(texture: Option<TexKey>) -> Read {
+        match texture {
+            Some(t) if t.palette != 0 => Read::Palette,
+            Some(t) if t.has_maps() => Read::Maps,
+            _ => Read::Plain,
+        }
+    }
+}
 
 /// The first alpha a blended draw shows in a view: a tenth.
 const SHOWS: u8 = 26;
@@ -80,7 +107,7 @@ pub struct ViewTri {
     world: [Vec3; 3],
     normal: [Vec3; 3],
     base: [Color; 3],
-    raw: [[u8; 4]; 3],
+    pub raw: [[u8; 4]; 3],
     tag: u32,
     /// Under the linear light, whose shader multiplies it in; else white.
     tint: Color,
@@ -89,6 +116,8 @@ pub struct ViewTri {
     /// [`ViewNote::shows`].
     shows: u8,
     what: What,
+    /// A palette draw's number (`pal_flat` in `palette.wgsl`); 0 else.
+    pub flat: u32,
 }
 
 /// What a triangle is to the views.
@@ -116,6 +145,7 @@ impl ViewTri {
             eye: Vec3::ZERO,
             shows: SHOWS,
             what: What::Surface,
+            flat: 0,
         }
     }
 
@@ -232,6 +262,7 @@ struct ViewVertex {
     tex: [u16; 2],
     tint: [u8; 4],
     eye: [f32; 3],
+    flat: u32,
 }
 
 impl ViewVertex {
@@ -248,6 +279,7 @@ impl ViewVertex {
         tex: [0; 2],
         tint: [255; 4],
         eye: [0.0; 3],
+        flat: 0,
     };
 
     /// Of a vertex the batches did not push: a shadow's.
@@ -266,6 +298,12 @@ impl ViewVertex {
 pub struct Views {
     asked: DebugView,
     range: (f32, f32),
+    /// The target and tolerance of [`DebugView::Density`] that was asked
+    /// for, and the project's, which holds without one.
+    density: Option<(f32, f32)>,
+    project_density: (f32, f32),
+    /// `TRINO_VIEW`'s line is still to be said.
+    notice: bool,
     /// This frame's: what was asked when it began.
     now: DebugView,
     lod: LodTag,
@@ -287,6 +325,9 @@ impl Default for Views {
         Views {
             asked: DebugView::Off,
             range: reference::DEFAULT_RANGE,
+            density: None,
+            project_density: reference::DEFAULT_DENSITY,
+            notice: false,
             now: DebugView::Off,
             lod: LodTag::BASE,
             shows: SHOWS,
@@ -304,6 +345,8 @@ impl Views {
     pub fn take_over(&mut self, old: &Views) {
         self.asked = old.asked;
         self.range = old.range;
+        self.density = old.density;
+        self.project_density = old.project_density;
     }
 
     pub fn begin_frame(&mut self) {
@@ -468,6 +511,7 @@ impl Views {
                 tex,
                 tint: [t.tint.r, t.tint.g, t.tint.b, 255],
                 eye: [t.eye.x, t.eye.y, t.eye.z],
+                flat: t.flat,
             });
         }
     }
@@ -526,9 +570,10 @@ struct PipeKey {
     view: DebugView,
     /// The GPU T&L's meshes; else the CPU's triangles.
     mesh: bool,
-    /// Its surface has maps (`TexKey::has_maps`): a larger group of textures
-    /// and a module that reads them.
-    maps: bool,
+    /// What its textures are.
+    read: Read,
+    /// An opaque draw of a surface that writes the depth of what it shows.
+    deep: bool,
     faces: Faces,
     role: Role,
 }
@@ -542,10 +587,10 @@ struct ViewGpu {
     verts: wgpu::Buffer,
     tags: wgpu::Buffer,
     pipes: HashMap<PipeKey, wgpu::RenderPipeline>,
-    /// The module of a view on each path, without maps and with them.
-    modules: HashMap<(DebugView, bool, bool), wgpu::ShaderModule>,
-    /// By `PipeKey::maps`, the CPU path's layout and the GPU path's.
-    layouts: [[wgpu::PipelineLayout; 2]; 2],
+    /// The module of a view on each path, for each kind of textures.
+    modules: HashMap<(DebugView, bool, Read), wgpu::ShaderModule>,
+    /// By `PipeKey::read`, the CPU path's layout and the GPU path's.
+    layouts: [[wgpu::PipelineLayout; 2]; 3],
     show: wgpu::RenderPipeline,
     show_bgl: wgpu::BindGroupLayout,
     show_params: wgpu::Buffer,
@@ -553,20 +598,61 @@ struct ViewGpu {
     ao: Option<ao::AoPass>,
 }
 
-/// The module that draws `view` on a path, of draws with maps or without.
-pub(crate) fn wgsl(view: DebugView, mesh: bool, maps: bool, webgl2: bool) -> String {
-    let (base, path) = if mesh {
-        (gpu_tnl::MESH_WATER_WGSL, MESH)
+/// The GPU path's vertex stage of a palette draw: its stream at location 15
+/// (`SurfVertex`), as `surface.rs` takes it for the lit frame.
+fn palette_mesh() -> String {
+    let mut source = MESH.to_string();
+    for (from, to) in [
+        (
+            "@builtin(vertex_index) index: u32) -> ViewVary {",
+            "@builtin(vertex_index) index: u32, @location(15) corner: vec2<u32>) -> ViewVary {",
+        ),
+        (
+            "out.raw = vec4<f32>(v.color) / 255.0;",
+            "out.raw = pal_weights(corner);",
+        ),
+        (
+            "out.tex = vec2<f32>(m.out.params.y, 0.0);",
+            "out.tex = vec2<f32>(pal_flat(corner.x, inst.palette.x), 0.0);",
+        ),
+    ] {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        source = source.replace(from, to);
+    }
+    source
+}
+
+/// The CPU path's of a palette draw: its number is the triangle's.
+fn palette_tri() -> String {
+    let from = "out.tex = vec2<f32>(f32(in.tex.y), f32(in.tex.x));";
+    assert_eq!(TRI.matches(from).count(), 1, "{from}");
+    TRI.replace(from, "out.tex = vec2<f32>(f32(in.flat), f32(in.tex.x));")
+}
+
+/// The module that draws `view` on a path, of draws that `read` so.
+pub(crate) fn wgsl(view: DebugView, mesh: bool, read: Read, webgl2: bool) -> String {
+    let base = if mesh {
+        gpu_tnl::MESH_WATER_WGSL
     } else {
-        (super::SCENE_WGSL, TRI)
+        super::SCENE_WGSL
+    };
+    let path = match (mesh, read) {
+        (true, Read::Palette) => palette_mesh(),
+        (true, _) => MESH.to_string(),
+        (false, Read::Palette) => palette_tri(),
+        (false, _) => TRI.to_string(),
     };
     let number = view as u32;
-    let (surf, read) = if maps {
-        (surface::WGSL, MAPS)
-    } else {
-        ("", PLAIN)
+    // (What marches can write the depth of what it shows.)
+    // (A view of maps reads a ground's slots too: one module for both, which
+    // only a developer's views pay for.)
+    let (surf, read, deep) = match read {
+        Read::Plain => (String::new(), PLAIN, ""),
+        Read::Maps => (surface::ground_wgsl(), MAPS, DEEP),
+        Read::Palette => (surface::PALETTE_WGSL.to_string(), PALETTE, DEEP),
     };
-    let source = format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}");
+    let source =
+        format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}\n{deep}");
     if webgl2 {
         depth_as_float(&source)
     } else {
@@ -577,6 +663,17 @@ pub(crate) fn wgsl(view: DebugView, mesh: bool, maps: bool, webgl2: bool) -> Str
 /// The module that shows the values: the core's palettes as functions, then
 /// `debug_view_show.wgsl`.
 pub(crate) fn show_wgsl() -> String {
+    // The density's colors as bytes, so that the shader rounds as
+    // `texel_density::view_color` does.
+    let bytes = |name: &str, c: [u8; 3]| {
+        let [r, g, b] = c.map(|v| format!("{v}.0"));
+        format!("const {name} = vec3<f32>({r}, {g}, {b});\n")
+    };
+    let of = |c: Color| [c.r, c.g, c.b];
+    let density = bytes("ON_TARGET", of(texel_density::VIEW_ON_TARGET))
+        + &bytes("UNDER", of(texel_density::VIEW_UNDER))
+        + &bytes("OVER", of(texel_density::VIEW_OVER))
+        + &bytes("NO_TEXTURE", reference::NO_TEXTURE);
     let palette = |name: &str, colors: &[[u8; 3]]| {
         let mut s = format!("fn {name}(i: u32) -> vec3<f32> {{\n    switch i {{\n");
         let (last, rest) = colors.split_last().expect("a palette has colors");
@@ -589,7 +686,8 @@ pub(crate) fn show_wgsl() -> String {
         }
         s + &format!("        default: {{ {} }}\n    }}\n}}\n", rgb(last))
     };
-    palette("lod_palette", &LOD_COLORS)
+    density
+        + &palette("lod_palette", &LOD_COLORS)
         + &palette("heat_palette", &HEAT_COLORS)
         + include_str!("debug_view_show.wgsl")
 }
@@ -638,6 +736,7 @@ impl ViewGpu {
         let [globals, textures, lights, water] = groups;
         let tnl = gpu_tnl::tnl_bgl(device);
         let mapped = surface::surf_bgl(device);
+        let palettes = surface::pal_bgl(device);
         let layout = |label, textures, third| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -645,7 +744,7 @@ impl ViewGpu {
                 immediate_size: 0,
             })
         };
-        let layouts = [textures, &mapped].map(|textures| {
+        let layouts = [textures, &mapped, &palettes].map(|textures| {
             [
                 layout("trino-view-tri-layout", textures, lights),
                 layout("trino-view-mesh-layout", textures, &tnl),
@@ -791,9 +890,9 @@ impl ViewGpu {
         if self.pipes.contains_key(&key) {
             return;
         }
-        let which = (key.view, key.mesh, key.maps);
+        let which = (key.view, key.mesh, key.read);
         let module = self.modules.entry(which).or_insert_with(|| {
-            let source = wgsl(key.view, key.mesh, key.maps, webgl2);
+            let source = wgsl(key.view, key.mesh, key.read, webgl2);
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("debug_view.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -811,6 +910,7 @@ impl ViewGpu {
             8 => Uint16x2,
             9 => Unorm8x4,
             10 => Float32x3,
+            11 => Uint32,
         ];
         let tri_buffers = [wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ViewVertex>() as u64,
@@ -840,12 +940,18 @@ impl ViewGpu {
             ),
             Role::Holes => ("fs_view", None, wgpu::ColorWrites::empty(), true),
         };
+        // (Those of `debug_view_deep.wgsl`, beside what marches.)
+        let entry = match (key.deep, entry) {
+            (true, "fs_view") => "fs_view_deep",
+            (true, _) => "fs_view_count_deep",
+            (false, _) => entry,
+        };
         let describe = |buffers: &[wgpu::VertexBufferLayout<'_>]| {
             pipes::render(
                 device,
                 wgpu::RenderPipelineDescriptor {
                     label: Some("trino-view-pipeline"),
-                    layout: Some(&self.layouts[key.maps as usize][key.mesh as usize]),
+                    layout: Some(&self.layouts[key.read as usize][key.mesh as usize]),
                     vertex: wgpu::VertexState {
                         module,
                         entry_point: Some("vs_view"),
@@ -876,7 +982,9 @@ impl ViewGpu {
                 },
             )
         };
-        let built = if key.mesh {
+        let built = if key.mesh && key.read == Read::Palette {
+            describe(&gpu_tnl::view_palette_buffers())
+        } else if key.mesh {
             describe(&gpu_tnl::VIEW_BUFFERS)
         } else {
             describe(&tri_buffers)
@@ -952,6 +1060,37 @@ impl PcRenderer {
         self.view.range
     }
 
+    /// The texels per meter [`DebugView::Density`] holds surfaces to, and
+    /// how far over or under is still on target. Goes before the project's
+    /// own ([`set_project_density`](Self::set_project_density)).
+    pub fn set_debug_view_density(&mut self, target: f32, tolerance: f32) {
+        self.view.density = Some((target, tolerance));
+    }
+
+    /// `[art] texel_density` and `tolerance` of the project, for the look
+    /// this renderer draws: what [`DebugView::Density`] holds surfaces to
+    /// when none was asked. [`reference::DEFAULT_DENSITY`] without it.
+    pub fn set_project_density(&mut self, target: f32, tolerance: f32) {
+        self.view.project_density = (target, tolerance);
+    }
+
+    /// What `view` spreads its colors over: the depth's meters, or the
+    /// density's target and tolerance.
+    pub fn debug_view_spread(&self, view: DebugView) -> (f32, f32) {
+        match view {
+            DebugView::Density => self.view.density.unwrap_or(self.view.project_density),
+            _ => self.view.range,
+        }
+    }
+
+    /// [`debug_view_spread`](Self::debug_view_spread), set.
+    pub fn set_debug_view_spread(&mut self, view: DebugView, spread: (f32, f32)) {
+        match view {
+            DebugView::Density => self.set_debug_view_density(spread.0, spread.1),
+            _ => self.set_debug_view_range(spread.0, spread.1),
+        }
+    }
+
     /// What the last frame's view says at a pixel of the picture; `None`
     /// without a view, outside the picture, and where the GPU can't be
     /// waited for (a browser).
@@ -1021,21 +1160,35 @@ impl PcRenderer {
     /// `TRINO_VIEW=<view>[:near,far]` (a page's is `?view=`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn view_from_env(&mut self) {
-        let Ok(text) = std::env::var("TRINO_VIEW") else {
-            return;
-        };
-        let (view, range) = match view_named(&text) {
+        if let Ok(text) = std::env::var("TRINO_VIEW") {
+            self.ask_view(&text);
+        }
+    }
+
+    /// What `TRINO_VIEW=<text>` does: the view it names ([`parse_view`]), and
+    /// a line about it for [`take_view_notice`](Self::take_view_notice).
+    pub fn ask_view(&mut self, text: &str) {
+        let (view, range) = match view_named(text) {
             Ok(asked) => asked,
             Err(why) => return eprintln!("TRINO_VIEW: {why}"),
         };
-        if let Some((near, far)) = range {
-            self.set_debug_view_range(near, far);
+        if let Some(spread) = range {
+            self.set_debug_view_spread(view, spread);
         }
         if !self.set_debug_view(view) {
             eprintln!("TRINO_VIEW: this look has no view `{}`", view.key());
-        } else if view.is_active() {
-            eprintln!("TRINO_VIEW: {}", view_says(view, self.view.range));
+        } else {
+            self.view.notice = view.is_active();
         }
+    }
+
+    /// The line that says which view [`ask_view`](Self::ask_view) turned on
+    /// and what it draws against, once. The first `begin_frame` logs it: by
+    /// then the host has set the project's density target.
+    pub fn take_view_notice(&mut self) -> Option<String> {
+        let view = self.view.asked;
+        let said = std::mem::take(&mut self.view.notice) && view.is_active();
+        said.then(|| view_says(view, self.debug_view_spread(view)))
     }
 
     /// Draw the 3D of `segments` (the frame's vertices and instances are on
@@ -1078,11 +1231,14 @@ impl PcRenderer {
                     }
                     let card = texture.is_some_and(|t| t.wrap == TexWrap::Cutout);
                     let opaque = kind_is_opaque(*kind);
+                    let deep =
+                        opaque && texture.is_some_and(|t| writes_depth(&self.surfaces, t.layers));
                     for &role in roles(view, opaque, card && opaque || kind_is_cut(*kind)) {
                         let key = PipeKey {
                             view,
                             mesh: false,
-                            maps: texture.is_some_and(|t| t.has_maps()),
+                            read: Read::of(*texture),
+                            deep,
                             faces: Faces::Both,
                             role,
                         };
@@ -1099,11 +1255,13 @@ impl PcRenderer {
                         let Some(b) = g.view_call(batch, &mut number) else {
                             continue;
                         };
+                        let deep = b.opaque && writes_depth(&self.surfaces, b.layers);
                         for &role in roles(view, b.opaque, b.cutout) {
                             let key = PipeKey {
                                 view,
                                 mesh: true,
-                                maps: b.maps,
+                                read: b.read,
+                                deep,
                                 faces: b.faces,
                                 role,
                             };
@@ -1212,9 +1370,10 @@ impl PcRenderer {
             _ => 1,
         };
         let (near, far) = self.view.range;
+        let (goal, tolerance) = self.debug_view_spread(DebugView::Density);
         let words: [[u32; 4]; 4] = [
             [view.kind().id(), full, 0, 0],
-            [near, far, 0.0, 0.0].map(f32::to_bits),
+            [near, far, goal, tolerance].map(f32::to_bits),
             rgba(BACKGROUND).map(f32::to_bits),
             rgba(WIRE_COLOR).map(f32::to_bits),
         ];
@@ -1245,13 +1404,35 @@ impl PcRenderer {
     }
 }
 
-/// A view and, after a colon, the depth's range in meters: `depth:0,200`.
+/// A view and, after a colon, what it spreads its colors over: the depth's
+/// range in meters (`depth:0,200`), or the density's target in texels per
+/// meter and its tolerance (`density:256`, `density:256,0.1`).
 pub fn parse_view(text: &str) -> Option<(DebugView, Option<(f32, f32)>)> {
-    let (name, range) = match text.split_once(':') {
-        Some((name, range)) => (name, Some(parse_range(range)?)),
+    let Some((name, spread)) = text.split_once(':') else {
+        return Some((DebugView::parse(text)?, None));
+    };
+    let view = DebugView::parse(name)?;
+    let spread = match view {
+        DebugView::Density => parse_density(spread)?,
+        _ => parse_range(spread)?,
+    };
+    Some((view, Some(spread)))
+}
+
+/// `target[,tolerance]`: texels per meter, more than 0, and a share from 0 up
+/// to, not including, 1.
+pub fn parse_density(text: &str) -> Option<(f32, f32)> {
+    let (target, tolerance) = match text.split_once(',') {
+        Some((a, b)) => (a, Some(b)),
         None => (text, None),
     };
-    Some((DebugView::parse(name)?, range))
+    let target: f32 = target.trim().parse().ok()?;
+    let tolerance: f32 = match tolerance {
+        Some(t) => t.trim().parse().ok()?,
+        None => reference::DEFAULT_DENSITY.1,
+    };
+    (target > 0.0 && target.is_finite() && (0.0..1.0).contains(&tolerance))
+        .then_some((target, tolerance))
 }
 
 /// [`parse_view`] for a variable a person wrote: what is wrong with `text`.
@@ -1259,14 +1440,19 @@ pub fn view_named(text: &str) -> Result<(DebugView, Option<(f32, f32)>), String>
     parse_view(text).ok_or_else(|| {
         let names: Vec<_> = DebugView::all().map(DebugView::key).collect();
         let names = names.join(", ");
-        format!("no view `{text}`; there are {names}, and depth:<near>,<far>")
+        format!(
+            "no view `{text}`; there are {names}, and depth:<near>,<far> or \
+             density:<px/m>[,<tolerance>]"
+        )
     })
 }
 
-/// What a log says when a variable or an address turns `view` on.
-pub fn view_says(view: DebugView, (near, far): (f32, f32)) -> String {
+/// What a log says when a variable or an address turns `view` on; the
+/// numbers are [`PcRenderer::debug_view_spread`]'s.
+pub fn view_says(view: DebugView, (a, b): (f32, f32)) -> String {
     let range = match view {
-        DebugView::Depth => format!(", {near} to {far} m"),
+        DebugView::Depth => format!(", {a} to {b} m"),
+        DebugView::Density => format!(", target {a} px/m ±{:.0} %", b * 100.0),
         _ => String::new(),
     };
     let place = match view.kind() {
@@ -1328,6 +1514,21 @@ mod tests {
             let why = view_named(bad).unwrap_err();
             assert!(why.contains("overdraw"), "{why}");
         }
+    }
+
+    #[test]
+    fn a_density_is_named_with_its_target() {
+        let at = |t, k| Some((DebugView::Density, Some((t, k))));
+        assert_eq!(parse_view("density:256"), at(256.0, 0.25));
+        assert_eq!(parse_view("density:64, 0.1"), at(64.0, 0.1));
+        assert_eq!(parse_view("density"), Some((DebugView::Density, None)));
+        for bad in ["density:", "density:0", "density:64,1", "density:inf"] {
+            assert_eq!(parse_view(bad), None, "{bad}");
+        }
+        assert_eq!(
+            view_says(DebugView::Density, (256.0, 0.25)),
+            "debug view `density`, target 256 px/m ±25 %, in the lit frame's place"
+        );
     }
 
     #[test]

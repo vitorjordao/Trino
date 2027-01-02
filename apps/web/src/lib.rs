@@ -5,7 +5,7 @@
 //! The page's URL picks what runs:
 //! - `?game=castle64` (default), `?game=showcase` (the editor's scene
 //!   exported to code), `?game=solid-eleven` (the football demo, its own
-//!   asset pack);
+//!   asset pack), `?game=old-street` (`examples/old-street`);
 //! - `?selftest`: the browser self-test (`selftest.rs`) — the engine
 //!   checks, the demos' bots and the golden frames, reported on the console
 //!   as `TRINO_STEP:` / `TRINO_TEST_PASS` lines and to the harness
@@ -39,6 +39,7 @@ mod web {
         Castle64,
         Showcase,
         SolidEleven,
+        OldStreet,
     }
 
     impl Which {
@@ -47,15 +48,17 @@ mod web {
                 "castle64" | "" => Some(Which::Castle64),
                 "showcase" => Some(Which::Showcase),
                 "solid-eleven" => Some(Which::SolidEleven),
+                "old-street" => Some(Which::OldStreet),
                 _ => None,
             }
         }
 
-        /// Its asset pack: the engine's (castle64, the showcase) or Solid
+        /// Its asset pack: the engine's (castle64, the showcase, the old
+        /// street) or Solid
         /// Eleven's own (`examples/solid-eleven/assets`).
         pub fn pack(self) -> &'static str {
             match self {
-                Which::Castle64 | Which::Showcase => "assets/trino.pak",
+                Which::Castle64 | Which::Showcase | Which::OldStreet => "assets/trino.pak",
                 Which::SolidEleven => "assets/solid-eleven.pak",
             }
         }
@@ -69,6 +72,7 @@ mod web {
                 }
                 Which::Showcase => Box::new(showcase::ShowcaseGame::with_screen(screen)),
                 Which::SolidEleven => Box::new(solid_eleven::SolidElevenGame::new(screen)),
+                Which::OldStreet => Box::new(old_street::OldStreetGame::new(screen).warming()),
             }
         }
     }
@@ -91,8 +95,9 @@ mod web {
     async fn main() -> Result<(), String> {
         let query = Query::from_location();
         let name = query.get("game").unwrap_or_default();
-        let which = Which::parse(&name)
-            .ok_or_else(|| format!("unknown game `{name}` (castle64, showcase, solid-eleven)"))?;
+        let which = Which::parse(&name).ok_or_else(|| {
+            format!("unknown game `{name}` (castle64, showcase, solid-eleven, old-street)")
+        })?;
         let selftest = query.has("selftest");
         let save = if selftest { "selftest" } else { &name };
         let save = if save.is_empty() { "castle64" } else { save };
@@ -119,7 +124,7 @@ mod web {
             host.load_pack(which.pack()).await?;
         }
         if selftest {
-            crate::selftest::start(host);
+            crate::selftest::start(host, &query.get("part").unwrap_or_default())?;
             return Ok(());
         }
         // `?groups=a,b`: asset groups loaded beside the game, for the check of a
@@ -139,6 +144,7 @@ mod web {
             Which::Castle64 => "castle64",
             Which::Showcase => "showcase",
             Which::SolidEleven => "solid-eleven",
+            Which::OldStreet => "old-street",
         };
         // `?replay=<url>` / `?record` (issue #67).
         let screen = host.screen();

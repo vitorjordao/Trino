@@ -132,7 +132,7 @@ whole! {
     bool, u8, i8, u32, i32, String, [u8; 3], [u8; 4], BlockRef,
     // (The environment fields written whole: a choice, or a mask of a list.)
     Option<MergeDef>, Option<ProxyDef>, Option<DecalOn>, Option<KitRef>, Option<u32>,
-    AutoMask, FoliageArea, RunGround,
+    AutoMask, RunGround,
     // (A choice of one, or of none.)
     Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
@@ -199,12 +199,81 @@ fields! {
     LodDef { distance, path, impostor, platforms }
     LodPlatforms { pc, n64, n3ds, web, n64_expanded, n3ds_new }
     Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
-    DecalDef { material, size, angle, fade, order, on }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
-    FoliageDef { rules, area, density, seed }
+    FoliageDef { rules, area, density, seed, paint }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
+}
+
+/// A decal by its fields, all of them as in [`fields!`]: its region not
+/// written is the whole texture, a value like any other, not a part that
+/// comes and goes.
+impl Fields for DecalDef {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        if said.contains(&at) {
+            return to.clone_from(now);
+        }
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = now;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(Fields::write(&was.$name, $name, &mut to.$name, at.field(stringify!($name)), said);)*
+            };
+        }
+        each! { material size angle fade order on }
+        let mut region = region(to.rect);
+        Fields::write(
+            &self::region(was.rect),
+            &self::region(*rect),
+            &mut region,
+            at.field("rect"),
+            said,
+        );
+        // (The whole texture may be written out too: no edit keeps the spelling
+        // it finds, and an edit to it takes its own.)
+        if was.rect != *rect && region == self::region(*rect) {
+            to.rect = *rect;
+        } else if region != self::region(to.rect) {
+            to.rect = (region != WHOLE).then_some(region);
+        }
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = a;
+        let mut any = false;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(any |= Fields::differ($name, &b.$name, at.field(stringify!($name)), out);)*
+            };
+        }
+        each! { material size angle fade order on }
+        any |= Fields::differ(&region(*rect), &region(b.rect), at.field("rect"), out);
+        if any {
+            out(at);
+        }
+        any
+    }
+}
+
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+fn region(rect: Option<[f32; 4]>) -> [f32; 4] {
+    rect.unwrap_or(WHOLE)
 }
 
 impl<const N: usize> Fields for [f32; N] {
@@ -254,6 +323,7 @@ impl Part for RunDef {}
 impl Part for LoosenDef {}
 impl Part for FoliageDef {}
 impl Part for [f32; 3] {}
+impl Part for [f32; 4] {}
 
 impl<T: Part> Fields for Option<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
@@ -632,6 +702,43 @@ impl Fields for ShapeDef {
     }
 }
 
+impl Fields for FoliageArea {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        use FoliageArea::*;
+        choose(was, now, to, at, said);
+        match (was, now, to) {
+            (Box(a), Box(b), Box(size)) => Fields::write(a, b, size, at.field("size"), said),
+            (Mesh(a), Mesh(b), Mesh(to)) => Fields::write(a, b, to, at.field("mesh"), said),
+            (Map { file: a, size: b }, Map { file: c, size: d }, Map { file, size }) => {
+                Fields::write(a, c, file, at.field("file"), said);
+                Fields::write(b, d, size, at.field("size"), said);
+            }
+            // Another kind of area: these numbers are not of it.
+            _ => {}
+        }
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        use FoliageArea::*;
+        // (The Area row is the whole of it, whatever part differs.)
+        let any = match (a, b) {
+            (Box(a), Box(b)) => Fields::differ(a, b, at.field("size"), out),
+            (Mesh(a), Mesh(b)) => Fields::differ(a, b, at.field("mesh"), out),
+            (Map { file: a, size: b }, Map { file: c, size: d }) => {
+                Fields::differ(a, c, at.field("file"), out)
+                    | Fields::differ(b, d, at.field("size"), out)
+            }
+            _ => {
+                out(at.kind());
+                true
+            }
+        };
+        if any {
+            out(at);
+        }
+        any
+    }
+}
+
 impl Fields for VisComponent {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         use VisComponent::*;
@@ -830,6 +937,7 @@ impl Fields for ModelComponent {
             anim,
             lod,
             palette,
+            palette_tint,
             materials,
         } = now;
         let another = was.path != *path;
@@ -870,6 +978,10 @@ impl Fields for ModelComponent {
         if to.path != *path {
             return;
         }
+        // (Named by the palette's tint groups: one list, of one mesh.)
+        if was.palette_tint != *palette_tint || said.contains(&at.field("palette_tint")) {
+            to.palette_tint.clone_from(palette_tint);
+        }
         if !another {
             Fields::write(&was.anim, anim, &mut to.anim, at.field("anim"), said);
         }
@@ -901,6 +1013,7 @@ impl Fields for ModelComponent {
             anim,
             lod,
             palette,
+            palette_tint,
             materials,
         } = a;
         let another = Fields::differ(path, &b.path, at.field("path"), out);
@@ -921,6 +1034,10 @@ impl Fields for ModelComponent {
                     any = true;
                 }
             }
+        }
+        if !another && *palette_tint != b.palette_tint {
+            out(at.field("palette_tint"));
+            any = true;
         }
         let mut other = false;
         let slots = materials.len().max(b.materials.len());
@@ -1224,6 +1341,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = now;
@@ -1239,6 +1357,11 @@ impl Fields for Override {
             said,
         );
         Fields::write(&was.tint, tint, &mut to.tint, at.field("tint"), said);
+        // (A list, given whole.)
+        let tints = at.field("palette_tint");
+        if was.palette_tint != *palette_tint || said.contains(&tints) {
+            to.palette_tint.clone_from(palette_tint);
+        }
         Fields::write(
             &was.visible,
             visible,
@@ -1303,6 +1426,7 @@ impl Fields for Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = a;
@@ -1325,7 +1449,11 @@ impl Fields for Override {
         if more {
             out(at.field("added"));
         }
-        let any = any || more;
+        let tinted = *palette_tint != b.palette_tint;
+        if tinted {
+            out(at.field("palette_tint"));
+        }
+        let any = any || more || tinted;
         if any {
             out(at);
         }

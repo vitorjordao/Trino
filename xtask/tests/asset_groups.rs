@@ -80,7 +80,9 @@ fn pc_host(profile: SimProfile, tier: HwTier, baked: &std::path::Path) -> Option
     let mut platform = PcPlatform::new(&profile.caps().with_tier(tier));
     platform.set_heap(trino_runner_pc::heap().expect("runner-pc counts the heap"));
     trino_runner_pc::upload_assets(baked, &mut renderer, &mut audio, &mut platform, None).unwrap();
-    let loader = GroupLoader::new(baked, &renderer, &mut platform);
+    let mut loader = GroupLoader::new(baked, &renderer, &mut platform);
+    // The self-test counts its loads in frames: none waits for the disk.
+    loader.set_budget(std::time::Duration::MAX);
     Some(PcHost {
         renderer,
         audio,
@@ -133,7 +135,7 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         let story = castle64::story_check::run(&mut host)
             .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
         assert!(story.behind_after, "{profile:?} {tier:?}");
-        host.loader.set_budget(std::time::Duration::from_millis(8));
+        host.loader.set_budget(std::time::Duration::MAX);
         castle64::story_check::golden(&mut host)
             .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
         castle64::story_check::release(&mut host.platform);
@@ -158,4 +160,27 @@ fn asset_groups_load_draw_and_unload_on_pc() {
     assert_eq!(r.soak_frames, 10_000);
     assert!(r.cycles >= 1_000, "{r:?}");
     println!("soak: {r:?}");
+}
+
+/// The browser self-test downloads, before the check, each group the check
+/// loads inside one call: one left out never gets ready there (issue #373).
+#[test]
+fn the_browser_downloads_every_group_the_self_test_loads() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap();
+    let manifest = read("assets/manifest.toml");
+    let check = read("examples/castle64/src/selftest.rs");
+    let named: Vec<&str> = check
+        .split("GroupId::from_name(\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|name| manifest.contains(&format!("\n[groups.{name}]")))
+        .collect();
+    assert!(named.contains(&"decals"), "{named:?}");
+    for name in named {
+        assert!(
+            selftest::STEP_GROUPS.contains(&trino_core::GroupId::from_name(name)),
+            "the self-test loads `{name}`, which `STEP_GROUPS` leaves out"
+        );
+    }
 }

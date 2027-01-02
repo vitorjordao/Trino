@@ -149,6 +149,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tpal"
+path = "fuzz_targets/tpal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tlut"
 path = "fuzz_targets/tlut.rs"
 test = false
@@ -165,6 +172,13 @@ bench = false
 [[bin]]
 name = "tphy"
 path = "fuzz_targets/tphy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tfol"
+path = "fuzz_targets/tfol.rs"
 test = false
 doc = false
 bench = false
@@ -270,6 +284,20 @@ bench = false
 [[bin]]
 name = "tsn2_decode"
 path = "fuzz_targets/tsn2_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tpnm"
+path = "fuzz_targets/tpnm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tpnt"
+path = "fuzz_targets/tpnt.rs"
 test = false
 doc = false
 bench = false

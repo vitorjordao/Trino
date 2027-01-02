@@ -50,6 +50,7 @@ use super::cut::Cut;
 use super::debug_view::{self, ViewNote};
 use super::linear;
 use super::see_through::{Other, Reach};
+use super::surface::{Fill, Relief};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -81,10 +82,12 @@ pub struct MeshVertex {
     pub color: [u8; 4],
     pub uv: [f32; 2],
     /// Joint, second joint (`SKW2`, `SKW4`), color slot, third joint
-    /// (`SKW4`).
+    /// (`SKW4`). On a still mesh with `RLFW` the fourth is `MARCH_MARK`
+    /// and `skin2[1]` 255 minus the vertex's march weight.
     pub skin: [u8; 4],
     /// Fourth joint (`SKW4`), then the second, third and fourth joints'
     /// weights in 1/255 (`SKW2`: only the second; 0 = the first joint only).
+    /// A still mesh's first is its flutter mask (`FLUT`) plus one, 0 without.
     pub skin2: [u8; 4],
 }
 
@@ -126,6 +129,18 @@ struct MeshCtx {
     rim: [f32; 4],
     /// The camera's world position (the rim's view direction).
     eye: [f32; 4],
+    /// The world's x and z axes in view space, beside `view_up`: what a
+    /// swayed vertex moves along. (For kept plants, the three's `w` is the
+    /// eye they are thinned from.)
+    view_x: [f32; 4],
+    view_z: [f32; 4],
+    /// The wind ([`trino_core::wind::WindFrame::rows`]), zero without one.
+    wind: [[f32; 4]; 3],
+    /// `view · (0, 0, 0)`; w: 1 for kept plants ([`GpuTnl::push_plants`]), whose
+    /// instances hold no model-view matrix.
+    origin: [f32; 4],
+    /// Kept plants' thinning (`FoliageView`): near, far, thin, density.
+    thin: [f32; 4],
 }
 
 /// Joint matrices of one draw: up to 128 joints × 3 rows (`Joints`, issue
@@ -158,13 +173,25 @@ const FLAG_WHOLE: u32 = 1 << 30;
 /// The draw rides its liquid's swell ([`swelling_instance`]).
 const FLAG_SWELL: u32 = 1 << 31;
 
-/// In the detail scale's word, below the exponent (a power of two has no
-/// mantissa): the normals go along the inverse transpose, the copy's
-/// triangles are wound the other way (a mirroring matrix, or the back faces
-/// alone; `affine.rs`), and a multiply draw fades to white in the fog.
+// `GpuInstance::misc[3]`, the word of what else a copy does. Its layout is
+// here and in `shaders_tnl.wgsl`, and nobody else takes a bit of it:
+//   0..15   the texture scroll's u ([`scrolled_instance`])
+//   16..18  the three flags below
+//   19..22  and 31: the share of a change of level ([`cutoff_instance`])
+//   23..26  the detail layer's UV scale ([`detail_bits`])
+//   27..30  the sway ([`swaying_instance`])
+
+/// The normals go along the inverse transpose, the copy's triangles are
+/// wound the other way (a mirroring matrix, or the back faces alone;
+/// `affine.rs`), and a multiply draw fades to white in the fog.
 const FLAG_SKEWED: u32 = 1 << 16;
 const FLAG_REWOUND: u32 = 1 << 17;
 const FLAG_MULTIPLY: u32 = 1 << 18;
+const SHARE_SHIFT: u32 = 19;
+const SHARE_HIGH_SHIFT: u32 = 31;
+const DETAIL_SHIFT: u32 = 23;
+const SWAY_SHIFT: u32 = 27;
+const SWAY_MASK: u32 = 15 << SWAY_SHIFT;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -190,11 +217,29 @@ impl LitDraw {
     }
 }
 
+/// [`MeshVertex::skin`]'s fourth byte where its `skin2` has the march's
+/// weight and no joint's.
+pub(crate) const MARCH_MARK: u8 = 255;
+
 const MESH_VERTEX_STRIDE: u64 = core::mem::size_of::<MeshVertex>() as u64;
 const INSTANCE_STRIDE: u64 = core::mem::size_of::<GpuInstance>() as u64;
 
 fn pack(c: Color) -> u32 {
     u32::from_le_bytes([c.r, c.g, c.b, c.a])
+}
+
+/// `at` in `skin` and `skin2` as `surf_under_mesh` reads it: 12.12 with a
+/// sign, so ±2048 repeats. The color slot (`skin[2]`) and the flutter
+/// (`skin2[0]`) stay 0: every other pipeline reads a plain still vertex.
+fn under_bytes(at: trino_core::Vec2) -> ([u8; 4], [u8; 4]) {
+    const MOST: f32 = 2047.999;
+    let fixed = |v: f32| {
+        let v = v.clamp(-MOST, MOST) * 4096.0;
+        (v + 0.5).floor() as i32
+    };
+    let [a, b, c, _] = fixed(at.x).to_le_bytes();
+    let [d, e, f, _] = fixed(at.y).to_le_bytes();
+    ([a, b, 0, c], [0, d, e, f])
 }
 
 /// The vertex stream of `mesh` for the GPU path: three vertices per
@@ -219,12 +264,27 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
             let joint = if skinned { mesh.joint_of_vertex(i) } else { 0 } as u8;
             // Four weights: the three extra joints and their bytes; two:
             // the second joint and its byte; else the first joint alone.
-            let (skin, skin2) = if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
+            // A vertex that does not skin has its flutter mask where the
+            // second skin has nothing: 0 none, else the mask plus one.
+            let leaf = || mesh.flutter(i).map_or(0, |f| f.min(254) + 1);
+            let (skin, skin2) = if !skinned && let Some(under) = mesh.uv2(i) {
+                // A decal over a marched surface: that surface's coordinate
+                // where a still mesh has no joint (`surf_under_mesh`).
+                under_bytes(under)
+            } else if !skinned && mesh.has_march_weights() {
+                // A still mesh with `relief_edges`: what the march leaves
+                // out here, behind a joint no skeleton has (the march's
+                // vertex stage reads it, `surface.rs`; no other does).
+                (
+                    [0, 0, mesh.slot(i), MARCH_MARK],
+                    [leaf(), 255 - mesh.march_weight(i), 0, 0],
+                )
+            } else if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
                 ([joint, j1, mesh.slot(i), j2], [j3, w1, w2, w3])
             } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
                 ([joint, j1, mesh.slot(i), 0], [0, w1, 0, 0])
             } else {
-                ([joint, joint, mesh.slot(i), 0], [0; 4])
+                ([joint, joint, mesh.slot(i), 0], [leaf(), 0, 0, 0])
             };
             out.push(MeshVertex {
                 pos: [p[k].x, p[k].y, p[k].z],
@@ -371,10 +431,21 @@ pub fn instance(
                 ..params.emissive
             }),
             flags,
-            detail_scale.to_bits(),
+            detail_bits(detail_scale),
         ],
         palette,
     }
+}
+
+/// The detail layer's UV scale ([`trino_core::DetailTexture::scale`]: a power
+/// of two, 0 none) in its four bits: 0, or `k` for 2^(k-1).
+fn detail_bits(scale: f32) -> u32 {
+    let whole = scale as u32;
+    debug_assert!(
+        scale == 0.0 || (whole.is_power_of_two() && whole as f32 == scale && whole <= 1 << 14),
+        "a detail scale of {scale}"
+    );
+    whole.checked_ilog2().map_or(0, |k| (k + 1) << DETAIL_SHIFT)
 }
 
 /// The copy of a draw whose texture has scrolled by `offset`
@@ -387,6 +458,20 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a palette draw: its tint set, in the low bits of the first
+/// color slot (a palette mesh has no slots of its own).
+pub fn tinted_instance(mut inst: GpuInstance, set: u8) -> GpuInstance {
+    inst.palette[0] = (inst.palette[0] & !31) | u32::from(set & 31);
+    inst
+}
+
+/// The copy of a draw that moves with the wind, `steps` of 15
+/// (`trino_core::wind::sway_steps`); 0 leaves it still.
+pub fn swaying_instance(mut inst: GpuInstance, steps: u8) -> GpuInstance {
+    inst.misc[3] |= (steps as u32) << SWAY_SHIFT & SWAY_MASK;
+    inst
+}
+
 /// The copy of a multiply draw (`Blend::Multiply`, ADR 0085): the fog fades
 /// its alpha instead of tinting it. (The linear tier fogs per pixel.)
 pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
@@ -396,12 +481,12 @@ pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
 
 /// The copy of a cutout draw: the first alpha it keeps
 /// (`Renderer::set_alpha_cutoff`, ADR 0085) in the top byte the last palette
-/// entry leaves free, and its share of a change of detail (ADR 0132) in the
-/// detail scale's word, four bits over the shape flags and the sign.
+/// entry leaves free, and its share of a change of detail (ADR 0132) in
+/// `misc[3]`, four bits and the sign.
 pub fn cutoff_instance(mut inst: GpuInstance, cut: Cut) -> GpuInstance {
     inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (cut.first() as u32) << 24;
     let share = cut.share_bits();
-    inst.misc[3] |= (share & 15) << 19 | (share >> 4) << 31;
+    inst.misc[3] |= (share & 15) << SHARE_SHIFT | (share >> 4) << SHARE_HIGH_SHIFT;
     inst
 }
 
@@ -490,8 +575,41 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
             let e = ctx.camera().eye;
             [e.x, e.y, e.z, 0.0]
         },
+        view_x: [view.m[0][0], view.m[1][0], view.m[2][0], 0.0],
+        view_z: [view.m[0][2], view.m[1][2], view.m[2][2], 0.0],
+        // (The frame's, set by `draw`.)
+        wind: [[0.0; 4]; 3],
+        origin: [view.m[0][3], view.m[1][3], view.m[2][3], 0.0],
+        thin: [0.0; 4],
     }
 }
+
+/// How one plant was drawn ([`GpuTnl::take_probe`]): the draw, and what its
+/// instance says that every kept plant says too.
+pub(super) struct Probe {
+    draw: GpuDraw,
+    words: PlantWords,
+}
+
+impl Probe {
+    pub fn words(&self) -> PlantWords {
+        self.words
+    }
+}
+
+/// What every instance of a kept run says alike: `misc[2]`, `misc[3]` and the
+/// palette.
+pub(super) type PlantWords = (u32, u32, [u32; 4]);
+
+/// One patch's plants of one species, written once and drawn from.
+struct PlantBuf {
+    buf: wgpu::Buffer,
+    /// The last frame that drew it.
+    used: u64,
+}
+
+/// Frames a patch's buffer stays once nothing draws it.
+const KEPT_FRAMES: u64 = 240;
 
 /// A resident mesh: its vertex stream on the GPU.
 struct GpuMesh {
@@ -499,6 +617,9 @@ struct GpuMesh {
     /// Per-corner toon attributes (`TOON` section, slot 2); `None` for meshes
     /// without a `TOON` section (those bind `GpuTnl::default_toon_buf`).
     toon_buf: Option<wgpu::Buffer>,
+    /// Per-corner palette stream (`palette::SurfVertex`, slot 2); `None` for
+    /// meshes without a `SURF` section.
+    surf_buf: Option<wgpu::Buffer>,
     /// Corners it draws: vertices of `buf`, or indices of `indices`.
     verts: u32,
     /// A dynamic mesh's stream with each vertex once
@@ -643,6 +764,8 @@ struct GpuDraw {
     ctx: u32,
     joints: u32,
     texture: Option<TexKey>,
+    /// A painted instance's surface stream ([`GpuTnl::paint_stream`]).
+    paint: u32,
     double_sided: bool,
     lit: bool,
     toon: bool,
@@ -662,6 +785,10 @@ struct GpuDraw {
     count: u32,
     /// The CPU path draws it (`see_through::Both`).
     dropped: bool,
+    /// `count` instances of these kept plants instead of the frame's.
+    kept: Option<u64>,
+    /// Every copy is past its march's end ([`march_past`]).
+    past: bool,
 }
 
 impl GpuDraw {
@@ -672,6 +799,7 @@ impl GpuDraw {
             && self.ctx == o.ctx
             && self.joints == o.joints
             && self.texture == o.texture
+            && self.paint == o.paint
             && self.double_sided == o.double_sided
             && self.lit == o.lit
             && self.toon == o.toon
@@ -680,6 +808,8 @@ impl GpuDraw {
             && self.cutout == o.cutout
             && self.mirrored == o.mirrored
             && self.pass == o.pass
+            && self.kept.is_none()
+            && o.kept.is_none()
     }
 }
 
@@ -687,6 +817,9 @@ impl GpuDraw {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuBatch {
     model: u64,
+    /// The surface stream a palette draw takes in place of its mesh's
+    /// (0: the mesh's).
+    paint: u32,
     ctx: u32,
     joints: u32,
     pub texture: Option<TexKey>,
@@ -707,6 +840,11 @@ pub struct GpuBatch {
     mirrored: bool,
     pub pass: MeshPass,
     pub instances: Range<u32>,
+    /// Its instances are these kept plants', not the frame's.
+    kept: Option<u64>,
+    /// Every copy is past its march's end: the call takes the pipeline
+    /// without the parallax.
+    past: bool,
 }
 
 /// What a draw needs besides its instance: the mesh, the joints of its pose
@@ -717,6 +855,9 @@ pub struct DrawKey<'a> {
     pub mesh: &'a Mesh<'a>,
     pub params: &'a ModelParams,
     pub texture: Option<TexKey>,
+    /// A painted instance's surfaces ([`GpuTnl::paint_stream`]), 0 for the
+    /// mesh's own.
+    pub paint: u32,
     /// Shaded per pixel: every instance carries a [`LitDraw`].
     pub lit: bool,
     /// Shaded with a toon ramp (`toon.rs`; `lit` is also true).
@@ -736,6 +877,37 @@ pub struct DrawKey<'a> {
     /// What it says of itself for the frame's debug view; `None` without
     /// one (`debug_view.rs`).
     pub view: Option<ViewNote>,
+    /// Metres from the eye past which a marched surface's march does nothing
+    /// ([`march_past`]); infinite for a draw that marches wherever it is, or
+    /// not at all.
+    pub march_end: f32,
+}
+
+/// Whether nothing of `mesh` placed by `inst` is nearer the eye than `end`,
+/// past which a parallax's fade has taken the whole march (ADR 0122): its
+/// pixels are those of the pipeline without one. A mesh that leaves its
+/// sphere (posed, swelling or swaying) is taken for near.
+fn march_past(ctx: &TnlContext, mesh: &Mesh, inst: &GpuInstance, joints: u32, end: f32) -> bool {
+    let moves = inst.misc[2] & FLAG_SWELL != 0 || inst.misc[3] & SWAY_MASK != 0;
+    if !end.is_finite() || joints != 0 || moves {
+        return false;
+    }
+    let (center, radius) = placed_sphere(mesh, &Mat34 { m: inst.model });
+    let from = center - ctx.camera().eye;
+    // (A margin over what the shader rounds away.)
+    from.dot(from).sqrt() - radius >= end * 1.001 + 0.01
+}
+
+impl GpuBatch {
+    /// The relief of the pipeline the call takes, its surface's being
+    /// `relief`: none past the march's end. (A surface that writes depth
+    /// keeps its own.)
+    fn relief(&self, relief: Relief) -> Relief {
+        match (self.past, relief) {
+            (true, Relief::March | Relief::Plain) => Relief::Flat,
+            _ => relief,
+        }
+    }
 }
 
 /// The GPU T&L path's pipelines, resident meshes and per-frame streams.
@@ -751,6 +923,8 @@ pub struct GpuTnl {
     meshes: HashMap<u64, GpuMesh>,
     /// The sum of their [`GpuMesh::held`].
     kept_bytes: u64,
+    /// The frame's runs that left their march out ([`march_past`]).
+    pub marches_cut: u32,
     /// See [`GpuTnl::sweeps`].
     sweeps: u64,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
@@ -773,12 +947,20 @@ pub struct GpuTnl {
     /// for toon draws of meshes without a `TOON` section (or dynamic meshes);
     /// `None` until first needed.
     default_toon_buf: Option<wgpu::Buffer>,
+    /// Painted instances' surface streams (issue #372), by the number a draw
+    /// names one by, and the number of each mask's stream over a mesh (with
+    /// the mesh's revision).
+    paints: HashMap<u32, wgpu::Buffer>,
+    paint_of: HashMap<(u32, u64), (u64, u32)>,
+    paints_made: u32,
     bg: wgpu::BindGroup,
     /// The frame's contexts (deduplicated against the last one), joint
     /// blocks (0 = identity, for static meshes), instances in draw-call
     /// order and draw calls.
     ctxs: Vec<MeshCtx>,
     last_ctx: Option<MeshCtx>,
+    /// The wind the next draws read.
+    wind: [[f32; 4]; 3],
     /// The frame's joint blocks, one after another: each starts at the
     /// device's offset alignment and holds its draw's joints' rows (block 0,
     /// at 0, is the identity). [`GpuDraw::joints`] is a block's byte offset.
@@ -787,6 +969,10 @@ pub struct GpuTnl {
     joint_last: u32,
     instances: Vec<GpuInstance>,
     batches: Vec<GpuBatch>,
+    /// The plants kept on the GPU, by what they are made of.
+    plants: HashMap<u64, PlantBuf>,
+    /// Frames begun.
+    frame: u64,
     /// The current batch (between two flushes of the renderer's batch).
     pending: Vec<GpuDraw>,
     pending_inst: Vec<GpuInstance>,
@@ -811,8 +997,10 @@ pub(super) struct ViewCall {
     /// It writes depth.
     pub opaque: bool,
     pub cutout: bool,
-    /// Its surface has maps.
-    pub maps: bool,
+    /// What its textures are.
+    pub read: super::debug_view::Read,
+    /// Its layers' id (a surface's, when it has maps).
+    pub layers: u16,
     pub faces: Faces,
 }
 
@@ -1011,6 +1199,7 @@ impl GpuTnl {
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
             kept_bytes: 0,
+            marches_cut: 0,
             sweeps: 0,
             bands: true,
             buffers_created: 0,
@@ -1021,12 +1210,18 @@ impl GpuTnl {
             inst_buf,
             rewound: None,
             default_toon_buf: None,
+            paints: HashMap::new(),
+            paint_of: HashMap::new(),
+            paints_made: 0,
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
+            wind: [[0.0; 4]; 3],
             joint_rows: identity_rows(),
             joint_last: 0,
             instances: Vec::new(),
+            plants: HashMap::new(),
+            frame: 0,
             batches: Vec::new(),
             pending: Vec::new(),
             pending_inst: Vec::new(),
@@ -1146,15 +1341,31 @@ impl GpuTnl {
         } else {
             (None, 0)
         };
+        let (surf_buf, surf_bytes) = if mesh.has_surf() {
+            let stream = super::palette::surf_vertices(mesh, None);
+            let bytes: &[u8] = bytemuck::cast_slice(&stream);
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-tnl-surf"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buf, 0, bytes);
+            self.buffers_created += 1;
+            (Some(buf), bytes.len() as u64)
+        } else {
+            (None, 0)
+        };
         self.meshes.insert(
             model,
             GpuMesh {
                 buf,
                 toon_buf,
+                surf_buf,
                 verts: verts.len() as u32,
                 indices: None,
                 indexed: false,
-                bytes: bytes.len() as u64 + toon_bytes,
+                bytes: bytes.len() as u64 + toon_bytes + surf_bytes,
                 rev: 0,
                 held: 0,
             },
@@ -1343,6 +1554,7 @@ impl GpuTnl {
         let mut m = GpuMesh {
             buf,
             toon_buf: None,
+            surf_buf: None,
             verts: corners as u32,
             indices,
             indexed: shared,
@@ -1429,6 +1641,14 @@ impl GpuTnl {
     /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
+        let paints = &mut self.paints;
+        self.paint_of.retain(|&(_, of), &mut (_, number)| {
+            let stays = (of >> 8) != model as u64;
+            if !stays {
+                paints.remove(&number);
+            }
+            stays
+        });
         self.count_kept();
     }
 
@@ -1442,6 +1662,11 @@ impl GpuTnl {
     /// `sure` says.
     pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
         self.meshes.retain(|k, _| sure((*k >> 8) as u32));
+        // (A run's buffer may be the refused one: it is written again, and
+        // so are the painted instances' streams.)
+        self.plants.clear();
+        self.paints.clear();
+        self.paint_of.clear();
         self.count_kept();
     }
 
@@ -1450,9 +1675,12 @@ impl GpuTnl {
         self.meshes.contains_key(&key)
     }
 
-    /// Resident vertex and index bytes (every uploaded mesh).
+    /// Resident vertex and index bytes (every uploaded mesh), the kept
+    /// plants' instances and the painted instances' surface streams.
     pub fn resident_bytes(&self) -> u64 {
-        self.meshes.values().map(|m| m.bytes).sum()
+        let meshes: u64 = self.meshes.values().map(|m| m.bytes).sum();
+        let paints: u64 = self.paints.values().map(wgpu::Buffer::size).sum();
+        meshes + paints + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
     }
 
     /// [`shares_vertices`], but under a view that tells a triangle's corners
@@ -1469,8 +1697,17 @@ impl GpuTnl {
         self.joint_last = 0;
         self.instances.clear();
         self.batches.clear();
+        self.marches_cut = 0;
+        self.frame += 1;
+        let frame = self.frame;
+        self.plants.retain(|_, k| frame - k.used <= KEPT_FRAMES);
         self.tags.clear();
         self.end_batch();
+    }
+
+    /// The wind of the draws that follow.
+    pub fn set_wind(&mut self, rows: [[f32; 4]; 3]) {
+        self.wind = rows;
     }
 
     /// Record a draw of `instances` copies of `key.mesh` with `ctx`. A
@@ -1481,7 +1718,10 @@ impl GpuTnl {
             return;
         }
         self.view = key.view;
-        let c = mesh_ctx(ctx);
+        let c = MeshCtx {
+            wind: self.wind,
+            ..mesh_ctx(ctx)
+        };
         if self.last_ctx != Some(c) {
             self.ctxs.push(c);
             self.last_ctx = Some(c);
@@ -1508,6 +1748,7 @@ impl GpuTnl {
             ctx: self.ctxs.len() as u32 - 1,
             joints,
             texture: key.texture,
+            paint: key.paint,
             double_sided: key.params.double_sided,
             lit: key.lit,
             toon: key.toon,
@@ -1523,12 +1764,16 @@ impl GpuTnl {
             first: self.pending_inst.len() as u32,
             count: 0,
             dropped: false,
+            kept: None,
+            past: false,
         };
         // A run of opaque copies wound the same way is one item, so is every
         // copy of a sorted draw. The back faces alone are the front ones of
         // the triangles wound the other way, so they need no pipeline.
         let behind = key.back_faces && !key.params.double_sided;
-        let mut run = draw;
+        // (A run is past its march's end when each of its copies is.)
+        let mut run = GpuDraw { past: true, ..draw };
+        let past = |inst: &GpuInstance| march_past(ctx, key.mesh, inst, joints, key.march_end);
         for inst in instances {
             let mut shape = pose.under(key.mesh, &Mat34 { m: inst.model });
             shape.mirrored = shape.mirrored != behind;
@@ -1545,11 +1790,13 @@ impl GpuTnl {
                         first: at,
                         count: 0,
                         depth: f32::INFINITY,
+                        past: true,
                         ..run
                     };
                 }
                 run.mirrored = shape.mirrored;
                 run.count += 1;
+                run.past = run.past && past(&inst);
                 // The nearest copy's: the call hides what is behind that one.
                 let mv = Mat34 { m: inst.model_view };
                 let depth = trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near());
@@ -1565,6 +1812,7 @@ impl GpuTnl {
                 mirrored: shape.mirrored,
                 first: at,
                 count: 1,
+                past: past(&inst),
                 ..draw
             });
         }
@@ -1589,6 +1837,70 @@ impl GpuTnl {
         }
     }
 
+    /// Whether [`paint_stream`](Self::paint_stream) of the same would make
+    /// nothing.
+    pub(super) fn has_paint(&self, (mask, model, rev): (u32, u64, u64)) -> bool {
+        (self.paint_of.get(&(mask, model))).is_some_and(|&(made, _)| made == rev)
+    }
+
+    /// The stream of `mesh` painted by mask `mask` (`surf`, per vertex of the
+    /// mesh): made once for the mesh's revision, and named by the number a
+    /// [`DrawKey`] takes.
+    pub(super) fn paint_stream(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (mask, model, rev): (u32, u64, u64),
+        mesh: &Mesh<'_>,
+        surf: &[[u8; 4]],
+    ) -> u32 {
+        if let Some(&(made, number)) = self.paint_of.get(&(mask, model)) {
+            if made == rev {
+                return number;
+            }
+            self.paints.remove(&number);
+        }
+        let stream = super::palette::surf_vertices(mesh, Some(surf));
+        let bytes: &[u8] = bytemuck::cast_slice(&stream);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-tnl-paint"),
+            size: bytes.len().max(4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytes);
+        self.buffers_created += 1;
+        self.paints_made += 1;
+        let number = self.paints_made;
+        self.paints.insert(number, buf);
+        self.paint_of.insert((mask, model), (rev, number));
+        number
+    }
+
+    /// Let go of the streams of mask `mask` (replaced or removed).
+    pub(super) fn forget_paint(&mut self, mask: u32) {
+        let paints = &mut self.paints;
+        self.paint_of.retain(|&(of, _), &mut (_, number)| {
+            if of == mask {
+                paints.remove(&number);
+            }
+            of != mask
+        });
+    }
+
+    /// What the surface stream of a painted instance of `mesh` takes.
+    pub(super) fn paint_bytes(mesh: &Mesh<'_>) -> u32 {
+        (mesh.index_count / 3 * 3 * std::mem::size_of::<super::palette::SurfVertex>()) as u32
+    }
+
+    /// The surfaces a palette draw of `mesh` reads.
+    fn surf_stream<'a>(&'a self, paint: u32, mesh: &'a GpuMesh) -> Option<&'a wgpu::Buffer> {
+        match paint {
+            0 => mesh.surf_buf.as_ref(),
+            p => self.paints.get(&p),
+        }
+    }
+
     /// Where the batch's sorted copies are, water aside: it is always last.
     pub fn sorted_reach(&self, ctx: &TnlContext) -> impl Iterator<Item = (usize, Other)> {
         let sorted = |d: &GpuDraw| !matches!(d.pass, MeshPass::Opaque | MeshPass::Water);
@@ -1598,7 +1910,8 @@ impl GpuTnl {
                 // (A copy has one place in the order, whatever its size.)
                 // A pose, or a swell, takes a copy out of its sphere: it is
                 // anywhere on the picture, at its own place in the order.
-                let swells = self.pending_inst[d.first as usize].misc[2] & FLAG_SWELL != 0;
+                let copy = &self.pending_inst[d.first as usize];
+                let swells = copy.misc[2] & FLAG_SWELL != 0 || copy.misc[3] & SWAY_MASK != 0;
                 let still = d.joints == 0 && !swells;
                 let radius = if still { d.radius } else { f32::INFINITY };
                 let mut reach = Reach::of_sphere(ctx, d.order, d.center, radius);
@@ -1606,6 +1919,97 @@ impl GpuTnl {
                 let adds = d.pass == MeshPass::Add;
                 (i, Other { reach, adds })
             })
+    }
+
+    /// How many draws wait: [`GpuTnl::take_probe`]'s mark.
+    pub fn waiting(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Take back the draw added since `mark` (one plant drawn to learn how);
+    /// `None` when what was added is not one plain opaque draw.
+    pub(super) fn take_probe(&mut self, mark: usize) -> Option<Probe> {
+        let draw = *self.pending.get(mark)?;
+        let words = self.pending_inst.get(draw.first as usize).copied();
+        let one = self.pending.len() == mark + 1
+            && draw.count == 1
+            && draw.pass == MeshPass::Opaque
+            && !(draw.toon || draw.outline || draw.mirrored)
+            && self.view.is_none();
+        self.pending.truncate(mark);
+        self.pending_inst.truncate(draw.first as usize);
+        // A tint of the draw's own (a palette's mean color, with no light set
+        // left) would be lost: `push_plants` writes each plant's.
+        let words = words.filter(|w| one && w.misc[0] == pack(Color::WHITE))?;
+        let words = (words.misc[2], words.misc[3], words.palette);
+        Some(Probe { draw, words })
+    }
+
+    /// Draw `run`'s plants as `probe` was drawn, from their own buffer,
+    /// kept under `key` (the plants and [`PlantWords`]) and written here when
+    /// it is new. Returns the bytes written.
+    pub(super) fn push_plants(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        probe: &Probe,
+        key: u64,
+        run: &trino_core::foliage::PlantRun<'_>,
+        depth: f32,
+    ) -> u32 {
+        let (d, words) = (probe.draw, probe.words);
+        let mut sent = 0;
+        if !self.plants.contains_key(&key) {
+            let plants: Vec<GpuInstance> = run
+                .run
+                .plants()
+                .map(|p| GpuInstance {
+                    model: p.matrix().m,
+                    model_view: [[0.0; 4]; 3],
+                    misc: [pack(p.tint), u32::from(p.rank), words.0, words.1],
+                    palette: words.2,
+                })
+                .collect();
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-plants"),
+                size: core::mem::size_of_val(&plants[..]) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&buf, 0, bytemuck::cast_slice(&plants));
+            sent = buf.size() as u32;
+            // (The host asks the GPU whether it had room.)
+            self.buffers_created += 1;
+            let used = self.frame;
+            self.plants.insert(key, PlantBuf { buf, used });
+        }
+        if let Some(k) = self.plants.get_mut(&key) {
+            k.used = self.frame;
+        }
+        // Its own context: the view's, with how the plants thin.
+        let v = run.view;
+        let mut c = self.ctxs[d.ctx as usize];
+        c.origin[3] = 1.0;
+        c.thin = [v.near, v.far, v.thin, v.density];
+        // Thinned from the view's eye, which need not be the camera's.
+        (c.view_x[3], c.view_up[3], c.view_z[3]) = (v.eye.x, v.eye.y, v.eye.z);
+        if self.last_ctx != Some(c) {
+            self.ctxs.push(c);
+            self.last_ctx = Some(c);
+        }
+        self.pending.push(GpuDraw {
+            ctx: self.ctxs.len() as u32 - 1,
+            count: run.count,
+            depth,
+            kept: Some(key),
+            past: false,
+            ..d
+        });
+        sent
+    }
+
+    /// Whether the run under `key` is on the GPU already.
+    pub fn keeps_plants(&self, key: u64) -> bool {
+        self.plants.contains_key(&key)
     }
 
     /// Any draw since the last [`GpuTnl::end_batch`]?
@@ -1730,8 +2134,14 @@ impl GpuTnl {
                 end += 1;
             }
             let first = self.instances.len() as u32;
+            // One near copy keeps the whole call marched.
+            let past = ids[at..end].iter().all(|&i| self.pending[i as usize].past);
+            self.marches_cut += past as u32;
             for &i in &ids[at..end] {
                 let d = self.pending[i as usize];
+                if d.kept.is_some() {
+                    continue;
+                }
                 let src = &self.pending_inst[d.first as usize..(d.first + d.count) as usize];
                 self.instances.extend_from_slice(src);
                 if self.view.is_some() {
@@ -1739,7 +2149,10 @@ impl GpuTnl {
                     self.tags.extend_from_slice(&self.pending_tags[tags]);
                 }
             }
-            let instances = first..self.instances.len() as u32;
+            let instances = match head.kept {
+                Some(_) => 0..head.count,
+                None => first..self.instances.len() as u32,
+            };
             let faces: &[Faces] = match (head.pass, head.double_sided) {
                 (MeshPass::Blend, true) => &[Faces::Back, Faces::Front],
                 (_, true) => &[Faces::Both],
@@ -1748,6 +2161,7 @@ impl GpuTnl {
             for &f in faces {
                 self.batches.push(GpuBatch {
                     model: head.model,
+                    paint: head.paint,
                     ctx: head.ctx,
                     joints: head.joints,
                     texture: head.texture,
@@ -1760,6 +2174,8 @@ impl GpuTnl {
                     mirrored: head.mirrored,
                     pass: head.pass,
                     instances: instances.clone(),
+                    kept: head.kept,
+                    past,
                 });
             }
             at = end;
@@ -1906,17 +2322,25 @@ impl GpuTnl {
         (base, lin)
     }
 
-    /// Whether any draw call of `range` reads a surface's maps
-    /// (`surface.rs`), in the base tier and in the linear one.
-    pub fn any_surface(&self, range: Range<u32>) -> (bool, bool) {
-        let (mut base, mut lin) = (false, false);
+    /// Mark in `needed` the pipelines the draw calls of `range` with a
+    /// surface's maps or a palette (`surface.rs`) take: by fill, by tier
+    /// (base, linear) and by relief (`kind` of the draw's key).
+    pub fn any_surface(
+        &self,
+        range: Range<u32>,
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
+        needed: &mut [[[bool; Relief::COUNT]; 2]; Fill::ALL.len()],
+    ) {
         for b in self.batches(range) {
-            if b.texture.is_some_and(|t| t.has_maps()) {
-                lin |= b.linear.is_some();
-                base |= b.linear.is_none();
+            if let Some(t) = b.texture.filter(|t| t.has_maps()) {
+                let (fill, relief) = kind(t);
+                let of = &mut needed[fill as usize][b.linear.is_some() as usize];
+                // (A march is asked for while its surface is still far, so
+                // that coming near it finds the pipeline there.)
+                of[relief as usize] = true;
+                of[b.relief(relief) as usize] = true;
             }
         }
-        (base, lin)
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
@@ -1937,8 +2361,10 @@ impl GpuTnl {
         blend: Option<&BlendPipes>,
         toon_base: Option<&super::toon::ToonPipes>,
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
-        // A surface's, in the base tier and in the linear one.
-        maps: [Option<&super::surface::SurfacePipes>; 2],
+        // Surfaces' and palettes', by [`Fill`], in the base tier and in the
+        // linear one, by relief; `kind` says which a draw's key takes.
+        maps: [[[Option<&super::surface::SurfacePipes>; Relief::COUNT]; 2]; Fill::ALL.len()],
+        kind: &dyn Fn(TexKey) -> (Fill, Relief),
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1988,10 +2414,20 @@ impl GpuTnl {
                     pass.set_bind_group(3, lights, &[]);
                 }
                 pass.set_vertex_buffer(2, tbuf.slice(..));
-            } else if b.texture.is_some_and(|t| t.has_maps()) && b.linear.is_none() {
-                let Some(pipes) = maps[0] else {
+            } else if let Some(t) = b.texture.filter(|t| t.has_maps())
+                && b.linear.is_none()
+            {
+                let (fill, relief) = kind(t);
+                let Some(pipes) = maps[fill as usize][0][b.relief(relief) as usize] else {
                     continue;
                 };
+                if t.palette != 0 {
+                    // (A palette is only ever named by a mesh with a stream.)
+                    let Some(surf) = self.surf_stream(b.paint, mesh) else {
+                        continue;
+                    };
+                    pass.set_vertex_buffer(2, surf.slice(..));
+                }
                 // (The lights are bound below, as any lit draw's.)
                 pass.set_pipeline(pipes.mesh.get(linear_slot(b.pipe as usize)));
             } else if let Some(block) = b.linear {
@@ -1999,10 +2435,19 @@ impl GpuTnl {
                     continue;
                 };
                 let pipes = match b.texture {
-                    Some(t) if t.has_maps() => match maps[1] {
-                        Some(p) => &p.mesh,
-                        None => continue,
-                    },
+                    Some(t) if t.has_maps() => {
+                        if t.palette != 0 {
+                            let Some(surf) = self.surf_stream(b.paint, mesh) else {
+                                continue;
+                            };
+                            pass.set_vertex_buffer(2, surf.slice(..));
+                        }
+                        let (fill, relief) = kind(t);
+                        match maps[fill as usize][1][b.relief(relief) as usize] {
+                            Some(p) => &p.mesh,
+                            None => continue,
+                        }
+                    }
                     _ => pipes,
                 };
                 pass.set_pipeline(pipes.get(linear_slot(b.pipe as usize)));
@@ -2039,6 +2484,9 @@ impl GpuTnl {
         mesh: &GpuMesh,
         texture: &wgpu::BindGroup,
     ) {
+        let kept = b.kept.and_then(|k| self.plants.get(&k));
+        let instances = kept.map_or(&self.inst_buf, |k| &k.buf);
+        pass.set_vertex_buffer(1, instances.slice(..));
         pass.set_bind_group(1, texture, &[]);
         pass.set_bind_group(
             2,
@@ -2075,7 +2523,8 @@ impl GpuTnl {
         Some(ViewCall {
             opaque: pass == MeshPass::Opaque,
             cutout,
-            maps: b.texture.is_some_and(|t| t.has_maps()),
+            read: super::debug_view::Read::of(b.texture),
+            layers: b.texture.map_or(0, |t| t.layers),
             faces,
         })
     }
@@ -2094,6 +2543,13 @@ impl GpuTnl {
     ) {
         let b = &self.batches[batch as usize];
         if let Some(mesh) = self.meshes.get(&b.model) {
+            if b.texture.is_some_and(|t| t.palette != 0) {
+                // (A palette is only ever named by a mesh with a stream.)
+                let Some(surf) = self.surf_stream(b.paint, mesh) else {
+                    return;
+                };
+                pass.set_vertex_buffer(3, surf.slice(..));
+            }
             pass.set_vertex_buffer(1, self.inst_buf.slice(..));
             self.draw_batch(pass, b, mesh, texture(b.texture));
         }
@@ -2420,22 +2876,32 @@ pub(super) fn surface_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
-    (vs, fs): (&'static str, [&'static str; 3]),
+    // `deep`: the entries the opaque passes take instead, writing depth.
+    (vs, fs, deep): (&'static str, [&'static str; 3], Option<[&'static str; 2]>),
     samples: u32,
     format: wgpu::TextureFormat,
+    // A palette's draws read their stream in slot 2; `all`: every pass but
+    // the multiplied one takes `deep`.
+    (palette, all): (bool, bool),
 ) -> Family<LINEAR_MESH_PIPES> {
     let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    let third = if palette { Third::Palette } else { Third::None };
     Family::new(move |slot| {
         let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
+        let opaque = match deep {
+            Some(deep) if pass == MeshPass::Opaque || all => deep,
+            _ => [fs[0], fs[1]],
+        };
         let fs = if pass == MeshPass::Multiply {
             fs[2]
         } else if cut {
-            fs[1]
+            opaque[1]
         } else {
-            fs[0]
+            opaque[0]
         };
-        mesh_pipeline(&device, i, (&shader, &layout, vs, fs), samples, format)
+        let entries = (&shader, &layout, vs, fs);
+        mesh_pipeline_impl(&device, i, entries, samples, format, third)
     })
 }
 
@@ -2468,7 +2934,7 @@ pub(super) fn toon_pipelines(
             (&shader, &layout, &vs, fs),
             samples,
             format,
-            true,
+            Third::Toon,
         )
     })
 }
@@ -2613,7 +3079,16 @@ pub(super) fn mesh_pipeline(
     samples: u32,
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
-    mesh_pipeline_impl(device, i, (module, layout, vs, fs), samples, format, false)
+    let entries = (module, layout, vs, fs);
+    mesh_pipeline_impl(device, i, entries, samples, format, Third::None)
+}
+
+/// The vertex stream in slot 2, read at location 15.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Third {
+    None,
+    Toon,
+    Palette,
 }
 
 const VERTEX_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -2674,6 +3149,17 @@ pub(super) const VIEW_BUFFERS: [wgpu::VertexBufferLayout<'static>; 3] = {
     [vertices, instances, misc]
 };
 
+/// [`VIEW_BUFFERS`] and a palette mesh's stream, at location 15.
+pub(super) fn view_palette_buffers() -> [wgpu::VertexBufferLayout<'static>; 4] {
+    let [vertices, instances, misc] = VIEW_BUFFERS;
+    let surfaces = wgpu::VertexBufferLayout {
+        array_stride: super::palette::SURF_VERTEX_STRIDE,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![15 => Uint32x2],
+    };
+    [vertices, instances, misc, surfaces]
+}
+
 /// Front faces are counter-clockwise in the engine's Y-down screen space
 /// (`tessellate_with`'s positive area), which is clockwise in Y-up clip space.
 pub(super) fn primitive(faces: Faces) -> wgpu::PrimitiveState {
@@ -2694,7 +3180,7 @@ fn mesh_pipeline_impl(
     (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),
     samples: u32,
     format: wgpu::TextureFormat,
-    toon_slot: bool,
+    third: Third,
 ) -> wgpu::RenderPipeline {
     let (pass, faces, lit, _) = pipe_kind(i);
     let toon_attrs = [wgpu::VertexAttribute {
@@ -2704,16 +3190,28 @@ fn mesh_pipeline_impl(
     }];
     let buffers_2 = MESH_BUFFERS;
     let [vertices, instances] = MESH_BUFFERS;
+    let surf_attrs = [wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint32x2,
+        offset: 0,
+        shader_location: 15,
+    }];
+    let (stride, attributes) = match third {
+        Third::Palette => (super::palette::SURF_VERTEX_STRIDE, &surf_attrs),
+        _ => (super::toon::TOON_VERTEX_STRIDE, &toon_attrs),
+    };
     let buffers_3 = [
         vertices,
         instances,
         wgpu::VertexBufferLayout {
-            array_stride: super::toon::TOON_VERTEX_STRIDE,
+            array_stride: stride,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &toon_attrs,
+            attributes,
         },
     ];
-    let buffers: &[wgpu::VertexBufferLayout<'_>] = if toon_slot { &buffers_3 } else { &buffers_2 };
+    let buffers: &[wgpu::VertexBufferLayout<'_>] = match third {
+        Third::None => &buffers_2,
+        _ => &buffers_3,
+    };
     crate::renderer::pipes::render(
         device,
         wgpu::RenderPipelineDescriptor {
@@ -2922,7 +3420,7 @@ mod tests {
         // InstIn: two 3x4 matrices and two uvec4.
         assert_eq!(INSTANCE_STRIDE, 128);
         // Ten vec4f: #181 added the ground, the rim and the eye.
-        assert_eq!(core::mem::size_of::<MeshCtx>(), 160);
+        assert_eq!(core::mem::size_of::<MeshCtx>(), 272);
         assert_eq!(core::mem::size_of::<JointBlock>(), 6144);
         assert_eq!(identity_rows()[..], Mat34::IDENTITY.m[..]);
     }

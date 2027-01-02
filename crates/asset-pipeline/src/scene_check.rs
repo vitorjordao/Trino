@@ -5,12 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
 use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
+    Entity, Library, MapsDef, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
 use crate::products::{MeshSource, SourceMeshes};
@@ -147,9 +148,10 @@ pub fn scene_files(root: &Path) -> Vec<PathBuf> {
 pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
-    manifest: Option<Manifest>,
-    /// The models the camera check baked, for the next scene.
-    camera_bakes: crate::products::Bakes,
+    manifest: Option<Arc<Manifest>>,
+    /// What the products' checks and the camera's baked, by platform: once a
+    /// run, whatever the number of scenes (issue #381).
+    meshes: BTreeMap<&'static str, SourceMeshes>,
     /// What the scenes resolve for: the builds the project lists
     /// ([`crate::ship::built_platforms`]) and their hardware tiers.
     targets: Vec<Target>,
@@ -158,6 +160,9 @@ pub struct Checker<'a> {
     kinds: KindTypes,
     /// Whether a model is baked with texture coordinates, for those asked about.
     uvs: HashMap<String, bool>,
+    /// Whether a model with `relief_edges` has a skeleton, for those drawn
+    /// under a material with `parallax`.
+    skinned_relief: HashMap<String, bool>,
     /// The project's levels in several files, found when the first file is
     /// asked for.
     levels: Option<Levels>,
@@ -172,6 +177,7 @@ pub struct Checker<'a> {
     /// What is wrong in a variant's own file: said there, and not of every
     /// file with an instance of it.
     of_variants: BTreeSet<String>,
+    palette_models: PaletteModels,
     pub report: Report,
 }
 
@@ -431,6 +437,15 @@ fn with_added(
     }
 }
 
+/// Every `"sprites/.."` a RON text names.
+fn sprite_names(ron: &str) -> impl Iterator<Item = String> + '_ {
+    ron.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|s| s.starts_with("sprites/"))
+        .map(str::to_string)
+}
+
 impl<'a> Checker<'a> {
     /// The project itself: what did not load, and its prefabs.
     pub fn new(root: &'a Path, lib: &'a Library) -> Checker<'a> {
@@ -449,12 +464,11 @@ impl<'a> Checker<'a> {
             });
         };
         let mut project = |message: String| say(Level::Error, message);
-        lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
         let manifest = match Manifest::load(&path) {
-            Ok(m) => Some(m),
+            Ok(m) => Some(Arc::new(m)),
             Err(e) => {
                 if path.is_file() {
                     project(e);
@@ -462,6 +476,10 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        lib.errors.iter().cloned().for_each(&mut project);
+        relief_problems(root, lib, manifest.as_deref())
+            .into_iter()
+            .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
             model_map_problems(root, m)
@@ -480,17 +498,41 @@ impl<'a> Checker<'a> {
             root,
             lib,
             manifest,
-            camera_bakes: Default::default(),
+            meshes: BTreeMap::new(),
             targets,
             kinds: KindTypes::default(),
             uvs: HashMap::new(),
+            skinned_relief: HashMap::new(),
             levels: None,
             asked: HashSet::new(),
             checked: HashSet::new(),
             looked: HashMap::new(),
             of_variants: lib.said_of_variants(),
+            palette_models: PaletteModels::new(),
             report,
         };
+        if let Some(manifest) = &check.manifest {
+            for (name, material) in &lib.materials {
+                for sprite in sprite_names(&material.to_ron()) {
+                    if manifest.is_palette_only(&sprite) {
+                        check.report.problems.push(Problem {
+                            level: Level::Error,
+                            file: None,
+                            entity: None,
+                            name: String::new(),
+                            message: format!(
+                                "material `{name}` draws `{sprite}`, which is `palette_only`: it \
+                                 is not baked"
+                            ),
+                            resolved: false,
+                            across: None,
+                            levels: Vec::new(),
+                            shared: false,
+                        });
+                    }
+                }
+            }
+        }
         for (logical, prefab) in &lib.prefabs {
             let file = Library::prefab_file(root, logical);
             // (A variant's own: its base says what is wrong with the base.)
@@ -752,17 +794,22 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// How many models the products' checks have baked so far.
+    pub fn baked_models(&self) -> usize {
+        self.meshes.values().map(SourceMeshes::baked_count).sum()
+    }
+
     /// A camera inside a solid or under a surface it then does not see.
     fn cameras(&mut self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
         let assets = self.root.join("assets");
-        let kept = std::mem::take(&mut self.camera_bakes);
-        let meshes = self
-            .manifest
-            .as_ref()
-            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m).with(kept));
+        let meshes = self.manifest.as_ref().map(|m| {
+            self.meshes
+                .entry(Platform::Pc.key())
+                .or_insert_with(|| SourceMeshes::new(&assets, Target::Pc, m.clone()))
+                .of(Target::Pc)
+        });
         let source = meshes.as_ref().map(|m| m as &dyn MeshSource);
         let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, source);
-        self.camera_bakes = meshes.map(SourceMeshes::into_bakes).unwrap_or_default();
         for (at, w) in wrong {
             found.say(Level::Warning, Some(at), w);
         }
@@ -830,11 +877,32 @@ impl<'a> Checker<'a> {
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {
-            platform_problems(scene, lib, manifest, &self.targets, &mut found);
-            product_problems(self.root, lib, manifest, &self.targets, &mut found);
+            let made = platform_problems(scene, lib, manifest, &self.targets, &mut found);
+            product_problems(self.root, manifest, &mut self.meshes, made, lib, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
+            skinned_relief_problems(
+                self.root,
+                &r.items,
+                manifest,
+                &mut self.skinned_relief,
+                &mut found,
+            );
+        }
+        if let Some(manifest) = &self.manifest {
+            palette_problems(
+                self.root,
+                &r.items,
+                manifest,
+                &mut self.palette_models,
+                &mut found,
+            );
         }
         self.cameras(scene, &r, &mut found);
+        if let Some(wind) = &scene.environment.wind {
+            for problem in wind.problems() {
+                found.say(Level::Error, None, problem);
+            }
+        }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -842,8 +910,30 @@ impl<'a> Checker<'a> {
             for (at, w) in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(Some(&at), w);
             }
+            for w in crate::groups::texture_problems(scene, lib, manifest) {
+                found.error(None, w);
+            }
+        }
+        if let Some(manifest) = &self.manifest {
+            for item in &r.items {
+                if let Some(s) = &item.sprite
+                    && manifest.is_palette_only(&s.path)
+                {
+                    found.error(
+                        Some(&item.owner),
+                        format!(
+                            "{}: draws `{}`, which is `palette_only`: it is not baked",
+                            item.name, s.path
+                        ),
+                    );
+                }
+            }
         }
         floating(lib, &r, &mut found);
+        plant_problems(self.root, lib, &r, &mut found);
+        if let Some(manifest) = &self.manifest {
+            unlisted_products(self.root, manifest, &r, &mut found);
+        }
         cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
@@ -863,6 +953,34 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// A `relief_mm` beside a normal map that no model's `relief_edges` reads
+/// (issue #368): it does nothing.
+fn relief_problems(root: &Path, lib: &Library, manifest: Option<&Manifest>) -> Vec<String> {
+    // A manifest that does not load says so itself, and then nobody knows
+    // which materials a strip reads.
+    let Some(manifest) = manifest else {
+        return Vec::new();
+    };
+    let read = |logical: &str| {
+        manifest.models.values().any(|d| {
+            let edges = d.relief_edges.as_ref();
+            edges.is_some_and(|r| {
+                Library::material_file(root, &r.material) == Library::material_file(root, logical)
+            })
+        })
+    };
+    lib.materials
+        .iter()
+        .filter(|(logical, def)| {
+            def.maps.as_ref().is_some_and(MapsDef::relief_beside_normal) && !read(logical)
+        })
+        .map(|(logical, _)| {
+            let file = Library::material_file(root, logical);
+            format!("{}: {}", file.display(), MapsDef::RELIEF_BESIDE_NORMAL)
+        })
+        .collect()
 }
 
 /// The shell of a house with an interior (issue #377, ADR 0133), checked in
@@ -1126,8 +1244,8 @@ pub fn model_map_problems(root: &Path, manifest: &Manifest) -> Vec<String> {
     out
 }
 
-/// Materials whose maps the project's consoles leave out, and whose texture
-/// does not have their shade either.
+/// What the project's consoles leave out of materials: maps whose shade the
+/// texture does not have either, and parallax.
 fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<String> {
     // (Without the list a project is made for the PC and both consoles. The
     // engine's own folder has no file, and ships nothing.)
@@ -1141,6 +1259,11 @@ fn console_map_notes(root: &Path, lib: &Library, manifest: &Manifest) -> Vec<Str
     }
     let mut out = Vec::new();
     for (logical, def) in &lib.materials {
+        if def.parallax.is_some() {
+            out.push(format!(
+                "{logical}: the consoles draw its surface flat, without the parallax"
+            ));
+        }
         let maps = def.maps.iter().flat_map(|m| m.slots());
         if maps.filter(|(_, path)| !path.is_empty()).count() == 0 {
             continue;
@@ -1191,8 +1314,15 @@ fn unread_maps(
             let has = *uvs.entry(name.to_string()).or_insert_with(|| {
                 let pc = Platform::Pc;
                 let source = crate::resolve_source(&root.join("assets"), pc, &decl.file);
-                let opts = decl.options_for(pc, name);
-                let blob = source.ok().and_then(|s| crate::bake_model(&s, &opts).ok());
+                // With its palette, as the bake has it: a palette model keeps
+                // its UVs without a `texture`.
+                let assets = root.join("assets");
+                let memo = crate::palette::PaletteMemo::default();
+                let opts = manifest.model_options(&assets, pc, name, decl, &memo);
+                let blob = source
+                    .ok()
+                    .zip(opts.ok())
+                    .and_then(|(s, o)| crate::bake_model(&s, &o).ok());
                 let mesh = blob.as_deref().map(trino_core::Mesh::from_tmdl);
                 // (A model that does not bake is the bake's to say.)
                 mesh.is_none_or(|m| m.is_ok_and(|m| m.has_uvs()))
@@ -1206,6 +1336,141 @@ fn unread_maps(
                         item.name
                     ),
                 );
+            }
+        }
+    }
+}
+
+/// A skinned model with `relief_edges` writes no march weights (`RLFW`, ADR
+/// 0124 §6), so a material with `parallax` marches the displaced strip whole
+/// and tears its edges.
+fn skinned_relief_problems(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    skinned: &mut HashMap<String, bool>,
+    found: &mut FileProblems,
+) {
+    let mut said = HashSet::new();
+    for item in items {
+        let Some((_, path)) = &item.model else {
+            continue;
+        };
+        let marches = item
+            .surface
+            .iter()
+            .chain(item.sets.iter().flatten())
+            .any(|s| s.parallax.is_some());
+        if !marches {
+            continue;
+        }
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        let Some(decl) = manifest
+            .models
+            .get(name)
+            .filter(|d| d.relief_edges.is_some())
+        else {
+            continue;
+        };
+        let has_skin = *skinned.entry(name.to_string()).or_insert_with(|| {
+            let source = crate::resolve_source(&root.join("assets"), Platform::Pc, &decl.file);
+            source
+                .ok()
+                .and_then(|s| {
+                    crate::model::load_mesh_with(&s, &crate::ModelOptions::default()).ok()
+                })
+                .is_some_and(|m| m.skeleton.is_some())
+        });
+        if has_skin {
+            let message = format!(
+                "{}: `{path}` is skinned and has `relief_edges`: it carries no march weights and \
+                 tears under a material with `parallax`; use a material without `parallax`",
+                item.name
+            );
+            if said.insert((item.owner.clone(), message.clone())) {
+                found.say(Level::Warning, Some(item.owner.clone()), message);
+            }
+        }
+    }
+}
+
+/// What a palette model's bake says, once per model.
+type PaletteModels = HashMap<String, Result<usize, String>>;
+
+/// A surface palette (issue #367) between a model, its manifest and the
+/// materials drawn over it: a palette material on a model without one or with
+/// another one, and vertex entries the palette lacks.
+fn palette_problems(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    baked: &mut PaletteModels,
+    found: &mut FileProblems,
+) {
+    let mut said = HashSet::new();
+    for item in items {
+        let Some((_, path)) = &item.model else {
+            continue;
+        };
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        let Some(decl) = manifest.models.get(name) else {
+            continue;
+        };
+        let mut sets = item.surface.iter().chain(item.sets.iter().flatten());
+        let material = sets.find_map(|s| s.palette.map(|p| p.id));
+        let mut problems = Vec::new();
+        match (&decl.palette, material) {
+            (None, Some(_)) => problems.push((
+                Level::Error,
+                format!(
+                    "a palette material, but [models.{name}] in assets/manifest.toml names no \
+                     palette"
+                ),
+            )),
+            (Some(of_model), Some(of_material))
+                if of_material.0 != trino_core::asset_id(of_model) =>
+            {
+                problems.push((
+                    Level::Error,
+                    format!(
+                        "its material names another palette than [models.{name}], which was \
+                         baked with `{of_model}`"
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        // (The warm-up plans a palette's march by a material that names
+        // the palette.)
+        let unnamed = (item.surface.iter().chain(item.sets.iter().flatten()))
+            .any(|s| s.parallax.is_some() && s.palette.is_none());
+        if decl.palette.is_some() && unnamed {
+            problems.push((
+                Level::Warning,
+                format!(
+                    "its material has a `parallax` and no `palette:`: on a palette model the \
+                     pipeline is built in the frame that first draws it; name the palette of \
+                     [models.{name}]"
+                ),
+            ));
+        }
+        if decl.palette.is_some() {
+            let outcome = baked
+                .entry(name.to_string())
+                .or_insert_with(|| palette_model(root, manifest, name));
+            match outcome {
+                Err(e) => problems.push((Level::Error, format!("`{path}`: {e}"))),
+                Ok(0) => {}
+                Ok(n) => problems.push((
+                    Level::Warning,
+                    format!("`{path}`: {n} vertices have no surface value: they draw as index 0"),
+                )),
+            }
+        }
+        for (level, what) in problems {
+            let message = format!("{}: {what}", item.name);
+            if said.insert((item.owner.clone(), message.clone())) {
+                found.say(level, Some(item.owner.clone()), message);
             }
         }
     }
@@ -1241,7 +1506,7 @@ fn cut_limits(scene: &Scene, lib: &Library, found: &mut FileProblems) {
 /// stand on and nothing is said.
 fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     use trino_scene::kit::ground::{FLOAT, corners};
-    use trino_scene::kit::scene::{ground_solids, height, lowest_drawn};
+    use trino_scene::kit::scene::{ground_of, lowest_drawn};
     let mut ground = None;
     // (A part inside a prefab too: a house is a prefab of kit parts.)
     for (at, item) in r.items.iter().enumerate() {
@@ -1263,7 +1528,7 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
         if part.kind != "foundation" {
             continue;
         }
-        let ground = ground.get_or_insert_with(|| ground_solids(lib, &r.items));
+        let ground = ground.get_or_insert_with(|| ground_of(lib, &r.items));
         // (Nothing to float over; the other kit parts are still looked at.)
         if ground.is_empty() {
             continue;
@@ -1278,9 +1543,10 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
         // The corner farthest above what is under it; one over nothing
         // floats by all there is.
         let mut worst: Option<(Option<f32>, [f32; 2])> = None;
+        let standing = ground.standing();
         for mut c in corners(&item.matrix, half, 0.0) {
             c.y = low;
-            let by = height(ground, c).map(|y| c.y - y);
+            let by = standing.height(c).map(|y| c.y - y);
             if by.is_some_and(|by| by <= FLOAT) {
                 continue;
             }
@@ -1307,19 +1573,74 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     }
 }
 
+/// Bake the palette model `name` as the PC does; how many of its vertices have
+/// no surface value.
+fn palette_model(root: &Path, manifest: &Manifest, name: &str) -> Result<usize, String> {
+    let assets = root.join("assets");
+    let decl = manifest.models.get(name).ok_or("not in the manifest")?;
+    let platform = crate::Platform::Pc;
+    let source = crate::resolve_source(&assets, platform, &decl.file)?;
+    let memo = crate::palette::PaletteMemo::default();
+    let options = manifest.model_options(&assets, platform, name, decl, &memo)?;
+    crate::model::bake_model(&source, &options)?;
+    Ok(crate::model::surf_facts(&source, &options)?.none)
+}
+
+/// A project's own game bakes a scene the manifest does not list from its
+/// entities alone (ADR 0129): said, so that nobody finds it out by eye.
+fn unlisted_products(root: &Path, manifest: &Manifest, r: &Resolved, found: &mut FileProblems) {
+    let made = |i: &trino_scene::DrawItem| {
+        let art = i.art.as_ref();
+        art.is_some_and(|a| a.decal.is_some() || a.foliage.is_some())
+    };
+    if !r.items.iter().any(made) {
+        return;
+    }
+    let file = real_file(found.places.file);
+    let mut listed = manifest.scenes.values();
+    if listed.any(|d| real_file(&root.join(&d.file)) == file) {
+        return;
+    }
+    let message = "has decals or plants, and the manifest does not list it: a project's own game \
+        does not show them. List it under `[scenes]` in assets/manifest.toml (ADR 0129)";
+    found.say(Level::Warning, None, message.to_string());
+}
+
+/// `keep_off` names of a scene's foliage rules (issue #374) that nothing in it
+/// answers to: a warning. (Rules that don't load are the products' to say.)
+fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    for item in &r.items {
+        let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
+            continue;
+        };
+        let rules = trino_scene::foliage::rules_path(&def.rules)
+            .and_then(|path| std::fs::read_to_string(root.join(path)).ok())
+            .and_then(|text| trino_scene::foliage::FoliageRules::from_ron(&text).ok());
+        let Some(rules) = rules else {
+            continue;
+        };
+        for said in crate::products::foliage::unmatched_keep_off(&rules, r, lib) {
+            let message = format!("{}: {said}", item.name);
+            found.say(Level::Warning, Some(item.owner.clone()), message);
+        }
+    }
+}
+
 /// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there).
+/// draw would silently show nothing there). Returns the resolves that make products, for
+/// [`product_problems`].
 fn platform_problems(
     scene: &Scene,
     lib: &Library,
     manifest: &Manifest,
     targets: &[Target],
     found: &mut FileProblems,
-) {
+) -> Vec<(Target, Resolved)> {
     let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
+    let mut made = Vec::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
     for &target in targets {
@@ -1355,7 +1676,11 @@ fn platform_problems(
                 }
             }
         }
+        if crate::products::wanted(&r) {
+            made.push((target, r));
+        }
     }
+    made
 }
 
 /// What a scene's products (issue #381) refuse, on each platform that makes
@@ -1363,9 +1688,10 @@ fn platform_problems(
 /// baked folder to be missing or stale).
 fn product_problems(
     root: &Path,
+    manifest: &Arc<Manifest>,
+    meshes: &mut BTreeMap<&'static str, SourceMeshes>,
+    made: Vec<(Target, Resolved)>,
     lib: &Library,
-    manifest: &Manifest,
-    targets: &[Target],
     found: &mut FileProblems,
 ) {
     use crate::products::{self, Request, Stages};
@@ -1373,31 +1699,52 @@ fn product_problems(
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
-    let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
-    for &target in targets {
-        let resolved = resolve_for(found.scene, lib, 0.0, target);
-        if !products::wanted(&resolved) {
-            continue;
-        }
-        let platform = Platform::of(target);
-        let meshes = baked
-            .entry(platform.key())
-            .or_insert_with(|| SourceMeshes::new(&assets, platform, manifest));
+    // The consoles that hold painted copies of models.
+    let mut painted = Vec::new();
+    for (target, resolved) in made {
+        let meshes = meshes
+            .entry(Platform::of(target).key())
+            .or_insert_with(|| SourceMeshes::new(&assets, target, manifest.clone()))
+            .of(target);
         let req = Request {
             scene: products::scene_name(manifest, &file),
             target,
             lib,
             manifest,
-            meshes,
+            meshes: &meshes,
             stages: Stages::ALL,
             cancel: None,
         };
-        for p in products::generate(&resolved, &req).problems {
+        let made = products::generate(&resolved, &req);
+        if made.models.iter().any(|m| m.kind == products::Kind::Paint) {
+            painted.push(target);
+        }
+        let refused = made.problems.into_iter().map(|p| (Level::Error, p));
+        let warned = made.warnings.into_iter().map(|p| (Level::Warning, p));
+        for (level, p) in refused.chain(warned) {
             if said.insert((p.owner.clone(), p.message.clone())) {
-                let at = (!p.owner.is_empty()).then_some(&p.owner[..]);
-                found.error(at, format!("[{}] {}", target.key(), p.message));
+                let at = (!p.owner.is_empty()).then(|| p.owner.clone());
+                found.say(level, at, format!("[{}] {}", target.key(), p.message));
             }
+        }
+    }
+    // A copy per painted instance is RAM (issue #372): past the tier's
+    // budget the scene fails here, as it would at load.
+    let groups = crate::groups::scene_groups(found.scene);
+    let groups: Vec<&str> = groups.iter().map(String::as_str).collect();
+    for target in painted {
+        let platform = Platform::of(target);
+        // (A scene that does not bake is said by what refuses it.)
+        let Ok((plan, _)) = crate::memory::plan_of_the_rest(&assets, platform, target.hw_tier())
+        else {
+            continue;
+        };
+        if let Err(why) = plan.check(&groups) {
+            found.error(
+                None,
+                format!("[{}] with its painted copies: {why}", target.key()),
+            );
         }
     }
 }

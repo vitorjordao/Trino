@@ -190,6 +190,11 @@ impl LayerUniform {
                 u.b[i] = [l.blend.sharpness(), 0.0, 0.0, 0.0];
             }
         }
+        if let Some(l) = layers.fourth.filter(|l| loaded(l.sprite)) {
+            let (c, s) = l.rotation();
+            u.liquid[2] = [l.scale(), c, s, l.blend.code() as f32];
+            u.liquid[3] = [l.blend.sharpness(), 0.0, 0.0, 0.0];
+        }
         u
     }
 
@@ -203,20 +208,28 @@ impl LayerUniform {
     pub(super) fn scrolled(mut self, repeats: [i64; 2]) -> LayerUniform {
         // In f64, by the very factors the shader multiplies by: good to a
         // millionth of a repeat after days at the fastest scroll.
-        let shift = |scale: f32, cos: f32, sin: f32| -> [f32; 2] {
-            let [u, v] = repeats.map(|n| n as f64 * scale as f64);
-            let (c, s) = (cos as f64, sin as f64);
-            [c * u - s * v, s * u + c * v].map(|x| (x - x.floor()) as f32)
-        };
+        let shift = |scale, cos, sin| slot_shift(repeats, scale, cos, sin);
         for (a, b) in self.a.iter().zip(&mut self.b) {
             [b[1], b[2]] = shift(a[0], a[1], a[2]);
         }
+        let fourth = self.liquid[2];
+        let moved = shift(fourth[0], fourth[1], fourth[2]);
+        [self.liquid[3][1], self.liquid[3][2]] = moved;
         let [c, s] = UNTILE_COS_SIN;
         let (mask, base) = (
             shift(self.head[1], 1.0, 0.0),
             shift(trino_core::layers::UNTILE_SCALE, c, s),
         );
         self.shift = [mask[0], mask[1], base[0], base[1]];
+        self
+    }
+
+    /// With the frame's waterline at height `line` (the surface shader reads
+    /// it from a liquid's rows, which layers leave empty).
+    pub(super) fn tide(mut self, line: Option<f32>) -> LayerUniform {
+        if let Some(y) = line {
+            self.liquid[0] = [y, 1.0, 0.0, 0.0];
+        }
         self
     }
 
@@ -233,6 +246,14 @@ impl LayerUniform {
     }
 }
 
+/// What the dropped whole `repeats` of a scrolling draw add to the UVs of a
+/// picture at `scale`, turned by `cos` and `sin`.
+pub(super) fn slot_shift(repeats: [i64; 2], scale: f32, cos: f32, sin: f32) -> [f32; 2] {
+    let [u, v] = repeats.map(|n| n as f64 * scale as f64);
+    let (c, s) = (cos as f64, sin as f64);
+    [c * u - s * v, s * u + c * v].map(|x| (x - x.floor()) as f32)
+}
+
 /// The whole repeats scrolling draws with layers have moved by this frame
 /// ([`LayerUniform::scrolled`]): a `batch::TexKey` holds a slot (index + 1)
 /// here. A slot no draw of this frame took serves the next that needs one,
@@ -243,6 +264,8 @@ pub(super) struct LayerPhases(Vec<Phase>);
 struct Phase {
     layers: u16,
     repeats: [i64; 2],
+    /// The waterline of a draw of layers that wet, in bits.
+    line: Option<u32>,
     used: bool,
 }
 
@@ -264,6 +287,23 @@ impl LayerPhases {
             return 0;
         }
         self.take(layers, repeats)
+    }
+
+    /// [`slot`](Self::slot) of a draw of layers that wet, the water at
+    /// height `line`.
+    pub(super) fn tide(&mut self, params: &trino_core::ModelParams, time: f32, line: f32) -> u16 {
+        let repeats = if params.uv_scroll.is_none() {
+            [0, 0]
+        } else {
+            params.uv_scroll.repeats(time)
+        };
+        self.take_at(params.layers.0, repeats, Some(line.to_bits()))
+    }
+
+    /// The waterline of a slot.
+    pub(super) fn line(&self, slot: u16) -> Option<f32> {
+        let phase = (slot as usize).checked_sub(1).and_then(|i| self.0.get(i));
+        phase.and_then(|p| p.line).map(f32::from_bits)
     }
 
     /// The slot of a draw of `liquid` at `time`, its tones meeting in
@@ -300,9 +340,13 @@ impl LayerPhases {
     }
 
     fn take(&mut self, layers: u16, repeats: [i64; 2]) -> u16 {
+        self.take_at(layers, repeats, None)
+    }
+
+    fn take_at(&mut self, layers: u16, repeats: [i64; 2], line: Option<u32>) -> u16 {
         // The one that has it, else a free one of the same layers (its bind
         // groups are theirs), else a new one.
-        let same = |p: &Phase| p.layers == layers && p.repeats == repeats;
+        let same = |p: &Phase| p.layers == layers && p.repeats == repeats && p.line == line;
         let at = match self.0.iter().position(same) {
             Some(i) => i,
             None => {
@@ -316,6 +360,7 @@ impl LayerPhases {
         let phase = Phase {
             layers,
             repeats,
+            line,
             used: true,
         };
         match self.0.get_mut(at) {

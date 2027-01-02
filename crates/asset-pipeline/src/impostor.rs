@@ -17,10 +17,12 @@
 //! ```
 //!
 //! A model is drawn under the textures baked into it (its own and its
-//! submeshes'), their holes cut out (issue #376).
+//! submeshes'), their holes cut out (issue #376), or under the materials the
+//! settings name (`material`, `materials`), as a scene's entity would wear
+//! them: texture, tint, shading, glow and sides.
 //!
-//! Each `TIMP` records a hash of the model and of those textures, so
-//! [`check`] spots an impostor that an edit of either made stale.
+//! Each `TIMP` records a hash of the model, of those textures and of what the
+//! materials say, so [`check`] spots an impostor that an edit made stale.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -71,6 +73,13 @@ pub struct ImpostorDef {
     pub clip: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub time: f32,
+    /// The material the model is drawn with (`materials/oak`), as an
+    /// entity's `material`: its texture takes the place of the baked ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// One per submesh, in order, `""` for the one above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<String>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -108,6 +117,8 @@ impl ImpostorDef {
             light: None,
             clip: None,
             time: 0.0,
+            material: None,
+            materials: Vec::new(),
         }
     }
 
@@ -243,9 +254,58 @@ pub fn model_hash(tmdl: &[u8]) -> u32 {
     h
 }
 
-/// The textures a model is baked with, for [`render_with`].
+/// The textures a model is baked with, and what its materials say, for
+/// [`render_with`].
 #[derive(Clone, Debug, Default)]
-pub struct Textures(BTreeMap<u32, Vec<Level>>);
+pub struct Textures {
+    of: BTreeMap<u32, Vec<Level>>,
+    worn: Worn,
+}
+
+/// What the materials of the settings draw a model with.
+#[derive(Clone, Debug, Default)]
+struct Worn {
+    /// `material`.
+    whole: Option<ModelParams>,
+    /// `materials`, by submesh.
+    parts: Vec<Option<ModelParams>>,
+}
+
+impl Worn {
+    /// The materials `def` names, read from `assets/materials`.
+    fn load(def: &ImpostorDef, assets_root: &Path) -> Result<Worn, String> {
+        let read = |path: &str| -> Result<Option<ModelParams>, String> {
+            if path.is_empty() {
+                return Ok(None);
+            }
+            let file = assets_root.join(format!("{path}.material.ron"));
+            let material = trino_scene::MaterialDef::load(&file)
+                .map_err(|e| format!("material `{path}`: {e}"))?;
+            Ok(Some(material.params(None)))
+        };
+        Ok(Worn {
+            whole: read(def.material.as_deref().unwrap_or(""))?,
+            parts: (def.materials.iter())
+                .map(|p| read(p))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// What submesh `i` is drawn with.
+    fn part(&self, i: usize) -> ModelParams {
+        let own = self.parts.get(i).copied().flatten();
+        own.or(self.whole).unwrap_or(ModelParams::DEFAULT)
+    }
+
+    /// Every material with the slot it is in: 0 the whole model's, `i + 1`
+    /// submesh `i`'s.
+    fn slots(&self) -> impl Iterator<Item = (u32, &ModelParams)> {
+        let parts = (1..)
+            .zip(&self.parts)
+            .filter_map(|(slot, p)| p.as_ref().map(|p| (slot, p)));
+        self.whole.iter().map(|p| (0, p)).chain(parts)
+    }
+}
 
 /// A texture at one of its sizes.
 #[derive(Clone, Debug)]
@@ -278,23 +338,45 @@ impl Textures {
             trino_core::mip::downsample_rgba8(&l.rgba, l.w, l.h, &mut half);
             levels.push(Level { w, h, rgba: half });
         }
-        self.0.insert(id.0, levels);
+        self.of.insert(id.0, levels);
     }
 
     /// The textures `mesh` is baked with, from `manifest`'s sprites as
-    /// `platform` has them.
-    fn of(
+    /// `platform` has them, under the materials `def` names.
+    fn load(
         mesh: &Mesh,
+        def: &ImpostorDef,
         manifest: &crate::Manifest,
         assets_root: &Path,
         platform: Platform,
     ) -> Result<Textures, String> {
-        let mut out = Textures::default();
+        let mut out = Textures {
+            worn: Worn::load(def, assets_root)?,
+            ..Textures::default()
+        };
+        let declared: Vec<SpriteId> = (manifest.sprites.keys())
+            .map(|name| SpriteId::from_path(&format!("sprites/{name}")))
+            .collect();
+        for (slot, p) in out.worn.slots() {
+            if p.texture.is_some_and(|id| !declared.contains(&id)) {
+                let path = match slot.checked_sub(1) {
+                    Some(i) => def.materials.get(i as usize),
+                    None => def.material.as_ref(),
+                };
+                return Err(format!(
+                    "material `{}`: its texture is in no [sprites.*] of the manifest",
+                    path.map_or("", String::as_str)
+                ));
+            }
+        }
         if !mesh.has_uvs() {
             return Ok(out);
         }
         let of_parts = (0..mesh.submesh_count()).filter_map(|i| mesh.submesh(i)?.texture);
-        let used: Vec<SpriteId> = mesh.default_texture().into_iter().chain(of_parts).collect();
+        let used: Vec<SpriteId> = (mesh.default_texture().into_iter())
+            .chain(of_parts)
+            .chain(out.worn.slots().filter_map(|(_, p)| p.texture))
+            .collect();
         for (name, decl) in &manifest.sprites {
             let id = SpriteId::from_path(&format!("sprites/{name}"));
             if used.contains(&id) {
@@ -309,7 +391,7 @@ impl Textures {
     /// `id` at the size whose texels are nearest to a sample each, where
     /// `texels` of the full size fall on one sample.
     fn level(&self, id: Option<SpriteId>, mut texels: f32) -> Option<&Level> {
-        let levels = self.0.get(&id?.0)?;
+        let levels = self.of.get(&id?.0)?;
         let mut k = 0;
         while texels > 2.0 && k + 1 < levels.len() {
             texels *= 0.25;
@@ -322,10 +404,21 @@ impl Textures {
     /// for one without any.
     fn hash(&self, tmdl: &[u8]) -> u32 {
         let mut h = model_hash(tmdl);
-        for levels in self.0.values() {
-            for b in &levels[0].rgba {
-                h = (h ^ u32::from(*b)).wrapping_mul(0x0100_0193);
-            }
+        let mut add = |b: u8| h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        for levels in self.of.values() {
+            levels[0].rgba.iter().for_each(|b| add(*b));
+        }
+        // Each one's slot goes first: a material moved to another submesh, or
+        // off the whole model onto one, is a change. (An impostor without
+        // materials keeps its hash.)
+        for (slot, p) in self.worn.slots() {
+            let (t, e) = (p.tint, p.emissive);
+            slot.to_le_bytes()
+                .into_iter()
+                .chain([t.r, t.g, t.b, t.a, e.r, e.g, e.b, p.shading as u8])
+                .chain([u8::from(p.double_sided)])
+                .chain(p.texture.map_or(0, |id| id.0).to_le_bytes())
+                .for_each(&mut add);
         }
         h
     }
@@ -405,13 +498,10 @@ pub fn render_with(
     let dist = half / (fov * 0.5).tan();
     let pitch = def.pitch.to_radians();
     let light = def.core_light();
-    let params = ModelParams {
-        anim: def
-            .clip
-            .as_ref()
-            .map(|c| AnimRef::new(ClipId::from_name(c), def.time)),
-        ..ModelParams::DEFAULT
-    };
+    let anim = def
+        .clip
+        .as_ref()
+        .map(|c| AnimRef::new(ClipId::from_name(c), def.time));
     let n = t * SS;
     let screen = Vec2::new(n as f32, n as f32);
     let mut color = vec![[0u8; 4]; (n * n) as usize];
@@ -441,6 +531,10 @@ pub fn render_with(
             let mesh = Mesh::from_tmdl(tmdl)
                 .map_err(|e| format!("model: {e:?}"))?
                 .with_submesh(sel);
+            let params = ModelParams {
+                anim,
+                ..textures.worn.part(part)
+            };
             let texture = mesh.texture_for(&params);
             tessellate(
                 &mesh,
@@ -768,13 +862,14 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The model's TMDL as `platform` bakes it (its override master if any), and
-/// the textures it is baked with.
+/// The TMDL of `def`'s model as `platform` bakes it (its override master if
+/// any), and what it is drawn with.
 fn model_of(
     assets_root: &Path,
-    model: &str,
+    def: &ImpostorDef,
     platform: Platform,
 ) -> Result<(Vec<u8>, Textures), String> {
+    let model = def.model.as_str();
     let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
     let name = model.strip_prefix("models/").unwrap_or(model);
     let decl = manifest
@@ -782,9 +877,18 @@ fn model_of(
         .get(name)
         .ok_or_else(|| format!("model `{model}` is not in the manifest"))?;
     let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-    let tmdl = crate::bake_model(&source, &decl.options_for(platform, name))?;
+    let mut opts = decl.options_for(platform, name);
+    // The software renderer that draws the atlases has no surface shader:
+    // both platforms' pictures take the console's mean colors (issue #367).
+    opts.palette = manifest.palette_bake(
+        assets_root,
+        Platform::N64,
+        decl,
+        &crate::palette::PaletteMemo::default(),
+    )?;
+    let tmdl = crate::bake_model(&source, &opts)?;
     let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("model `{model}`: {e:?}"))?;
-    let textures = Textures::of(&mesh, &manifest, assets_root, platform)?;
+    let textures = Textures::load(&mesh, def, &manifest, assets_root, platform)?;
     Ok((tmdl, textures))
 }
 
@@ -800,8 +904,8 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
     }
     let def = load_def(assets_root, name)?;
     let sprite = SpriteId::from_path(&sprite_logical(name));
-    let (pc_tmdl, pc_textures) = model_of(assets_root, &def.model, Platform::Pc)?;
-    let (n64_tmdl, n64_textures) = model_of(assets_root, &def.model, Platform::N64)?;
+    let (pc_tmdl, pc_textures) = model_of(assets_root, &def, Platform::Pc)?;
+    let (n64_tmdl, n64_textures) = model_of(assets_root, &def, Platform::N64)?;
     let pc = render_with(&pc_tmdl, &pc_textures, &def, def.tile, sprite)?;
     let n64_t = def
         .n64_tile
@@ -873,7 +977,7 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
 pub fn check(assets_root: &Path, name: &str) -> Result<(), String> {
     let def = load_def(assets_root, name)?;
     for platform in [Platform::Pc, Platform::N64] {
-        let (tmdl, textures) = model_of(assets_root, &def.model, platform)?;
+        let (tmdl, textures) = model_of(assets_root, &def, platform)?;
         let file = format!("impostors/{name}.timp");
         let path = crate::resolve_source(assets_root, platform, &file).map_err(|_| {
             format!("impostor `{name}` is not baked: cargo xtask impostor bake {name}")

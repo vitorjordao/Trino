@@ -884,6 +884,11 @@ impl ShowcaseGame {
 
     /// The camera of the current preset ([`panel::Look::camera`]): the
     /// orbit behind the hero, a steep one, or the scene's own camera.
+    /// The seconds played, which water, clips and plants move by.
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
     /// The picture the game lays out for.
     pub fn screen(&self) -> Vec2 {
         self.screen
@@ -1616,6 +1621,17 @@ impl ShowcaseGame {
                     self.draw_entity(r, id, e, camera.eye);
                 }
             }
+        }
+        // The plants of the baked scene the editor plays (issue #374): the
+        // exported code of the game's own has none.
+        #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+        if let Some((scene, blobs)) = &self.follow.plants {
+            let view = trino_core::foliage::FoliageView::new(camera.eye);
+            r.set_wind(self.time, scene.wind().as_ref());
+            scene.draw_plants(r, &view, u64::MAX, |id| {
+                let found = blobs.iter().flatten().find(|(b, _)| *b == id);
+                found.map(|(_, bytes)| *bytes)
+            });
         }
         self.sparks.draw(r);
         self.splash.draw(r);

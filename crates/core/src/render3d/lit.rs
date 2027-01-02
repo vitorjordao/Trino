@@ -33,12 +33,22 @@ pub struct SurfaceVert {
     /// The color lighting multiplies: vertex color × palette × tint (no
     /// light, emissive or fog).
     pub base: Color,
+    /// What of a parallax's depth the march draws here
+    /// ([`Mesh::march_weight`]): 255 all of it.
+    pub march: f32,
+    /// The texture coordinate of the marched surface under a decal
+    /// ([`Mesh::uv2`]): zero without one.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub under: Vec2,
 }
 
 const NO_SURFACE: SurfaceVert = SurfaceVert {
     pos: Vec3::ZERO,
     normal: Vec3::ZERO,
     base: Color::WHITE,
+    march: 255.0,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    under: Vec2::ZERO,
 };
 
 /// A clip vertex of this path: the original `(position, color, uv)` for
@@ -90,6 +100,9 @@ impl Vert for SurfVert {
             pos: a.pos + (b.pos - a.pos) * t,
             normal: a.normal + (b.normal - a.normal) * t,
             base: lerp_color(a.base, b.base, t),
+            march: a.march + (b.march - a.march) * t,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            under: a.under + (b.under - a.under) * t,
         }
     }
     #[inline(always)]
@@ -99,6 +112,20 @@ impl Vert for SurfVert {
     #[inline(always)]
     fn faceted(x: SurfaceVert, n: Vec3) -> SurfaceVert {
         SurfaceVert { normal: n, ..x }
+    }
+}
+
+/// [`SurfaceVert::march`] of vertex `i`: nothing marches on a console.
+#[inline(always)]
+fn march_of(mesh: &Mesh, i: usize) -> f32 {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    {
+        f32::from(mesh.march_weight(i))
+    }
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    {
+        let _ = (mesh, i);
+        255.0
     }
 }
 
@@ -1392,6 +1419,9 @@ fn joints<
                 pos: wp,
                 normal: n,
                 base: ls.albedo(mesh, i),
+                march: march_of(mesh, i),
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                under: mesh.uv2(i).unwrap_or(Vec2::ZERO),
             });
             tag[slot] = i as u32;
             cache_pos[slot] = p;
@@ -1464,6 +1494,9 @@ fn joints<
                     _ => world_normal(),
                 },
                 base: ls.albedo(mesh, i),
+                march: march_of(mesh, i),
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                under: mesh.uv2(i).unwrap_or(Vec2::ZERO),
             }
         });
         tag[slot] = i as u32;

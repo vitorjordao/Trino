@@ -20,6 +20,7 @@ mod deck;
 mod emulators;
 mod face;
 mod fbgolden;
+mod foliage;
 mod font_assets;
 mod fuzz;
 mod hardware;
@@ -40,6 +41,8 @@ mod n64;
 mod net;
 mod old_street;
 mod package;
+mod paint;
+mod palette;
 mod particles;
 mod pc_goldens;
 mod perf;
@@ -114,7 +117,7 @@ commands:
                        debug log here; --no-build deploys target/'s file,
                        --selftest the self-test build; `run --target n64`
                        also works (docs/HARDWARE.md)
-  headless run [--game castle64|showcase|solid-eleven] [--replay x.trec]
+  headless run [--game castle64|showcase|solid-eleven|old-street] [--replay x.trec]
                [--frames N] [--sim p] [--fps N] [--video out.gif|dir|out.mp4]
                [--audio out.wav] [--shot out.png] [--json]
                        the game on the PC without a window or display,
@@ -319,6 +322,11 @@ commands:
   impostor bake <name>.. | --all
                        pre-render a model from N yaws into a billboard atlas
                        (PC/3DS RGBA + N64 CI4 within TMEM) + its TIMP table
+  foliage paint|take|info <scene.ron> [entity] [--at \"x,z; x,z\"] [--value V] [--radius R] [--json]
+                       paint a lawn's density, take single plants out
+  foliage check [file.foliage.ron ..] [--json]
+                       scatter rules (assets/foliage/): parse, ranges and the
+                       models the manifest declares
   particles new <name> --sprite sprites/x | check
   particles inspect <name> [--seconds S] [--seed N] [--json]
                        particle effects as text: validate, and simulate each
@@ -331,6 +339,8 @@ commands:
                        the values that changed, as a Markdown table for a PR
   impostor check [name..] | list [--json]
                        spot missing or stale impostors (model changed)
+  palette list|check [--json]                surface palettes of the project (issue #367)
+  palette inspect <surfaces/x> [--platform pc|web] [--json]
   texture inspect <sprites/x|fonts/x> [--platform pc|n64|3ds] [--json]
                        format and why (auto's candidates), bytes, PSNR vs the
                        master and TMEM / 3DS texture-memory share per platform
@@ -376,6 +386,8 @@ commands:
   art status|check|review|approve|reopen <name> [part] [--json]
                        model art plans under art/<name>/plan.ron: status,
                        gates, review notes and human approvals (issue #389)
+  paint fill <scene> <entity> --channel c --value v [--where w] [--json]   # an instance's masks (dirt, occlusion, wet, entry)
+  paint info|transfer <scene> [entity] [--json]   # what is painted; carry paint to a changed model
   face check [name..] [--platform p] [--dir <project>] [--json]
                        validate assets/art/<name>.face.ron: joints, sprites,
                        required names, clip events and N64 cell TMEM
@@ -813,6 +825,10 @@ fn main() -> ExitCode {
             // (the engine's own when no project is selected).
             scene::run(&project.root, &rest)
         }
+        (Some("palette"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            palette::run(&project.root, &rest)
+        }
         (Some("kit"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
             // `--out` was taken with the Web's options above (`kit stress`).
@@ -851,6 +867,14 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             anim::run(&project.root, &rest)
+        }
+        (Some("paint"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            paint::run(&project.root, &rest)
+        }
+        (Some("foliage"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            foliage::run(&project.root, &rest)
         }
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use super::sway::{self, Sway};
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
@@ -69,7 +70,7 @@ impl JobKind {
 }
 
 /// One recorded CPU draw.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CpuJob {
     pub kind: JobKind,
     pub model: u32,
@@ -88,6 +89,8 @@ pub struct CpuJob {
     pub whole: bool,
     /// The swell a liquid's vertices ride.
     pub swell: Option<trino_core::water::WaveSet>,
+    /// The wind that moves its vertices.
+    pub sway: Option<Sway>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
     /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
@@ -96,6 +99,16 @@ pub struct CpuJob {
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
     /// change of detail (ADR 0132).
     pub cutoff: Option<Cut>,
+    /// A palette draw (`palette.rs`), and its tint set: the mesh is drawn
+    /// one vertex per corner, its weights come out in [`ChunkOut::paint`]
+    /// and its surfaces in the triangles' gloss.
+    pub palette: Option<u8>,
+    /// A painted instance's vertex colors, in place of the mesh's
+    /// (issue #372).
+    pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
+    /// Its surfaces, for a palette job: the corners take them in place of the
+    /// mesh's.
+    pub surfaces: Option<std::sync::Arc<[[u8; 4]]>>,
     /// A debug view is on, and asks for the surfaces too ([`ChunkOut::view`]).
     pub view: Option<ViewNote>,
 }
@@ -134,6 +147,10 @@ pub struct Scratch {
     lifted: Vec<[u8; 12]>,
     /// A stretched or mirrored job's vertices, in the world.
     placed: Placed,
+    /// A palette job's mesh, a vertex per corner.
+    corners: super::palette::Corners,
+    /// Its triangles' flat numbers.
+    flats: Vec<u32>,
     /// Its pose.
     skin: Box<[Mat34; trino_core::POSE_JOINTS]>,
 }
@@ -147,6 +164,8 @@ impl Scratch {
             white: Vec::new(),
             lifted: Vec::new(),
             placed: Placed::default(),
+            corners: Default::default(),
+            flats: Vec::new(),
             skin: Box::new([Mat34::IDENTITY; trino_core::POSE_JOINTS]),
         }
     }
@@ -330,6 +349,10 @@ fn run_job(
         return TnlStats::default();
     };
     let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = match &job.mask {
+        Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+        None => mesh,
+    };
     let mesh = poses.attach(mesh, job.model, job.params.anim);
     if let JobKind::HullOutline { outline, linear } = job.kind {
         let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
@@ -349,13 +372,16 @@ fn run_job(
         }
         return stats;
     }
-    // Stretched or mirrored: from here on a still mesh in the world.
-    let mut job = *job;
+    // Stretched or mirrored: from here on a still mesh in the world. (What
+    // sways keeps the root its own matrix gives it.)
+    let root = sway::root_of(&job.matrix);
+    let mut job = job.clone();
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
     let behind = job.back_faces && !job.params.double_sided;
-    let mesh = if !shape.plain() {
+    // (A palette's corners lose the skeleton: pose them into the world.)
+    let mesh = if !shape.plain() || (job.palette.is_some() && mesh.joint_count() > 0) {
         let placed = scratch
             .placed
             .mesh(mesh, &job.matrix, joints, shape, behind);
@@ -367,9 +393,22 @@ fn run_job(
         mesh
     };
     let job = &job;
-    let mesh = match &job.swell {
-        Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
-        None => mesh,
+    // (A liquid never sways, so one buffer does for both.)
+    let mesh = match (&job.swell, &job.sway) {
+        (Some(waves), _) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
+        (None, Some(sway)) => sway.mesh(mesh, &job.matrix, root, &mut scratch.lifted),
+        (None, None) => mesh,
+    };
+    // (A mesh past the corner limit keeps its vertex colors.)
+    let mut tint_set = None;
+    let mesh = match job.palette {
+        Some(set)
+            if super::palette::corners(&mesh, job.surfaces.as_deref(), &mut scratch.corners) =>
+        {
+            tint_set = Some(set);
+            Mesh::from_tmdl(&scratch.corners.blob).expect("just written")
+        }
+        _ => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];
     // A multiply draw fades to white in the fog, by its alpha (the linear
@@ -385,6 +424,42 @@ fn run_job(
     // (the alpha does, and it is kept), so the two passes give the same
     // triangles; `tessellate_with` and `tessellate_surface` do too.
     let mut params = job.params;
+    if tint_set.is_some() {
+        out.paint.resize(first, NO_PAINT);
+        scratch.flats.clear();
+        let white = ModelParams {
+            tint: Color::rgba(255, 255, 255, params.tint.a),
+            palette: None,
+            ..params
+        };
+        let super::palette::Corners {
+            weights, entries, ..
+        } = &scratch.corners;
+        let paint = &mut out.paint;
+        tessellate_surface(
+            ctx,
+            &mut scratch.surf,
+            &mesh.with_colors(weights).unwrap_or(mesh),
+            &job.matrix,
+            &white,
+            &mut |_, v| paint.push(v.map(|v| [v.base.r, v.base.g, v.base.b, 0])),
+        );
+        let (mut at, flats) = (first, &mut scratch.flats);
+        tessellate_surface(
+            ctx,
+            &mut scratch.surf,
+            &mesh.with_colors(entries).unwrap_or(mesh),
+            &job.matrix,
+            &white,
+            &mut |_, v| {
+                for (paint, v) in paint[at].iter_mut().zip(v) {
+                    paint[3] = v.base.r;
+                }
+                flats.push(u32::from(v[0].base.g) | u32::from(v[0].base.b) << 8);
+                at += 1;
+            },
+        );
+    }
     let unpainted = mesh;
     let mesh = if job.painted {
         params.palette = None;
@@ -525,6 +600,7 @@ fn run_job(
                 water: false,
                 toon: toon_emissive,
                 linear,
+                palette: false,
             };
             tessellate_surface(
                 ctx,
@@ -549,6 +625,7 @@ fn run_job(
                 water: true,
                 toon: None,
                 linear: None,
+                palette: false,
             };
             if per_pixel {
                 tessellate_surface(
@@ -572,6 +649,16 @@ fn run_job(
         }
         JobKind::Ready(_) | JobKind::HullOutline { .. } => unreachable!(),
     };
+    if let Some(set) = tint_set {
+        let set = u32::from(set) << 12;
+        for (s, flat) in out.surf[first..].iter_mut().zip(&scratch.flats) {
+            if let Some(s) = s {
+                // (`pal_flat`: the strip's bit 14 goes to 23.)
+                s.gloss = ((flat & 4095) | ((flat >> 14) & 1) << 23 | set) as f32;
+                s.palette = true;
+            }
+        }
+    }
     if toon {
         let fog = ctx.light().fog;
         let base_fog = !linear && fog.enabled();
@@ -646,6 +733,16 @@ fn run_job(
             let paint = out.paint.iter().skip(first);
             for (t, paint) in out.view[traced_from..].iter_mut().zip(paint) {
                 t.painted(paint);
+            }
+        }
+        if let Some(set) = tint_set {
+            // A palette's weights and number, which its view reads the
+            // surfaces with.
+            let set = u32::from(set) << 12;
+            let paint = out.paint.iter().skip(first).zip(&scratch.flats);
+            for (t, (paint, flat)) in out.view[traced_from..].iter_mut().zip(paint) {
+                t.raw = *paint;
+                t.flat = (flat & 4095) | ((flat >> 14) & 1) << 23 | set;
             }
         }
         debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");
@@ -1011,9 +1108,13 @@ mod tests {
                     painted: false,
                     whole: false,
                     swell: None,
+                    sway: None,
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    palette: None,
+                    mask: None,
+                    surfaces: None,
                     view: None,
                 }
             })
@@ -1059,9 +1160,13 @@ mod tests {
             painted: false,
             whole: false,
             swell: None,
+            sway: None,
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            palette: None,
+            mask: None,
+            surfaces: None,
             view: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

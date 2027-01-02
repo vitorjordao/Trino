@@ -4,6 +4,7 @@
 //! reads the files; they are written by hand or by an agent and reload live.
 //! The bake and `story check` run on threads ([`Later`]).
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -152,8 +153,9 @@ pub struct StoryView {
     /// Counts the changes on disk.
     rev: u64,
     pub loaded: Option<Loaded>,
-    /// Why the story does not bake.
-    pub error: Option<String>,
+    /// Why the story does not bake ([`StoryView::error`]), and which story
+    /// and platform that was.
+    failed: Option<(u64, String)>,
     /// What the bake in `loaded` or `error` was of.
     baked_for: Option<Content>,
     baking: Later<Result<Loaded, String>>,
@@ -178,7 +180,7 @@ impl StoryView {
             reduce_motion: false,
             rev: 0,
             loaded: None,
-            error: None,
+            failed: None,
             baked_for: None,
             baking: Later::default(),
             preview: None,
@@ -197,6 +199,7 @@ impl StoryView {
             // The open story is gone: its picture and check go with it.
             self.loaded = None;
             self.checked = None;
+            self.failed = None;
         }
         self.file = found.unwrap_or(0);
         self.rev += 1;
@@ -209,10 +212,30 @@ impl StoryView {
         })
     }
 
+    /// The open story by its file, not its place in the list, which another
+    /// story's arrival or removal moves.
+    fn open_story(&self) -> u64 {
+        let mut h = std::hash::DefaultHasher::new();
+        self.files.get(self.file).hash(&mut h);
+        h.finish()
+    }
+
+    /// The open story on the platform chosen.
+    fn shown(&self) -> u64 {
+        self.open_story() << 8 | self.platform as u64
+    }
+
     /// What `loaded` holds, if it is the story and platform chosen.
     fn chosen(&self) -> Option<&Loaded> {
-        let shown = (self.file as u64) << 8 | self.platform as u64;
+        let shown = self.shown();
         self.loaded.as_ref().filter(|l| l.key.1 == shown)
+    }
+
+    /// Why the story and platform chosen do not bake.
+    pub fn error(&self) -> Option<&str> {
+        let shown = self.shown();
+        let failed = self.failed.as_ref().filter(|(of, _)| *of == shown);
+        failed.map(|(_, e)| e.as_str())
     }
 
     /// Whether the preview's picture is of the story and platform chosen.
@@ -222,7 +245,7 @@ impl StoryView {
 
     /// The check of the open story: after a switch, not the one before.
     pub fn report(&self) -> Option<&Checked> {
-        let open = self.checked_for.is_some_and(|k| k.1 == self.file as u64);
+        let open = self.checked_for.is_some_and(|k| k.1 == self.open_story());
         self.checked.as_ref().filter(|_| open)
     }
 
@@ -267,7 +290,7 @@ impl StoryView {
     /// The newest `story check` of the open story, made off the UI's thread:
     /// it measures textures.
     fn check(&mut self, ctx: &egui::Context, root: &Path, generation: u64) {
-        let key = (self.rev, self.file as u64, generation);
+        let key = (self.rev, self.open_story(), generation);
         let Some((root, file)) = self.paths(root) else {
             return;
         };
@@ -296,18 +319,15 @@ impl StoryView {
 
     /// Whether `checked` is behind what is on disk.
     pub fn checking(&self, generation: u64) -> bool {
-        !self.files.is_empty() && self.checked_for != Some((self.rev, self.file as u64, generation))
+        !self.files.is_empty()
+            && self.checked_for != Some((self.rev, self.open_story(), generation))
     }
 
     /// Bake and draw what the tab shows now.
     pub fn refresh(&mut self, ctx: &egui::Context, rs: &RenderState, root: &Path, generation: u64) {
         self.check(ctx, root, generation);
         let platform = self.platform;
-        let key = (
-            self.rev,
-            (self.file as u64) << 8 | self.platform as u64,
-            generation,
-        );
+        let key = (self.rev, self.shown(), generation);
         let Some((abs_root, file)) = self.paths(root) else {
             return;
         };
@@ -324,15 +344,15 @@ impl StoryView {
                         self.lang = l.langs.default_lang().unwrap_or_default().to_string();
                     }
                     self.loaded = Some(l);
-                    self.error = None;
+                    self.failed = None;
                 }
                 Err(e) => {
                     self.loaded = None;
-                    self.error = Some(e);
+                    self.failed = Some((of.1, e));
                 }
             }
         }
-        let shown = (self.file as u64) << 8 | self.platform as u64;
+        let shown = self.shown();
         let Some(l) = self.loaded.as_ref().filter(|l| l.key.1 == shown) else {
             return;
         };
@@ -410,19 +430,43 @@ impl StoryView {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_story_switched_to_shows_nothing_of_the_one_before() {
+    /// A view of `names`, the first one baked and checked.
+    fn baked(names: &[&str]) -> StoryView {
         let mut view = StoryView::load(Path::new("no-such-project"));
+        view.files = names.iter().map(PathBuf::from).collect();
         view.loaded = Some(Loaded {
-            key: (0, 0, 0),
+            key: (0, view.shown(), 0),
             def: StoryDef::from_ron("(panels: [])").unwrap(),
             bytes: Vec::new(),
             langs: Default::default(),
             pictures: Vec::new(),
         });
         view.checked = Some(Checked::default());
-        view.checked_for = Some((0, 0, 0));
+        view.checked_for = Some((0, view.open_story(), 0));
+        view
+    }
+
+    #[test]
+    fn a_story_switched_to_shows_nothing_of_the_one_before() {
+        let mut view = baked(&["b", "c"]);
+        view.failed = Some((view.shown(), "b does not bake".into()));
         assert!(view.pictured() && view.report().is_some());
+        assert_eq!(view.error(), Some("b does not bake"));
+        view.file = 1;
+        assert!(!view.pictured() && view.report().is_none());
+        assert_eq!(view.error(), None);
+    }
+
+    #[test]
+    fn a_result_stays_with_its_story_when_the_list_moves() {
+        let mut view = baked(&["b", "c"]);
+        // A story that sorts before it arrives: the picture stays.
+        view.files = ["a", "b", "c"].map(PathBuf::from).to_vec();
+        view.file = 1;
+        assert!(view.pictured() && view.report().is_some());
+        // It is deleted while its bake ran: what comes in is not the next
+        // story's, though that one now has its index.
+        view.files = ["a", "c"].map(PathBuf::from).to_vec();
         view.file = 1;
         assert!(!view.pictured() && view.report().is_none());
     }

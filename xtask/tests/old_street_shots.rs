@@ -33,7 +33,7 @@ use trino_core::{
     Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
-use trino_runner_pc::golden::Goldens;
+use trino_runner_pc::golden::{Goldens, Tolerance};
 use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
@@ -441,7 +441,13 @@ fn pictures() {
 #[test]
 fn the_street_matches_its_goldens() {
     let _turn = BAKE.lock().unwrap_or_else(|e| e.into_inner());
-    let goldens = Goldens::new(root(), "pc");
+    // Over `Tolerance::DRIVERS`: the lavapipe of Ubuntu 24.04 filters this much
+    // fine stone 1.22 of 255 off RADV, with 0.11% of pixels far. Grass drawn
+    // elsewhere, the smallest change made to the street, was 1.0% far.
+    let goldens = Goldens::new(root(), "pc").tolerance(Tolerance {
+        mean: 1.5,
+        far: 0.002,
+    });
     let mut failures = Vec::new();
     for look in &LOOKS {
         let Some(mut street) = Street::open(look, Some((640, 360))) else {

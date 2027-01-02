@@ -168,6 +168,9 @@ fn a_grouped_scenes_plants_are_the_groups_blobs() {
     let mut platform = PcPlatform::new(&SimProfile::Native.caps());
     upload_assets(&out, &mut r, &mut audio, &mut platform, None).unwrap();
     let mut loader = GroupLoader::new(&out, &r, &mut platform);
+    // Wait for the loading thread: with a frame's budget the pumps below can
+    // all run before it has read anything.
+    loader.set_budget(std::time::Duration::MAX);
     let level = GroupId::from_name("level");
     platform.load_group(level);
     for _ in 0..200 {

@@ -411,53 +411,71 @@ fn off(px: &[u8], x: u32, y: u32, want: [f32; 3]) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// On a leaning wall, a slot seen from three sides blends the planes by the
+/// normal, and one seen from above reads the world's x and z: the value of
+/// each pixel, on both T&L paths and tiers.
 #[test]
-fn a_triplanar_slot_blends_the_planes_by_the_normal() {
+fn a_projected_slot_reads_the_worlds_planes_by_the_normal() {
     let _gpu = gpu();
     let Some(mut r) = renderer() else {
         return;
     };
     r.upload_mesh(TILTED, tilted());
-    let slot = SurfaceLayer::new(PICTURE, 1.0, LayerBlend::Multiply).triplanar(2.0);
-    let set = SurfaceLayers::painted().with(0, slot);
+    let layer = SurfaceLayer::new(PICTURE, 1.0, LayerBlend::Multiply);
     let picture = Picture {
         side: SIDE,
         rgba: picture(),
     };
     let n = leaning();
     let white = Texel::new(1.0, 1.0, 1.0, 1.0);
-    let color = |world: Vec3| {
-        let mut t = [0.0; 3];
-        for (uv, w) in slot.samples(Vec2::new(0.0, 0.0), world, n) {
-            assert!(w > 0.08, "all three planes weigh: {w}");
-            let got = picture.at(uv);
-            t = core::array::from_fn(|k| t[k] + got[k] * w);
-        }
-        let t = Texel::new(t[0], t[1], t[2], 1.0);
-        let none = [0.0; 4];
-        layers::shade4(
-            &set,
-            white,
-            white,
-            white,
-            none.map(|_| 1.0),
-            [t, white, white, white],
-        )
-        .rgb
-    };
-    for (name, lit, linear) in tiers(EVEN) {
-        for hw in [true, false] {
-            r.set_hw_tnl(hw);
-            let got = lit_frame(&mut r, TILTED, &set, None, EVEN, linear.as_ref());
-            let mut worst = 0.0f32;
-            for y in (60..126).step_by(3) {
-                for x in (100..180).step_by(3) {
-                    let world = on_plane(x, y, n);
-                    let want = lit.pixel(world, n, color(world), 0.0);
-                    worst = worst.max(off(&got, x, y, want));
+    for (projection, slot, shot) in [
+        (
+            "triplanar",
+            layer.triplanar(2.0),
+            "layers2_triplanar_tilted",
+        ),
+        ("world", layer.world(2.0), "layers2_world_tilted"),
+    ] {
+        let set = SurfaceLayers::painted().with(0, slot);
+        let color = |world: Vec3| {
+            let mut t = [0.0; 3];
+            let mut planes = 0;
+            for (uv, w) in slot.samples(Vec2::new(0.0, 0.0), world, n) {
+                planes += usize::from(w > 0.08);
+                let got = picture.at(uv);
+                t = core::array::from_fn(|k| t[k] + got[k] * w);
+            }
+            // (All three planes weigh on this wall.)
+            assert_eq!(planes, if projection == "world" { 1 } else { 3 });
+            let t = Texel::new(t[0], t[1], t[2], 1.0);
+            let none = [0.0; 4];
+            layers::shade4(
+                &set,
+                white,
+                white,
+                white,
+                none.map(|_| 1.0),
+                [t, white, white, white],
+            )
+            .rgb
+        };
+        for (name, lit, linear) in tiers(EVEN) {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let got = lit_frame(&mut r, TILTED, &set, None, EVEN, linear.as_ref());
+                let mut worst = 0.0f32;
+                for y in (60..126).step_by(3) {
+                    for x in (100..180).step_by(3) {
+                        let world = on_plane(x, y, n);
+                        let want = lit.pixel(world, n, color(world), 0.0);
+                        worst = worst.max(off(&got, x, y, want));
+                    }
+                }
+                assert!(worst <= 2.0, "{projection}, {name}, hw {hw}: {worst} off");
+                if linear.is_none() && hw {
+                    golden(&got, shot);
                 }
             }
-            assert!(worst <= 2.0, "{name}, hw {hw}: {worst} off");
         }
     }
 }

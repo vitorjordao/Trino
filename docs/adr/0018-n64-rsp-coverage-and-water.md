@@ -190,6 +190,19 @@ asked), the showcase 75 ms (33.3 ms asked). §7 is how the second part closed th
   newlib's byte-wise `memcmp` on the N64).
 - **The water memo drops what the last two frames didn't draw** when full. Clearing it
   whole, mid-frame, rebuilt the river every frame after a scene that had filled it.
+- **A textured draw that only moved is moved from the memo** (#361, 2027-01-02). The draw
+  memo keys a command by its translation's cell (#139) and re-places it when the view's
+  translation or the draw's changed under the same rotation (`rsp::patch_translation`),
+  once the sphere or the vertices are still in the band. Textured draws were reused only
+  unmoved, so a walking camera built them all again. A textured draw has passed the
+  short-edge test (`RspReject::Textured`), which a move under the same rotation cannot
+  change, so fog never splits it, and its color and texture words do not depend on the
+  translation. Untextured colored draws are still reused only unmoved: a move may take
+  them into the fog band, where their edges need splits. The pixels are a fresh command's,
+  bit for bit: the N64 self-test's `memo pan` check (it fails without the change), and
+  the old street's walk dumps, byte-identical. On that walk, of 15.9 textured draws built
+  again a frame (6.9 ms in an instrumented build) 5.7 had only moved (2.1 ms). A turned
+  camera still drops every command (the generation): 493 of its 835 measured frames.
 
 ### Measurements (ares, mean (min–max) over the 8 paddings)
 

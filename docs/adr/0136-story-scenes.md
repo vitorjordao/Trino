@@ -155,6 +155,12 @@ while loading went from 126–155 ms to 96–105 ms (the loader's measurement). 
 took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
 pump is 8.5 ms (`group_stream.rs`).
 
+**The room's group** (`old_street_room`, #380), PC release, 2027-01-02, two runs each
+(`the_recap_covers_the_old_street_room_load`): under the recap it was ready after 48 and 362
+frames, well before the cut, and alone after 2; no frame was over 16.7 ms up to the cut either
+way, and the first frame inside takes 7.9 to 8.1 ms. In a browser: not measured, the web build
+of the street plays no story.
+
 **The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
 over animation frames in Chromium on CI's software GPU, without drawing it: with block
 compressed textures it is ready after 8 frames, the longest frame 19 ms against 17 ms

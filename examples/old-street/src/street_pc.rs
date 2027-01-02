@@ -45245,7 +45245,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 11.196399, model: Some(ModelId(0xc57c8524)) /* models/candle_shell.lod1 */, impostor: None }, 12.663707)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.195418, model: Some(ModelId(0xc57c8524)) /* models/candle_shell.lod1 */, impostor: None }, 12.663707)]),
         sound: None,
         cell: 0,
         vis: None,

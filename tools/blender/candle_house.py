@@ -59,7 +59,7 @@ RIDGE_Y, RIDGE_Z = 2.70, 7.80
 EAVE_F, EAVE_Z = -1.09, 4.85
 BACK_Y, BACK_Z = 7.94, 2.93
 SAG = 0.15
-THICK = 0.22                          # the roof's thickness, measured upwards
+THICK = 0.19   # the walls end just inside the roof's boards (16 cm, measured across the slope): no slit
 EX0, EX1 = -3.73, 3.93                # the roof at its eaves, and at its ridge (the verges lean)
 RX0, RX1 = -3.33, 3.53
 
@@ -447,8 +447,8 @@ def slope(m, back, seed):
         a = on_slope(roof_x(0.0, side, back) - side * 0.02, 0.0, back, -0.06)
         b = on_slope(roof_x(1.0, side, back) - side * 0.02, 1.0, back, -0.06)
         m.beam(a, b, 0.06, 0.24, up=(0, 0, 1), col=mul(OAK, 1.12), seed=seed + 40 + side, seg=5, bend=(0, -0.02), bevel=0.012)
-    a, b = on_slope(roof_x(0, -1, back), 0.0, back, -0.07), on_slope(roof_x(0, 1, back), 0.0, back, -0.07)
-    m.beam(a, b, 0.05, 0.14, col=mul(OAK, 1.1), seed=seed + 50, seg=6, bend=(0, 0))
+    a, b = on_slope(roof_x(0, -1, back), 0.0, back, -0.09), on_slope(roof_x(0, 1, back), 0.0, back, -0.09)
+    m.beam(a, b, 0.05, 0.20, col=mul(OAK, 1.1), seed=seed + 50, seg=6, bend=(0, 0 if back else -0.05))   # it sags with the boards
     # Rafters' ends under the eave.
     for i in range(11):
         x = roof_x(0, -1, back) + 0.3 + i * (roof_x(0, 1, back) - roof_x(0, -1, back) - 0.6) / 10

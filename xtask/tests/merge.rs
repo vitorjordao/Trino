@@ -140,6 +140,11 @@ fn models() -> BTreeMap<String, Vec<u8>> {
 /// Rows of static pieces: every way a matrix turns them, and what merge keeps
 /// apart.
 fn scene() -> Scene {
+    scene_with("")
+}
+
+/// [`scene`] with `fields` on every piece.
+fn scene_with(fields: &str) -> Scene {
     let mut entities = String::new();
     let poses = [
         ("rot: (0.0, 30.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
@@ -152,7 +157,7 @@ fn scene() -> Scene {
     let mut add = |name: String, model: &str, x: f32, z: f32, pose: usize, extra: &str| {
         let (rotation, scale) = poses[pose % poses.len()];
         entities.push_str(&format!(
-            r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
+            r#"(name: "{name}", static: true, {fields}transform: (pos: ({x:?}, 0.6, {z:?}), {rotation}, {scale}),
                 model: Some((path: "models/{model}"{extra}))),"#
         ));
     };
@@ -184,7 +189,13 @@ struct Drawn {
 }
 
 fn resolved(target: Target, models: &BTreeMap<String, Vec<u8>>, merge: bool) -> Drawn {
-    made_of(&scene(), target, models, merge)
+    // (The scene repeats its few meshes, which the PC leaves to instance:
+    // `Always` asks for the merged picture all the same.)
+    let scene = match target {
+        Target::Pc => scene_with("merge: Always, "),
+        _ => scene(),
+    };
+    made_of(&scene, target, models, merge)
 }
 
 /// `scene` for `target`, its products made and applied when `products` says.

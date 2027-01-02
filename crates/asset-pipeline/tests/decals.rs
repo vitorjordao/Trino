@@ -131,6 +131,8 @@ fn placed(m: &Made, model: &GenModel) -> MeshData {
     let at = m.out.models.iter().position(|x| x.name == model.name);
     let node = m.out.nodes.iter().find(|n| Some(n.model) == at).unwrap();
     assert!(node.params.flags.decal() && node.params.flags.has(DrawFlags::BLEND));
+    // Flat on what it lies on: it casts no shadow of its own.
+    assert_eq!(node.params.shadow, trino_core::ShadowCast::None);
     for p in &mut mesh.positions {
         for (i, v) in p.iter_mut().enumerate() {
             *v += node.matrix.m[i][3];

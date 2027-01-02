@@ -1550,6 +1550,15 @@ pub trait Renderer {
     /// (PC native and the Web); elsewhere plants stand still.
     fn set_wind(&mut self, _time: f32, _wind: Option<&crate::wind::Wind>) {}
 
+    /// The step the size of a plant that casts shadows moves in
+    /// ([`Foliage::draw`](crate::foliage::Foliage::draw)): with the sun's map
+    /// in cascades (ADR 0135), a size that changed at every step of the camera
+    /// would redraw the maps. 0 (no steps) elsewhere. Read after
+    /// [`set_shadows`](Self::set_shadows).
+    fn plant_size_step(&self) -> f32 {
+        0.0
+    }
+
     /// How much the following 3D draws move with the wind of
     /// [`set_wind`](Self::set_wind): 0 (the default) not at all, 1 fully, in
     /// steps of 1/15 ([`crate::wind::sway_steps`]). The draw's root is its

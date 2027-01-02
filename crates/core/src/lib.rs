@@ -89,6 +89,7 @@ pub mod scene_light;
 pub mod scene_table;
 pub mod services;
 pub mod shadow;
+pub mod shadow_cascades;
 pub mod sky_table;
 pub mod snapshot;
 pub mod sprite_alpha;

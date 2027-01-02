@@ -28,10 +28,11 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MATERIAL_VERSION,
-    TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
-    TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CASCADES_VERSION, TSCN_CUTOFF_VERSION,
+    TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION,
+    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
+    TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -220,6 +221,15 @@ fn bake_cutoff(s: &Scene) -> Vec<u8> {
     blob
 }
 
+/// The scene with sun cascades (v28, ADR 0135).
+fn cascaded(mut s: Scene) -> Vec<u8> {
+    s.environment.shadows = Some(trino_scene::ShadowsDef {
+        cascades: 3,
+        ..Default::default()
+    });
+    bake(&s)
+}
+
 /// `s` with its last node's levels worked out from what the bake made (v27).
 fn bake_auto(mut s: Scene) -> Vec<u8> {
     let mut lib = Library::default();
@@ -386,10 +396,15 @@ fn each_version_loads_and_the_next_is_refused() {
             bake_auto(with_fire(with_types(with_light(turned())))),
             TSCN_LODS_VERSION,
         ),
+        (cascaded(turned()), TSCN_CASCADES_VERSION),
+        (
+            cascaded(with_fire(with_types(with_light(turned())))),
+            TSCN_CASCADES_VERSION,
+        ),
     ] {
         assert_eq!(version(&blob), v);
         // (The versions from the surfaces' to the levels' are other issues' of #381.)
-        for next in [TSCN_SURFACE_VERSION + 1, TSCN_LODS_VERSION + 1] {
+        for next in [TSCN_SURFACE_VERSION + 1, TSCN_CASCADES_VERSION + 1] {
             let mut other = blob.clone();
             other[4..6].copy_from_slice(&next.to_le_bytes());
             assert_eq!(

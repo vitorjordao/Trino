@@ -739,6 +739,26 @@ mod tests {
         PlaySession::start(&scene, &lib, trino_scene::Target::Pc, (320, 240)).unwrap()
     }
 
+    /// Play here runs the baked scene, which carries the cascades (TSCN v28).
+    #[test]
+    fn play_here_keeps_the_scenes_cascades() {
+        let mut scene = trino_scene::Scene::new("street");
+        scene.environment.shadows = Some(trino_scene::ShadowsDef {
+            cascades: 3,
+            cascade_split: 0.5,
+            ..Default::default()
+        });
+        let s = PlaySession::start(
+            &scene,
+            &Default::default(),
+            trino_scene::Target::Pc,
+            (320, 240),
+        )
+        .unwrap();
+        let shadows = s.game.shadows.unwrap();
+        assert_eq!((shadows.cascades, shadows.cascade_split), (3, 0.5));
+    }
+
     /// Record a run with two simulated players, replay it on a fresh
     /// session hash for hash, then seek back and forth with the scrubber.
     #[test]

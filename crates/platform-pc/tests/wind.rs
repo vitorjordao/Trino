@@ -180,6 +180,8 @@ struct Shot {
     shading: Shading,
     instanced: bool,
     shadows: bool,
+    /// Maps of the sun.
+    cascades: u8,
     cast: ShadowCast,
 }
 
@@ -189,6 +191,7 @@ const STILL: Shot = Shot {
     shading: Shading::Gouraud,
     instanced: false,
     shadows: false,
+    cascades: 1,
     cast: ShadowCast::None,
 };
 
@@ -214,6 +217,7 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
         r.set_shadows(Some(&ShadowSettings {
             distance: 12.0,
             map_size: 1024,
+            cascades: shot.cascades,
             ..ShadowSettings::DEFAULT
         }));
     }
@@ -456,10 +460,19 @@ fn shadows_bend_with_their_casters() {
     let Some(mut r) = headless() else {
         return;
     };
+    // One map, then the sun's in cascades, which are kept between frames
+    // and drawn again only for what changed: the wind has to be seen.
+    for cascades in [1, 3] {
+        bend(&mut r, cascades);
+    }
+}
+
+fn bend(r: &mut PcRenderer, cascades: u8) {
     let shadowed = |wind: Option<Wind>, cast| Shot {
         wind,
         sway: 1.0,
         shadows: true,
+        cascades,
         instanced: true,
         cast,
         ..STILL
@@ -467,9 +480,13 @@ fn shadows_bend_with_their_casters() {
     // The shadow's pixels: with casting and without, the rest the same.
     let mut masks = Vec::new();
     for wind in [None, Some(WIND)] {
-        let with = draw(&mut r, shadowed(wind, ShadowCast::Mesh));
-        assert_eq!(r.frame_times().shadow_maps, 1);
-        let without = draw(&mut r, shadowed(wind, ShadowCast::None));
+        let with = draw(r, shadowed(wind, ShadowCast::Mesh));
+        if cascades == 1 {
+            assert_eq!(r.frame_times().shadow_maps, 1);
+        } else {
+            assert!(r.frame_times().cascades_drawn > 0, "the wind draws maps");
+        }
+        let without = draw(r, shadowed(wind, ShadowCast::None));
         let mask: Vec<bool> = with
             .as_chunks::<4>()
             .0
@@ -487,9 +504,31 @@ fn shadows_bend_with_their_casters() {
         .count();
     assert!(moved > 400, "the shadows moved: {moved}");
     let shot = shadowed(Some(WIND), ShadowCast::Mesh);
-    let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+    // The wind comes over kept maps, with nothing else drawn between: the
+    // picture is the one of maps drawn anew. (The second frame is for the
+    // far map, which waits its turn.)
+    for _ in 0..2 {
+        draw(r, shadowed(None, ShadowCast::Mesh));
+    }
+    draw(r, shot);
+    let kept = draw(r, shot);
+    draw(r, shadowed(Some(WIND), ShadowCast::None));
+    draw(r, shot);
+    let fresh = draw(r, shot);
+    let stale = kept
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(fresh.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 8))
+        .count();
+    assert!(
+        stale <= 40,
+        "{cascades} maps: {stale} pixels of a still shadow"
+    );
+    let diff = tnl_oracle::compare(r, |r| draw(r, shot)).expect("the GPU path");
     let (dw, dh, side) = diff.side_by_side();
-    save("shadows_gpu_cpu.png", dw, dh, &side);
+    save(&format!("shadows_gpu_cpu_{cascades}.png"), dw, dh, &side);
     diff.assert_within("shadows");
 }
 

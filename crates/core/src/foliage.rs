@@ -291,9 +291,21 @@ impl Foliage<'_> {
 
     /// Each instance `view` draws, patch by patch and species by species:
     /// `f(species, instance)`.
-    pub fn visit(&self, view: &FoliageView, mut f: impl FnMut(u16, Instance)) {
+    pub fn visit(&self, view: &FoliageView, f: impl FnMut(u16, Instance)) {
+        self.visit_stepped(view, |_| 0.0, f);
+    }
+
+    /// [`visit`](Self::visit) with each species' sizes moving in the step
+    /// `step` gives it (0: as they are), rounded up: how [`draw`](Self::draw)
+    /// sizes the ones that cast (see [`Renderer::plant_size_step`]).
+    pub fn visit_stepped(
+        &self,
+        view: &FoliageView,
+        step: impl Fn(u16) -> f32,
+        mut f: impl FnMut(u16, Instance),
+    ) {
         for patch in self.patches() {
-            visit_patch(&patch, view, &mut f);
+            visit_patch(&patch, view, &step, &mut f);
         }
     }
 
@@ -338,6 +350,8 @@ impl Foliage<'_> {
             species: 0,
         };
         let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
+        // The species that cast move in size by steps (never kept ones).
+        let step = renderer.plant_size_step();
         // Where the renderer may keep plants (they stand where the blob
         // says), the species that cast nothing go run by run.
         let keeps = world.is_none();
@@ -367,6 +381,7 @@ impl Foliage<'_> {
                     &run,
                     run.shown(limit),
                     view,
+                    if casts(run.species) { step } else { 0.0 },
                     &mut |species, mut instance| {
                         if let Some(world) = world {
                             instance.matrix = world.mul(&instance.matrix);
@@ -456,12 +471,17 @@ impl Foliage<'_> {
 }
 
 /// Each plant of `patch` that `view` draws, as an instance.
-fn visit_patch(patch: &Patch<'_>, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
+fn visit_patch(
+    patch: &Patch<'_>,
+    view: &FoliageView,
+    step: &impl Fn(u16) -> f32,
+    f: &mut impl FnMut(u16, Instance),
+) {
     let Some(limit) = patch_limit(patch, view) else {
         return;
     };
     for run in patch.runs() {
-        visit_run(&run, run.shown(limit), view, f);
+        visit_run(&run, run.shown(limit), view, step(run.species), f);
     }
 }
 
@@ -474,11 +494,18 @@ fn patch_limit(patch: &Patch<'_>, view: &FoliageView) -> Option<f32> {
 
 /// Each of `run`'s first `count` plants ([`Run::shown`]) that `view` draws,
 /// as an instance.
-fn visit_run(run: &Run<'_>, count: u32, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
+fn visit_run(
+    run: &Run<'_>,
+    count: u32,
+    view: &FoliageView,
+    step: f32,
+    f: &mut impl FnMut(u16, Instance),
+) {
     for plant in run.plants().take(count as usize) {
         let to = plant.pos - view.eye;
         let d = math3d::sqrt(to.dot(to));
         if let Some((wide, tall)) = view.plant(d, plant.rank) {
+            let (wide, tall) = (stepped_up(wide, step), stepped_up(tall, step));
             let mut instance = Instance::new(plant.matrix_sized(wide, tall));
             instance.tint = plant.tint;
             f(run.species, instance);
@@ -508,8 +535,18 @@ impl PlantRun<'_> {
     /// Each instance of the run that `view` draws, as [`Foliage::visit`]
     /// gives them: for the runs a renderer keeps no copy of after all.
     pub fn visit(&self, mut f: impl FnMut(Instance)) {
-        visit_run(&self.run, self.count, &self.view, &mut |_, i| f(i));
+        // (A kept run's species casts no shadow: no step.)
+        visit_run(&self.run, self.count, &self.view, 0.0, &mut |_, i| f(i));
     }
+}
+
+/// `v` rounded up to a multiple of `step` (0: `v`).
+fn stepped_up(v: f32, step: f32) -> f32 {
+    if step <= 0.0 {
+        return v;
+    }
+    let n = (v / step) as u32;
+    (n + u32::from((n as f32) * step < v)) as f32 * step
 }
 
 /// The box around `min..max` placed by `world`.

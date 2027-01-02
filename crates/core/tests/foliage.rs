@@ -238,3 +238,37 @@ fn shared_runs_and_plants_are_refused() {
     b[patch + 36] = 2;
     assert_eq!(Foliage::parse(&b).err(), Some(FoliageError::Range));
 }
+
+/// With cascaded maps a casting plant's size moves in steps (ADR 0135): a
+/// walking eye changes it now and then, not at every step.
+#[test]
+fn a_stepped_size_holds_while_the_eye_walks() {
+    use trino_core::foliage::FoliageView;
+    let b = blob();
+    let f = Foliage::parse(&b).unwrap();
+    let sizes = |step: f32| {
+        let mut all: Vec<[u32; 2]> = (0..400)
+            .map(|i| {
+                // 12 m to 32 m from the first plant: past `near`, where it widens.
+                let view = FoliageView::new(Vec3::new(0.0, 0.0, -4.0 - 0.05 * i as f32));
+                let mut of_first = None;
+                f.visit_stepped(
+                    &view,
+                    |_| step,
+                    |_, instance| {
+                        let m = instance.matrix.m;
+                        let size = |c: usize| {
+                            (m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]).to_bits()
+                        };
+                        of_first.get_or_insert([size(0), size(1)]);
+                    },
+                );
+                of_first.expect("drawn")
+            })
+            .collect();
+        all.dedup();
+        all.len()
+    };
+    let (smooth, stepped) = (sizes(0.0), sizes(1.0 / 16.0));
+    assert!(smooth > 200 && stepped <= 20, "{smooth} {stepped}");
+}

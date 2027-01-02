@@ -3611,7 +3611,7 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         icon::SUN_HORIZON,
         c::TEXT_WEAK,
         "Shadows",
-        |ui| scene_shadows(ui, &mut env.shadows, budgets),
+        |ui| scene_shadows(ui, &mut env.shadows, env.camera.fov, budgets),
     );
     if app.inspect_focus.as_deref() == Some("shadows") {
         ui.scroll_to_rect(
@@ -4482,6 +4482,46 @@ pub(crate) fn ambient_occlusion(
     }
 }
 
+/// The size of a map texel on the ground, cm, at the near and far end of
+/// what the map tier covers: per cascade, from the scene camera's view at
+/// 16:9 (the preset's count taken as High's 3, its map as 2048²).
+fn texel_line(s: &trino_scene::ShadowsDef, fov_degrees: f32) -> String {
+    use trino_core::shadow_cascades::Splits;
+    let size = if s.map_size == 0 { 2048 } else { s.map_size };
+    let count = match s.cascades {
+        0 => trino_core::quality::QualitySettings::HIGH.shadow_cascades,
+        n => n,
+    };
+    let near = trino_core::Camera3::DEFAULT.near_plane();
+    let fov = fov_degrees.to_radians();
+    let splits = Splits::new(
+        near,
+        s.distance,
+        count as u32,
+        s.cascade_split.clamp(0.0, 1.0),
+    );
+    let texels = splits.texels(fov, 16.0 / 9.0, size);
+    let cm = |t: f32| {
+        if t < 0.1 {
+            format!("{:.1}", t * 100.0)
+        } else {
+            format!("{:.0}", t * 100.0)
+        }
+    };
+    let (first, last) = (texels[0], texels[splits.count.max(1) - 1]);
+    if splits.count <= 1 {
+        format!("Texel {} cm out to {:.0} m", cm(first), s.distance)
+    } else {
+        format!(
+            "Texel {} cm near (to {:.0} m), {} cm far (to {:.0} m)",
+            cm(first),
+            splits.end[0],
+            cm(last),
+            s.distance
+        )
+    }
+}
+
 /// Scene settings › Shadows (ADR 0025): one setting for every platform,
 /// each drawing it at its tier (the N64 blobs, the 3DS projects shapes,
 /// the PC and the Web a shadow map). The lines under it are what each
@@ -4489,6 +4529,7 @@ pub(crate) fn ambient_occlusion(
 pub(crate) fn scene_shadows(
     ui: &mut egui::Ui,
     shadows: &mut Option<trino_scene::ShadowsDef>,
+    fov_degrees: f32,
     budgets: Option<&crate::budget::Budgets>,
 ) {
     use trino_scene::ShadowTierDef;
@@ -4590,6 +4631,40 @@ pub(crate) fn scene_shadows(
                 }
             });
     });
+    // The sun's map in cascades (ADR 0135; map tier).
+    theme::prop(ui, "Cascades", |ui| {
+        let name = |n: u8| match n {
+            0 => "Quality preset's".to_string(),
+            1 => "1 (one map)".to_string(),
+            n => n.to_string(),
+        };
+        egui::ComboBox::from_id_salt("shadow-cascades")
+            .selected_text(name(s.cascades))
+            .show_ui(ui, |ui| {
+                for n in 0..=trino_core::shadow_cascades::MAX_CASCADES as u8 {
+                    ui.selectable_value(&mut s.cascades, n, name(n));
+                }
+            })
+            .response
+            .on_hover_text(
+                "Maps nested from near to far (PC and Web), so shadows are sharp near the \
+                 camera and reach far. The quality preset may draw fewer.",
+            );
+    });
+    if s.cascades != 1 {
+        theme::prop(ui, "Split", |ui| {
+            ui.add(theme::slider(&mut s.cascade_split, 0.0..=1.0))
+                .on_hover_text("0: cascades of even length; 1: logarithmic (finer near)");
+        });
+    }
+    ui.add(
+        egui::Label::new(
+            RichText::new(texel_line(s, fov_degrees))
+                .size(12.0)
+                .color(c::TEXT_WEAK),
+        )
+        .wrap(),
+    );
     if ui.small_button("Reset to defaults").clicked() {
         *s = trino_scene::ShadowsDef::default();
     }

@@ -127,7 +127,7 @@ fn corrupt_tscn_blobs_are_rejected_up_front() {
         SceneError::BadMagic
     );
     let mut bad = blob.clone();
-    let too_new = trino_core::scene::TSCN_LODS_VERSION + 1;
+    let too_new = trino_core::scene::TSCN_CASCADES_VERSION + 1;
     bad[4..6].copy_from_slice(&too_new.to_le_bytes());
     assert_eq!(
         BakedScene::parse(leak(bad)).unwrap_err(),
@@ -302,6 +302,8 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
         soft_growth: 0.0,
         fade_distance: 0.0,
         normal_bias: 1.25,
+        cascades: 1,
+        cascade_split: 0.75,
     };
     scene.environment.shadows = Some(def);
     let set = |scene: &mut Scene, name: &str, cast, receive| {
@@ -391,7 +393,7 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
         "pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {\n    \
          tier_max: ShadowTier::Planar,\n    map_size: 1024,\n    distance: 25.0,\n    \
          softness: 90,\n    color: Color::rgba(10, 20, 30, 120),\n    soft_growth: 0.0,\n    \
-         fade_distance: 0.0,\n    normal_bias: 1.25,\n});",
+         fade_distance: 0.0,\n    normal_bias: 1.25,\n    cascades: 1,\n    cascade_split: 0.75,\n});",
         "    ShadowPlane::horizontal(Vec3::new(0.0, 0.0, 0.0), 5.0, 5.0),\n",
         "    ShadowPlane::horizontal(Vec3::new(6.0, 2.0, 0.0), 1.0, 1.0),\n",
         "shadow: ShadowCast::Blob { radius: 0.4 },",
@@ -489,4 +491,58 @@ fn codegen_and_tscn_carry_post_and_glows() {
         code.contains("pub const CLEAR: Color = Color::rgb(0, 0, 255);"),
         "{code}"
     );
+}
+
+/// A scene that asks for sun cascades is a v28 blob that carries them (ADR
+/// 0135); one that does not keeps the bytes it had.
+#[test]
+fn a_baked_scene_carries_the_cascades() {
+    let lib = trino_scene::Library::default();
+    let bake_of = |cascades, cascade_split| {
+        let mut scene = trino_scene::Scene::new("street");
+        scene.environment.shadows = Some(trino_scene::ShadowsDef {
+            cascades,
+            cascade_split,
+            ..Default::default()
+        });
+        let (blob, warnings) = trino_scene::bake::to_tscn(&scene, &lib);
+        assert_eq!(warnings, Vec::<String>::new(), "{cascades}");
+        blob
+    };
+    let one = bake_of(1, 0.75);
+    assert_eq!(one, bake_of(1, 0.25), "a split alone changes no byte");
+    for (cascades, split) in [(1, 0.75), (3, 0.5), (0, 0.9)] {
+        let blob = bake_of(cascades, split);
+        let baked = trino_core::BakedScene::parse(blob.clone().leak()).unwrap();
+        let shadows = baked.shadows().unwrap();
+        assert_eq!(
+            (shadows.cascades, shadows.cascade_split),
+            (cascades, split),
+            "{cascades}"
+        );
+        assert_eq!(
+            baked.version() == trino_core::scene::TSCN_CASCADES_VERSION,
+            cascades != 1,
+            "{cascades}"
+        );
+        // A damaged split reads as the default, never as not a number.
+        if cascades != 1 {
+            let at = blob
+                .windows(4)
+                .rposition(|w| w == split.to_le_bytes())
+                .unwrap();
+            let mut bad = blob;
+            bad[at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+            let read = trino_core::BakedScene::parse(bad.leak()).unwrap();
+            assert_eq!(read.shadows().unwrap().cascade_split, 0.75);
+        }
+    }
+    // The fuzz target's seed (`TRINO_BLESS=1` writes it again).
+    let seed =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/tscn/cascades_v28");
+    let blob = bake_of(3, 0.5);
+    if std::env::var_os("TRINO_BLESS").is_some() {
+        std::fs::write(&seed, &blob).unwrap();
+    }
+    assert_eq!(std::fs::read(&seed).ok(), Some(blob), "{}", seed.display());
 }

@@ -1014,6 +1014,100 @@ fn the_views_read_what_the_parallax_shows() {
     }
 }
 
+/// A surface with no layers and no shadow of its own marches with a module
+/// that has neither (ADR 0122): fewer registers, and the same bytes as the
+/// whole march on both T&L paths, over walls, a floor and a corner, at every
+/// level that marches, in both tiers, at 1x and 4x MSAA.
+#[test]
+fn the_plain_march_draws_the_whole_marchs_bytes() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let plain = |depth, steps| Parallax {
+        flags: 0,
+        ..parallax(depth, steps)
+    };
+    let maps = SurfaceMaps::new(sprite(NORMAL), sprite(ORM)).with_height(sprite(STEPPED), 0);
+    let surfaces = [
+        (
+            "height",
+            with(Surface::of(height_only(STEPPED)), plain(100, 48)),
+        ),
+        ("maps", with(Surface::of(maps), plain(80, 24))),
+    ];
+    let levels = [SurfaceSetting::Medium, SurfaceSetting::High];
+    for preset in levels {
+        level(&mut r, preset);
+        for msaa in [false, true] {
+            r.set_msaa(msaa);
+            for linear in [None, Some(linear())] {
+                for (name, surface) in surfaces {
+                    let scenes = [
+                        ("wall", wall(surface)),
+                        ("floor", floor(surface)),
+                        ("corner", corner(surface)),
+                        ("grazing", grazing(surface)),
+                    ];
+                    for (place, mut s) in scenes {
+                        s.linear = linear;
+                        s.upload(&mut r);
+                        for hw in [true, false] {
+                            r.set_hw_tnl(hw);
+                            r.set_plain_march(false);
+                            let whole = s.draw(&mut r);
+                            r.set_plain_march(true);
+                            let cut = s.draw(&mut r);
+                            assert_eq!(
+                                count(&apart(&whole, &cut, 0)),
+                                0,
+                                "{name} {place}, {preset:?}, msaa {msaa}, hardware {hw}, \
+                                 linear {}",
+                                linear.is_some()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A warm-up builds the plain march where a surface without a shadow or
+/// layers was seen and the whole one where another was: as many for either
+/// alone, and one of each march more where both were.
+#[test]
+fn a_warm_up_plans_the_march_its_surfaces_take() {
+    let _g = gpu();
+    let shadowed = Surface::of(height_only(SMOOTH));
+    let shadowed = with(shadowed, parallax(60, 24));
+    let plain = Parallax {
+        flags: 0,
+        ..parallax(60, 24)
+    };
+    let plain = with(Surface::of(height_only(SMOOTH)), plain);
+    let planned = |surfaces: &[Surface]| {
+        let mut r = renderer()?;
+        for s in surfaces {
+            s.over(&mut r, &ModelParams::DEFAULT);
+        }
+        let request = PrecompileRequest::EVERYTHING.with_surfaces();
+        Some(r.precompile(&request).total)
+    };
+    let (Some(flat), Some(a), Some(b), Some(both)) = (
+        planned(&[Surface::of(height_only(SMOOTH))]),
+        planned(&[plain]),
+        planned(&[shadowed]),
+        planned(&[plain, shadowed]),
+    ) else {
+        return;
+    };
+    eprintln!("warm-up jobs: {flat} flat, {a} plain, {b} shadowed, {both} both");
+    assert!(a > flat);
+    assert_eq!(a, b);
+    assert_eq!(both, a + (b - flat));
+}
+
 /// A warm-up plans what the surfaces seen need and no more: none of the
 /// march's pipelines without a parallax, and the depth ones only for a
 /// surface that writes it.
@@ -1063,7 +1157,18 @@ fn only_a_parallax_plans_the_march_and_write_depth() {
 #[test]
 fn a_parallax_first_drawn_after_the_warm_up_does_not_stall() {
     let _g = gpu();
-    let scene = floor(with(Surface::of(height_only(STEPPED)), parallax(100, 48)));
+    // The whole march, and the plain one of a surface without a shadow.
+    for flags in [Parallax::SHADOW, 0] {
+        let p = Parallax {
+            flags,
+            ..parallax(100, 48)
+        };
+        stands_in_flat_until_built(p);
+    }
+}
+
+fn stands_in_flat_until_built(p: Parallax) {
+    let scene = floor(with(Surface::of(height_only(STEPPED)), p));
     let flat = floor(Surface::of(height_only(STEPPED)));
     let warmed = |mode| {
         let mut r = renderer()?;
@@ -1948,8 +2053,10 @@ fn past_the_fade_the_pipeline_without_the_march_draws_the_same() {
     };
     let deep = faded(parallax(80, 24));
     let maps = SurfaceMaps::new(sprite(NORMAL), sprite(ORM)).with_height(sprite(STEPPED), 0);
+    let plain = Parallax { flags: 0, ..deep };
     let surfaces = [
         ("height", with(Surface::of(height_only(SMOOTH)), deep)),
+        ("plain", with(Surface::of(height_only(SMOOTH)), plain)),
         ("maps", with(Surface::of(maps), deep)),
         ("layers", with(layered(), deep)),
     ];

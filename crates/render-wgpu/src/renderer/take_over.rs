@@ -282,6 +282,7 @@ impl PcRenderer {
             dynres,
             opaque_bands,
             march_cut,
+            plain_march,
             host_frame_us,
             last_gpu_us,
             game_filter,
@@ -355,6 +356,7 @@ impl PcRenderer {
         self.precompile_threads = *precompile_threads;
         self.opaque_bands = *opaque_bands;
         self.march_cut = *march_cut;
+        self.plain_march = *plain_march;
         self.blend_copies = *blend_copies;
         self.set_mipmaps(*mipmaps_on);
         // (Off by choice or for want of a GPU that samples them.)

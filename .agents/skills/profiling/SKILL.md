@@ -218,6 +218,11 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
    each in its own worktree and `target/`) and a Perfetto screenshot of the changed frame.
 3. Quote zones' mean and p95 per frame, not a single frame.
 
+A PC shader that costs the same whatever its uniforms say (steps, distances, flags) is likely
+paying for registers, not work: `RADV_DEBUG=shaderstats,nocache <program>` prints each shader's
+`VGPRs` and `Subgroups per SIMD` (AMD; 84 registers ran 3 waves, 64 ran 4). Code that is dead at
+run time still holds registers, and two blocks can each hold them alone (ADR 0122 §12).
+
 ## Code map
 
 `crates/core/src/trace.rs` (ring, packet, lines, global recorder, hooks, lanes);

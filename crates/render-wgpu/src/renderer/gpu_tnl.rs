@@ -886,7 +886,7 @@ impl GpuBatch {
     /// keeps its own.)
     fn relief(&self, relief: Relief) -> Relief {
         match (self.past, relief) {
-            (true, Relief::March) => Relief::Flat,
+            (true, Relief::March | Relief::Plain) => Relief::Flat,
             _ => relief,
         }
     }
@@ -2311,7 +2311,7 @@ impl GpuTnl {
         &self,
         range: Range<u32>,
         kind: &dyn Fn(TexKey) -> (Fill, Relief),
-        needed: &mut [[[bool; 3]; 2]; 3],
+        needed: &mut [[[bool; Relief::COUNT]; 2]; 3],
     ) {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
@@ -2345,7 +2345,7 @@ impl GpuTnl {
         toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
         // Surfaces' and palettes', by [`Fill`], in the base tier and in the
         // linear one, by relief; `kind` says which a draw's key takes.
-        maps: [[[Option<&super::surface::SurfacePipes>; 3]; 2]; 3],
+        maps: [[[Option<&super::surface::SurfacePipes>; Relief::COUNT]; 2]; 3],
         kind: &dyn Fn(TexKey) -> (Fill, Relief),
     ) -> u32 {
         let pipes = match (

@@ -173,6 +173,29 @@ at 1x and 4x MSAA, and on a palette.
   posed, swelling or swaying mesh (it leaves its sphere), a mesh without bounds, and the CPU
   path's triangles, which on the PC are the draws the GPU path turned down.
 
+### 12. The plain march: a module without what the surface doesn't have
+
+Inside the fade, most of the march's price is not the march. On the integrated Radeon the marched
+fragment shader needs 84 vector registers and the flat one 64, so the GPU runs 3 waves a SIMD of
+it instead of 4 (`RADV_DEBUG=shaderstats`): every pixel of the draw pays, marched or not. What
+holds the registers is the code for a layered surface's heights and for the march's own shadow,
+both dead at run time on a surface that has neither. Cutting either alone leaves 84; cutting both
+gives 64.
+
+So a surface with no layers and no shadow of its own (maps alone, `shadow: false`) marches with a
+module that has neither (`Relief::Plain`), and draws the same bytes: the tests hold it against
+the whole march's module on both T&L paths, over walls, a floor and a corner, at Medium and High,
+in both tiers, at 1x and 4x MSAA. A warm-up plans it only where such a surface was seen, and the
+whole march only where another was. A scene with both builds one pipeline more for each march
+pipeline it draws; a scene with one kind, as many as before.
+
+On the old street at 1080p High, of the parallax's 2.1 ms at `wall` and 1.5 ms at `threshold`
+(GPU scene pass, clock 1750 to 1850 MHz), the plain march takes back 1.4 to 1.5 and 1.0 to
+1.2 ms. Tried one at a time and not worth their place: the tilt's three height samples (0.0 and
+0.1 ms), a level instead of gradients for the base, normal and ORM samples (0.0), the level of
+the heights found once before the loop (none), the refinement (0.1). The loop itself is 0.9 and
+0.55 ms: that is the march.
+
 ## Measurements
 
 AMD Radeon Graphics (RADV Renoir), release build, 1920 x 1080, 4x MSAA, dynamic resolution

@@ -1296,11 +1296,11 @@ fn a_palette_draws_shadow_has_no_holes_its_picture_lacks() {
     assert!(draw(holed) == whole, "the shadow has the texture's holes");
 }
 
-/// What to warm, one renderer each. A whole warm-up holds up to 2,100
-/// pipelines at once; a virtual Mac's GPU (CI's) refuses the next one past
-/// about 1,200, so there it goes in three parts: the linear tier, the linear
-/// blend, and both for the settings of a frame under MSAA.
-fn whole_warm_up(adapter: &str) -> Vec<PrecompileRequest> {
+/// What to warm, one renderer each, and whether under MSAA. A whole warm-up
+/// holds up to 2,100 pipelines at once. A virtual Mac's GPU (CI's) refuses
+/// the next one somewhere past 1,000 of these, so there it goes in parts of
+/// at most about 600: a frame's settings, without the post stack's twins.
+fn whole_warm_up(adapter: &str) -> Vec<(PrecompileRequest, bool)> {
     let passes = trino_core::LinearPasses {
         reflection: true,
         measured: true,
@@ -1312,12 +1312,12 @@ fn whole_warm_up(adapter: &str) -> Vec<PrecompileRequest> {
     let current = PrecompileRequest::CURRENT.with_surfaces().blocking();
     if adapter.contains("Paravirtual") {
         vec![
-            all.with_linear(passes),
-            all.with_linear_blend(blend),
-            current.with_linear(passes).with_linear_blend(blend),
+            (current.with_linear(passes), true),
+            (current.with_linear_blend(blend), true),
+            (current.with_linear(passes).with_linear_blend(blend), false),
         ]
     } else {
-        vec![all.with_linear(passes).with_linear_blend(blend)]
+        vec![(all.with_linear(passes).with_linear_blend(blend), false)]
     }
 }
 
@@ -1341,13 +1341,13 @@ fn every_surface_and_palette_variant_builds() {
         ("palette and parallax", true, false, true),
     ] {
         let mut count = 0;
-        for request in whole_warm_up(&adapter) {
+        for (request, msaa) in whole_warm_up(&adapter) {
             let Some(mut r) = headless(SimProfile::Native) else {
                 return;
             };
             r.set_internal_size(SIZE.0, SIZE.1);
             r.note_data_map();
-            r.set_msaa(!request.all_settings);
+            r.set_msaa(msaa);
             if palette {
                 upload(&mut r);
             }
@@ -1389,6 +1389,7 @@ fn every_surface_and_palette_variant_builds() {
             };
             r.precompile(&request);
             let c = r.pipeline_counts();
+            eprintln!("{kind}: {} + {}", c.render_thread, c.precompiled);
             count += c.render_thread + c.precompiled;
             let tri = model("models/every");
             r.upload_mesh(tri, mesh([0, 1, 2]));

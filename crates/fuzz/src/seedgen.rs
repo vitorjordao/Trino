@@ -146,9 +146,9 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
     out
 }
 
-/// A palette model's one triangle, with its `SURF`.
+/// One triangle with no section.
 #[cfg(feature = "host")]
-fn surf_triangle() -> Vec<u8> {
+fn triangle() -> Vec<u8> {
     let mut out = b"TMDL".to_vec();
     out.extend_from_slice(&3u32.to_le_bytes());
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -162,6 +162,25 @@ fn surf_triangle() -> Vec<u8> {
     for i in [0u16, 1, 2] {
         out.extend_from_slice(&i.to_le_bytes());
     }
+    out
+}
+
+/// A triangle with a second coordinate a vertex (`UV2 `).
+#[cfg(feature = "host")]
+fn second_uvs_triangle() -> Vec<u8> {
+    let mut out = triangle();
+    out.extend_from_slice(b"UV2 ");
+    out.extend_from_slice(&24u32.to_le_bytes());
+    for v in [-3.5f32, 0.0, 12.25, -1.0, 40.0, 7.5] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// A palette model's one triangle, with its `SURF`.
+#[cfg(feature = "host")]
+fn surf_triangle() -> Vec<u8> {
+    let mut out = triangle();
     out.extend_from_slice(b"SURF");
     out.extend_from_slice(&20u32.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
@@ -243,6 +262,8 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         out.push(("tpal", "two".to_string(), blob));
         // A palette model's triangle, so the `tmdl` target reads `SURF`.
         out.push(("tmdl", "surf".to_string(), surf_triangle()));
+        // A decal over a marched wall's, for `UV2 `.
+        out.push(("tmdl", "second_uvs".to_string(), second_uvs_triangle()));
     }
     // A sprite as its BC blocks alone (issue #309), which only a package's bake
     // writes: the PC loader's kind byte, then a mipmapped `TBCS` file.

@@ -1583,3 +1583,111 @@ fn a_decal_over_a_parallax_it_does_not_march_is_said() {
             .is_empty()
     );
 }
+
+/// A wall drawn blended would cover a mark drawn before it: a see-through
+/// texture, or a mask without a cutoff, is not marched.
+#[test]
+fn a_see_through_wall_under_a_decal_is_not_marched() {
+    let dir = project();
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap().replace(
+        "file = \"wall.prim.ron\"\n",
+        "file = \"wall.prim.ron\"\ntexture = \"sprites/red\"\n",
+    );
+    let sheets =
+        "\n[sprites.glass]\nfile = \"glass.png\"\n\n[sprites.grille]\nfile = \"grille.png\"\n";
+    std::fs::write(&manifest, declared + sheets).unwrap();
+    for (name, alphas) in [("glass", [128, 128]), ("grille", [255, 0])] {
+        let file = std::fs::File::create(dir.path().join(format!("assets/shared/{name}.png")));
+        let mut png = png::Encoder::new(file.unwrap(), 2, 2);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        let texels: Vec<u8> = (alphas.iter().chain(&alphas))
+            .flat_map(|&a| [0, 0, 255, a])
+            .collect();
+        png.write_header()
+            .unwrap()
+            .write_image_data(&texels)
+            .unwrap();
+    }
+    let text = over_the_wall(&decal(
+        "mark",
+        [2.0, 2.0, 0.0],
+        [0.0, 0.0],
+        [0.5, 0.5, 0.6],
+        "",
+    ));
+    let of = |rest: &str| {
+        write(
+            dir.path(),
+            "assets/materials/deep.material.ron",
+            &format!(
+                "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40){rest})"
+            ),
+        );
+        let m = made(dir.path(), &text);
+        assert_eq!(said(&m), [""; 0]);
+        let mesh = MeshData::from_tmdl(&decals(&m.out)[0].tmdl).unwrap();
+        (
+            m.out.nodes[0].surface.is_some(),
+            mesh.uv2.is_empty(),
+            warned(&m).len(),
+        )
+    };
+    let flat = (false, true, 1);
+    let marched = (true, false, 0);
+    assert_eq!(of(", texture: Some(\"sprites/red\")"), marched);
+    assert_eq!(of(", texture: Some(\"sprites/glass\")"), flat);
+    assert_eq!(of(", texture: Some(\"sprites/grille\")"), flat);
+    assert_eq!(
+        of(", texture: Some(\"sprites/grille\"), alpha_cutoff: 0.5"),
+        marched
+    );
+}
+
+/// A mark over many repeats of its wall's picture, some below zero: its
+/// triangles are cut so that none spans more than fifteen.
+#[test]
+fn a_long_mark_over_a_marched_wall_is_cut_by_its_repeats() {
+    let dir = project();
+    let manifest = dir.path().join("assets/manifest.toml");
+    let declared = std::fs::read_to_string(&manifest).unwrap();
+    let long = "\n[models.long]\nfile = \"long.prim.ron\"\ntexture = \"sprites/red\"\n";
+    std::fs::write(&manifest, declared + long).unwrap();
+    write(
+        dir.path(),
+        "assets/shared/long.prim.ron",
+        "(version: 1, shape: Box(size: (40.0, 3.0, 0.2)))",
+    );
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    let wall = "(name: \"wall\", static: true, transform: (pos: (0.0, 1.5, -0.1), \
+                rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: \
+                \"models/long\", material: Some(\"materials/deep\")))),\n";
+    let mark = decal("mark", [0.0, 1.5, 0.0], [0.0, 0.0], [38.0, 1.0, 0.6], "");
+    let m = made(dir.path(), &format!("{wall}{mark}"));
+    assert_eq!((said(&m), warned(&m)), (vec![], vec![]));
+    let [model] = decals(&m.out)[..] else {
+        panic!("one mesh");
+    };
+    let mesh = placed(&m, model);
+    assert!(m.out.nodes[0].surface.is_some());
+    for tri in mesh.indices.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| mesh.uv2[tri[k] as usize]);
+        for (p, q) in [(a, b), (b, c), (c, a)] {
+            let far = (p[0] - q[0]).abs().max((p[1] - q[1]).abs());
+            assert!(far <= 15.0 + 1e-3, "{p:?} {q:?}");
+        }
+    }
+    // The wall's own coordinates still, from -18.5 to 19.5.
+    for (p, uv) in mesh.positions.iter().zip(&mesh.uv2) {
+        assert!((uv[0] - (p[0] + 0.5)).abs() < 1e-3, "{p:?} {uv:?}");
+        assert!((uv[1] - (2.0 - p[1])).abs() < 1e-3, "{p:?} {uv:?}");
+    }
+    let least = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MAX, f32::min);
+    let most = mesh.uv2.iter().map(|uv| uv[0]).fold(f32::MIN, f32::max);
+    assert!((least + 18.5).abs() < 1e-3 && (most - 19.5).abs() < 1e-3);
+}

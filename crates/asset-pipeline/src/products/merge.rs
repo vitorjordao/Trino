@@ -168,12 +168,19 @@ pub(crate) fn texture_source(req: &Request<'_>, id: u32) -> Option<Vec<u8>> {
 /// taken to.
 fn texture_blends(req: &Request<'_>, id: u32, seen: &mut BTreeMap<u32, bool>) -> bool {
     *seen.entry(id).or_insert_with(|| {
-        let alpha = texture_source(req, id).and_then(|bytes| {
-            let (_, _, rgba) = crate::bake::decode_png_bytes(&bytes, "texture").ok()?;
-            Some(SpriteAlpha::of_rgba(&rgba))
-        });
-        !matches!(alpha, Some(SpriteAlpha::Opaque | SpriteAlpha::Cutout))
+        !matches!(
+            texture_alpha(req, id),
+            Some(SpriteAlpha::Opaque | SpriteAlpha::Cutout)
+        )
     })
+}
+
+/// What the alpha of the texture `id`'s master is; `None` when it can't be
+/// read.
+pub(super) fn texture_alpha(req: &Request<'_>, id: u32) -> Option<SpriteAlpha> {
+    let bytes = texture_source(req, id)?;
+    let (_, _, rgba) = crate::bake::decode_png_bytes(&bytes, "texture").ok()?;
+    Some(SpriteAlpha::of_rgba(&rgba))
 }
 
 /// A model of the stage: its bytes and its parsed mesh.
@@ -222,7 +229,11 @@ pub(super) fn range(data: &MeshData, sub: Option<usize>) -> (usize, usize) {
 
 /// The texture a part of `data` would sample, by [`ModelParams::texture`]'s
 /// rule: the draw's, else the submesh's, else the model's; none without UVs.
-fn effective_texture(data: &MeshData, sub: Option<usize>, draw: Option<SpriteId>) -> Option<u32> {
+pub(super) fn effective_texture(
+    data: &MeshData,
+    sub: Option<usize>,
+    draw: Option<SpriteId>,
+) -> Option<u32> {
     if data.uvs.is_empty() {
         return None;
     }

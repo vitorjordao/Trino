@@ -38629,6 +38629,48 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
+        name: "scenes/old-street/gen/decal-b756a858",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 2.8125], [0.0, 1.0, 0.0, 0.6875], [0.0, 0.0, 1.0, 4.0]],
+        },
+        model: Some(ModelId(0x8c7a4e6c)) /* scenes/old-street/gen/decal-b756a858 */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0xe8bc570e)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(11),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: Some(&trino_core::scene::node_surface(10, None)),
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
         name: "scenes/old-street/gen/decal-6b3822b0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
@@ -38665,7 +38707,49 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(10, None)),
+        surfaces: Some(&trino_core::scene::node_surface(11, None)),
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "scenes/old-street/gen/decal-de743b0d",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 5.3125], [0.0, 1.0, 0.0, 2.5625], [0.0, 0.0, 1.0, 4.8125]],
+        },
+        model: Some(ModelId(0x9b084d59)) /* scenes/old-street/gen/decal-de743b0d */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0x80ffd40a)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(27),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: Some(&trino_core::scene::node_surface(12, None)),
         light: 0,
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         mask: None,
@@ -38726,10 +38810,10 @@ pub static PROPS_BYTES: [u8; 614] = [
     0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(917);
+    PropsSection::new(&PROPS_BYTES).for_nodes(919);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
-pub static SURFACE_SETS: [u8; 1040] = [
+pub static SURFACE_SETS: [u8; 1248] = [
     0, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     2, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 91, 204, 205, 214, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -38739,7 +38823,9 @@ pub static SURFACE_SETS: [u8; 1040] = [
     0, 64, 255, 255, 162, 201, 184, 75, 120, 8, 57, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 214, 160, 195, 116, 132, 3, 181, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 115, 80, 200, 236, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 115, 80, 200, 236, 0, 0, 0, 0, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
     trino_core::SurfaceSets::new(&SURFACE_SETS)

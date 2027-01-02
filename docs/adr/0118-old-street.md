@@ -26,15 +26,16 @@ may not move a house or a camera to look better.
 `tools/blender/old_street_kit.py` has one function per part, one `.glb` each. Footprint 3 m, snap
 1.5 m, a storey 3 m, a foundation 4 m deep so that a house can stand on a slope. Each part has
 its `snap.<type>` empties at its joins (ADR 0057), because #370 turns these files into
-`kits/old_town.kit.ron`. `old_street_layout.py` says where things stand, `old_street_scene.py`
+`kits/old_street.kit.ron`. `old_street_layout.py` says where things stand, `old_street_scene.py`
 writes the prefabs and the scene, and the numbers in all three are seeded from whole numbers:
 two runs write the same bytes.
 
 ### 3. The whole set of each texture stays in the repository
 
 Seven sets from Poly Haven (CC0) keep color, OpenGL normal, roughness, occlusion and height, so
-that #365 to #369 compare against the same masters. Only the colors are in the manifest: a map
-that no material reads is not baked. `tools/old_street_textures.py` fetches them, holds each to its
+that #365 to #369 compare against the same masters. The manifest names what something reads (the
+colors at first, the normal, occlusion-roughness-metalness and height maps since the surfaces
+came): a map that nothing reads is not baked. `tools/old_street_textures.py` fetches them, holds each to its
 SHA-256 and resizes them. Color 1024 (timber, grass: 512), normal and height 512, roughness and
 occlusion 256. The colors have 64 each, in a palette without dither (36 dB for the brick, two thirds
 of the size of 256 colors).
@@ -52,7 +53,8 @@ console build has no way to leave a group out today (only `package --profile` ha
 
 ### 5. Budgets
 
-Those of #361 stay as they were written; the baseline says where the street stands.
+Those of #361 stay as they were written; the baseline says where the street stood when it was first
+built, and [OLD_STREET.md](../OLD_STREET.md) has what it measures now.
 
 | Street view | Budget | Baseline |
 |---|---|---|
@@ -61,27 +63,27 @@ Those of #361 stay as they were written; the baseline says where the street stan
 | 3DS | 33 ms, 60 draws | not measured, 47 |
 | N64 with the Pak | 50 ms, 60 draws | **about 260 ms** (`scene budget`'s estimate), 47 |
 
-- The draw calls are held by the golden test. The times are not gated: they are about twice over
-  on the PC, and a gate that starts red says nothing.
+- The draw calls are held by the golden test. The times are not gated: the baseline was about twice
+  over on the PC, and a gate that starts red says nothing.
 - The base N64 has the memory (387 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
   does not make it faster.
 - Fewer triangles alone do not meet the PC's budget. Of the street view's 29.9 ms of GPU, 4x MSAA is 12.8
-  (5.8 of them in the ambient occlusion, which reads the multisampled depth: #310), and what is left at
+  (5.8 of them in the ambient occlusion, which then read the multisampled depth: #310, ADR 0137), and what is left at
   96x54 pixels, mostly the triangles, is 3.7. The page has the time by pass.
 
-### 6. The coordinator blesses its pictures, once per wave
+### 6. Its pictures are blessed at the merge, once for a batch of work
 
 The goldens are binary files, and every feature the street adopts moves them. Two branches that bless
-them can't be merged, only redone. So a lane of the epic leaves `tests/golden/pc/old_street_*` and
-`docs/media/old-street/` as they are and says in its report what it changed in the picture; whoever
-merges the wave blesses once, looks, and photographs the page again.
+them can't be merged, only redone. So a branch that adopts a feature leaves `tests/golden/pc/old_street_*`
+and `docs/media/old-street/` as they are and says in its pull request what it changed in the picture;
+whoever merges a batch blesses once, looks, and photographs the page again.
 
 ### 7. What the harness draws
 
 `xtask/tests/old_street_shots.rs` draws a frame the way the scene player does: blocks and mip
 chains, 4x MSAA on the High preset, cells and portals, local lights, a material per range.
-`cargo xtask scene shot` has none of the first three and ignores `materials`, so its picture of
-this scene is not the reference. The console pictures are the PC renderer's looks, not ares or
+`cargo xtask scene shot` draws every cell, with no mip chain and no MSAA, so its picture of this
+scene is not the reference. The console pictures are the PC renderer's looks, not ares or
 Azahar frames.
 
 ## Cost

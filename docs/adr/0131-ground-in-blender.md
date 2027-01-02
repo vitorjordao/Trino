@@ -50,9 +50,16 @@ Seconds from the scene's save:
 | The new ground is on screen | 3.87 | 4.64 |
 
 The person's own time (moving the house, going to Blender) is not in it. The GPU's clock was not pinned.
-**An idle editor window does not draw again by itself:** left alone, it showed nothing new 10 s after the
-export, and did as soon as the pointer moved. Its file watchers queue the change and do not ask for a
-frame (`crates/editor/src/app.rs`). That is an editor defect to fix apart from this ADR.
+The pointer moved during both runs. Left alone, the editor of that time showed nothing new 10 s after
+the export, and did as soon as the pointer moved; that defect is fixed since (a file changed on disk
+wakes an idle window).
+
+### Walking on it
+
+#375 asks that a character walk within 2 cm of the drawn ground. Along three lanes of the street the
+feet stay within that of the drawn cobbles and ground
+(`examples/old-street/tests/surface.rs`, over the walk's collision mesh, which is cut from what is
+drawn).
 
 ### The helpers alone
 
@@ -77,16 +84,18 @@ down, so nothing in its pictures asks for it.
   function. A person who models can sculpt it in Blender instead, and then moving a house means opening
   Blender again. After a move, the same `conform` call levels the new place and gives the old one back
   (the mesh keeps the calls); it is still not in the editor.
-- **Two grounds.** The consoles draw coarse copies built from the same functions (`street_low_*`), so a
-  change has to reach both, and a helper run on one mesh is not run on the other.
+- **Two grounds.** The consoles draw coarse copies built from the same functions (`street_low_*`), by
+  decision: the fine mesh is past their budgets (ADR 0118). So a change has to reach both, and a helper
+  run on one mesh is not run on the other.
 - **A seam.** The near ground and the hills around are two meshes, and the join still shows a little from
   high up (`birdseye`). Nothing checks that two ground meshes meet.
-- **The scene player cannot show this scene.** It does not load the asset groups a scene requires, so the
-  3.5 s above ends in a new run of the harness. The editor does show it and reloads it live (the trip
-  below).
+- **The 3.5 s above ends in a new run of the harness.** The scene player of that time did not load the
+  asset groups a scene requires; it does now. The editor shows the street and reloads it live (the trip
+  above).
 - **Speed on a big ground.** The helpers are Python over every face they reach: see "Big grounds".
-- **Layers are not drawn.** The weights are in the mesh and in the helpers' reports, and a scene or a
-  material file cannot name surface layers (#188), so what is seen is the vertex color.
+- **Layers are not drawn.** The weights are in the mesh and in the helpers' reports. A material file
+  can name surface layers now (#188), but the street's ground has no such material, so what is seen is
+  the vertex color.
 - **The level part is as coarse as the mesh.** Conform levels whole faces, so under a house the ground is
   flat as far out as its edges are long (`flat_past_margin`, 2.02 m on the street).
 - **Walls in the ground mesh.** The retaining wall's terrace is part of the ground, so a road beside it

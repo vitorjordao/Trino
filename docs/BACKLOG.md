@@ -451,7 +451,7 @@ shipping a 3D game first**, then by cost:
 
 ---
 
-## Done — static merging and proxies (2027-01-01, branch `env/merge`, GitHub #378, part of #381, ADR 0134)
+## Done — static merging and proxies (2027-01-01, GitHub #378, part of #381, ADR 0134)
 
 `static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
 building from its distance with one mesh of what can be seen of it.
@@ -495,7 +495,7 @@ The old street's dressed stone wears the same layout with it.
 
 `density` came with #363's views and `steps` with #366's parallax. Left: `masks` on a palette
 draw has no look for the entry index (#367).
-## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
+## Done — levels of detail made by the bake (2027-01-01, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
 (`asset-pipeline/src/simplify.rs`); `lod: Auto` draws each from where its error is one pixel; a level

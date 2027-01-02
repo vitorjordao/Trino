@@ -102,8 +102,8 @@ shared between objects is copied before it is written.
 
 ## Consequences
 
-- `model inspect` does not list the masks until #367 adds the `SURF` section. Until then the
-  smoke test reads the exported `.glb`.
+- `model inspect` lists the masks of an exported file, with or without a palette
+  (`xtask/tests/model_masks.rs`). The smoke test reads the exported `.glb` itself.
 - `kit check` (#370, ADR 0126) joins two pieces `age` bent with their borders locked and
   refuses them aged with nothing locked (`xtask/tests/kit.rs`, and the smoke test on its own
   exports).

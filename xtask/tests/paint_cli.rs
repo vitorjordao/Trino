@@ -107,6 +107,31 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     serde_json::from_str::<Value>(&budget).expect("budget JSON");
     assert!(budget.contains("\"reason\":\"painted\""), "{budget}");
 
+    // A part of a prefab is painted in the instance, by its name below the
+    // prefab's root, and the scene still checks.
+    std::fs::create_dir_all(dir.join("prefabs")).unwrap();
+    write(
+        "prefabs/hut.prefab.ron",
+        "(version: 1, root: (name: \"hut\", children: [\n    (name: \"side\", model: \
+         Some((path: \"models/box\"))),\n]))\n",
+    );
+    write(
+        "scenes/huts.scene.ron",
+        "(version: 18, name: \"huts\", entities: [\n    (name: \"hut\", prefab: Some((path: \
+         \"prefabs/hut\")), transform: (position: (0.0, 0.0, 0.0))),\n])\n",
+    );
+    let huts = "scenes/huts.scene.ron";
+    let mut part = fill;
+    (part[2], part[3]) = (huts, "hut/hut/side");
+    let made = xtask(&dir, &part);
+    assert!(made.status.success(), "{}", json(&made));
+    let o = xtask(&dir, &["paint", "info", huts, "--json"]);
+    assert_eq!(json(&o)["painted"][0]["entity"], "hut/hut/side");
+    let o = xtask(&dir, &["scene", "check", huts]);
+    let said = [o.stdout, o.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
+    assert!(o.status.success() && !said.contains("not found"), "{said}");
+
     // A wrong condition names the thing that is wrong.
     let o = xtask(
         &dir,

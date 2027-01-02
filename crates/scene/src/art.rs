@@ -798,34 +798,49 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
 impl crate::Entity {
     /// Name `path` as the paint of the drawn item `item` (issue #372), where
     /// this entity (`own`, its name path) is what the scene writes: its own
-    /// `paint:`, or, for an instance, its override of that part.
-    pub fn set_paint(&mut self, own: &str, item: &str, path: &str) -> Result<(), String> {
-        let part = match item.strip_prefix(own) {
-            Some("") => "",
-            Some(rest) => rest
-                .strip_prefix('/')
-                .ok_or_else(|| format!("`{item}` is no part of `{own}`"))?,
-            None => return Err(format!("`{item}` is no part of `{own}`")),
+    /// `paint:`, or, for an instance, its override of that part of the prefab
+    /// (in `lib`), which the draw names under the prefab's root
+    /// (`cottage-1/cottage/shell`) and the override without it (`shell`).
+    pub fn set_paint(
+        &mut self,
+        own: &str,
+        item: &str,
+        path: &str,
+        lib: &Library,
+    ) -> Result<(), String> {
+        if item == own {
+            self.paint = Some(path.to_string());
+            return Ok(());
+        }
+        let part = (item.strip_prefix(own))
+            .and_then(|rest| rest.strip_prefix('/'))
+            .ok_or_else(|| format!("`{item}` is no part of `{own}`"))?;
+        let Some(instance) = &mut self.prefab else {
+            return Err(format!(
+                "`{item}` is not written in the scene: add `paint: Some(\"{path}\")` where it is"
+            ));
         };
-        match &mut self.prefab {
-            Some(instance) => {
-                let target = part;
-                match instance.overrides.iter_mut().find(|o| o.target == target) {
-                    Some(o) => o.paint = Some(path.to_string()),
-                    None => instance.overrides.push(crate::Override {
-                        target: target.to_string(),
-                        paint: Some(path.to_string()),
-                        ..crate::Override::default()
-                    }),
-                }
-            }
-            None if item == own => self.paint = Some(path.to_string()),
-            None => {
-                return Err(format!(
-                    "`{item}` is not written in the scene: add `paint: Some(\"{path}\")` where \
-                     it is"
-                ));
-            }
+        let (root, _) = lib.expand(instance)?;
+        let target = match part.strip_prefix(root.name.as_str()) {
+            Some("") => "",
+            Some(rest) => rest.strip_prefix('/').unwrap_or(part),
+            None => part,
+        };
+        // (A part of a prefab inside this one is not this one's.)
+        if crate::prefab::find_by_name_path_ref(&root, target).is_none() {
+            return Err(format!(
+                "`{item}` is not a part `{}` writes: add `paint: Some(\"{path}\")` in the prefab \
+                 that writes it",
+                instance.path
+            ));
+        }
+        match instance.overrides.iter_mut().find(|o| o.target == target) {
+            Some(o) => o.paint = Some(path.to_string()),
+            None => instance.overrides.push(crate::Override {
+                target: target.to_string(),
+                paint: Some(path.to_string()),
+                ..crate::Override::default()
+            }),
         }
         Ok(())
     }

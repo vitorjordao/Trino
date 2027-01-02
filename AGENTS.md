@@ -3626,6 +3626,11 @@ cargo test --workspace
 - **A local run keeps the player's quality in `target/save/<game>.quality`.** After a
   game's `set_quality` or a bench, later runs start there, not at the project default;
   delete the file or force `TRINO_QUALITY` when comparing presets.
+- **A filter over a scaled scene must not repeat the per-pixel work in each tap.** The
+  post composite's CAS tone mapped all five of its taps (+2.1 ms at 1080p on an iGPU, as
+  much as a scale of 0.9 saves). It reads a target tone mapped once at the render size now
+  (`post::ScaledPass`, ADR 0023 §3). Price a sharpen or a blur with the scale it comes
+  with, and with the sharpen at 0.
 - **Draw the HUD after the frame's last 3D draw.** Below or above a render scale of 1,
   everything up to the last 3D draw (2D included) renders at the preset's scale and is
   upscaled; only the 2D after it draws at the window's resolution. 2D coordinates are

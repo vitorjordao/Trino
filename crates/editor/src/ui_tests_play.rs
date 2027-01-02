@@ -1295,6 +1295,11 @@ fn play_here_draws_the_painted_masks() {
     let scene = "scenes/selftest-paint.scene.ron";
     h.state_mut().cmds.push(Cmd::OpenScene(scene.into()));
     h.step();
+    // (A console draws a painted copy of the model: no mask.)
+    let app = h.state_mut();
+    let pc = trino_platform_pc::SimProfile::Native;
+    app.game_view
+        .set_profile_tier(pc, trino_core::HwTier::Base, &app.project);
     run(&mut h, Cmd::PlayHere);
     h.run_steps(3);
     let app = h.state();

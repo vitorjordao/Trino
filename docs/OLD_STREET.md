@@ -92,6 +92,11 @@ ffmpeg -y -framerate 60 -start_number 312 -i target/walk-clip/frame_%06d.png -vf
   and draws it in the scene's wind, at the quality preset's density and distances
   (`draw_street`; `Shown::plants`). The consoles have no grass there: the engine's tuft has no
   console model, so the export's `PLANTS` names no blob.
+- **Nothing is compiled while you walk.** As its group loads, the game asks the renderer for what
+  the street is drawn with (`warm_up`: its light, its sun cascades, its post stack, and its
+  surfaces by name, as a renderer builds only the kinds it has seen). Without it the first frame
+  of the street built 13 pipelines. A headless run skips it: its pictures must not depend on how
+  fast a machine compiles.
 - **The room has its own light**, as a game would do it: its cell's `environment` (here the
   exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
   and with the eye inside the sun comes in only as far as the door is open. One sun map leaks a

@@ -128,7 +128,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   and Web, [ADR 0123](docs/adr/0123-surface-palettes.md), GitHub #380). The pipelines of its palettes and
   grounds followed what frames drew with, and a frame of 2D alone drew with no light: the level's first
   frame compiled them. Now its request counts (`with_linear`, `with_cascades`); the scene player names
-  its scene's cascades and surfaces.
+  its scene's cascades and surfaces, and so does the old street's game.
 - **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
   with everything of this release, against a floor of 32 KB. Its steps are built by size and the
   probes no N64 reaches are left out of the ROM; no golden or ceiling moved.

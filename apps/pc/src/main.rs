@@ -703,7 +703,13 @@ fn main() {
         let mut config = trino_runner_pc::RunConfig::new("Old Street", ".");
         config.save_name = "old-street".into();
         config.default_profile = Some(trino_platform_pc::SimProfile::Native);
-        trino_runner_pc::run(config, old_street::OldStreetGame::new);
+        // (As the boot's own warm-up: `off` asks for none.)
+        let warm = !trino_runner_pc::headless::requested()
+            && std::env::var("TRINO_PRECOMPILE").as_deref() != Ok("off");
+        trino_runner_pc::run(config, move |screen| {
+            let game = old_street::OldStreetGame::new(screen);
+            if warm { game.warming() } else { game }
+        });
         return;
     }
 

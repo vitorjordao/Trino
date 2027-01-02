@@ -351,9 +351,12 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
             ));
         }
         c.check(h, "play for real", true);
-        run(h, Cmd::TogglePlay, 6);
+        // (A game that did not run is not playing: a toggle would start it.)
         if h.state().play.is_some() {
-            c.problem("play for real: Stop left the game running");
+            run(h, Cmd::TogglePlay, 6);
+            if h.state().play.is_some() {
+                c.problem("play for real: Stop left the game running");
+            }
         }
     }
     run(h, Cmd::FocusTab(Tab::Scene), 6);

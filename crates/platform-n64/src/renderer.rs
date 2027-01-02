@@ -918,7 +918,10 @@ impl N64Renderer {
             .extend(core::iter::repeat_n(bind, added));
     }
 
-    /// Hand every pending RSP command to the overlay, in order.
+    /// Hand every pending RSP command to the overlay, the draws that share a
+    /// texture one after another, so TMEM loads it once for them: they are
+    /// opaque and z-buffered, so their order doesn't show (the old street's
+    /// walk: 21.6 to 10.7 uploads a frame).
     fn submit_rsp(&mut self) {
         trino_core::zone!("rsp submit");
         self.trim.note(1, self.pending_rsp.len());
@@ -926,22 +929,39 @@ impl N64Renderer {
         if self.profile.is_some() {
             return self.submit_rsp_timed();
         }
+        let p = &self.pending_rsp;
+        // The CPU batch is flushed: its sort keys are free to hold these.
+        let order = &mut self.order;
+        order.clear();
         let mut i = 0;
-        while i < self.pending_rsp.len() {
-            let w = &self.pending_rsp[i];
-            if w[0] & rsp::PALETTE != 0 {
-                let p = &self.pending_rsp;
+        while i < p.len() {
+            let f = p[i][0] & (rsp::PALETTE | rsp::TEXTURED | rsp::COLORED);
+            let tex = if f & rsp::TEXTURED != 0 {
+                p[i + 1][rsp::TEX_BIND]
+            } else {
+                0
+            };
+            order.push((tex.into(), u64::from(f) << 32 | i as u64));
+            i += if f & rsp::PALETTE != 0 {
+                3
+            } else if f != 0 {
+                2
+            } else {
+                1
+            };
+        }
+        order.sort_unstable();
+        for &(_, key) in order.iter() {
+            let (f, i) = ((key >> 32) as u32, key as u32 as usize);
+            let w = &p[i];
+            if f & rsp::PALETTE != 0 {
                 submit_palette(&self.sprites, w, &p[i + 1], &p[i + 2]);
-                i += 3;
-            } else if w[0] & rsp::TEXTURED != 0 {
-                submit_textured(&self.sprites, w, &self.pending_rsp[i + 1]);
-                i += 2;
-            } else if w[0] & rsp::COLORED != 0 {
-                submit_colored(w, &self.pending_rsp[i + 1]);
-                i += 2;
+            } else if f & rsp::TEXTURED != 0 {
+                submit_textured(&self.sprites, w, &p[i + 1]);
+            } else if f & rsp::COLORED != 0 {
+                submit_colored(w, &p[i + 1]);
             } else {
                 unsafe { ffi::trino_rsp_draw(w.as_ptr()) };
-                i += 1;
             }
         }
         self.pending_rsp.clear();
@@ -1162,6 +1182,13 @@ impl N64Renderer {
         self.pose_cache.clear();
         self.memo_gen = self.memo_gen.wrapping_add(1);
         true
+    }
+
+    /// How many draws the memo has answered by moving a remembered command
+    /// (a pan, or the draw itself moved), since boot: what the self-test
+    /// checks a pan does.
+    pub fn memo_moves(&self) -> u32 {
+        MEMO_MOVES.load(Ordering::Relaxed)
     }
 
     /// See [`N64Renderer::set_rsp_stream`].
@@ -1576,6 +1603,19 @@ pub fn take_drain_us() -> u32 {
     d
 }
 
+/// Remembered commands moved to where their draw now is, since boot
+/// ([`N64Renderer::memo_moves`]). A static for the reason [`DRAIN_US`] is one.
+static MEMO_MOVES: AtomicU32 = AtomicU32::new(0);
+
+#[inline]
+fn count_memo_move() {
+    // Load and store: one thread, and no read-modify-write on the VR4300.
+    MEMO_MOVES.store(
+        MEMO_MOVES.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+}
+
 /// Gouraud triangle (vertex colors only).
 /// A memoized draw whose sphere left the band: are its vertices still
 /// inside ([`rsp_hull_inside`])? Out of line: it's off the hot path.
@@ -1611,10 +1651,11 @@ fn hull_inside(
     ctx: &TnlContext,
     meshes: &BTreeMap<u32, (Vec<u8>, MeshLayout)>,
     model: ModelId,
+    submesh: u8,
     matrix: &Mat34,
 ) -> bool {
     meshes.get(&model.0).is_some_and(|(tmdl, layout)| {
-        let mesh = Mesh::from_layout(tmdl, layout);
+        let mesh = Mesh::from_layout(tmdl, layout).with_submesh(submesh);
         rsp_hull_inside(ctx, &mesh, &ctx.projection().0.mul(matrix))
     })
 }
@@ -2305,16 +2346,26 @@ impl Renderer for N64Renderer {
                 // Moved (a pan, or the draw itself): still inside the band
                 // where it is now (its sphere, or else its vertices: a
                 // ground tile whose sphere crosses the band)? Else the draw
-                // takes the full path (maybe the CPU's). A colored command
-                // (fog, a colored light) is reused only unmoved: its fog
-                // row follows the view, and a move may take it into the fog
-                // band where its edges need splits.
-                let colored = w[0] & (rsp::COLORED | rsp::TEXTURED) != 0;
+                // takes the full path (maybe the CPU's). An untextured
+                // colored command (fog, a colored light) is reused only
+                // unmoved: under fog a move may take it into the fog band,
+                // where its edges need splits. A textured one passed the
+                // short-edge test (`RspReject::Textured`), which a move
+                // under the same rotation cannot change, so no fog splits
+                // it either; its color and texture words don't follow the
+                // translation.
+                let colored = w[0] & rsp::COLORED != 0;
                 if !lit
                     && (still
                         || (!colored
                             && (rsp_band(&self.tnl_ctx, pan.center(mt), pan.r2)
-                                || hull_inside(&self.tnl_ctx, &self.meshes, model, matrix))))
+                                || hull_inside(
+                                    &self.tnl_ctx,
+                                    &self.meshes,
+                                    model,
+                                    params.submesh,
+                                    matrix,
+                                ))))
                 {
                     let t0 = if self.profile.is_some() { now_us() } else { 0 };
                     if !still {
@@ -2324,6 +2375,7 @@ impl Renderer for N64Renderer {
                         w[..rsp::DRAW_WORDS].copy_from_slice(&c);
                         w[rsp::DRAW_WORDS..rsp::DRAW_WORDS + 3].copy_from_slice(&sb);
                         w[MEMO_T..MEMO_T + 3].copy_from_slice(&t);
+                        count_memo_move();
                         prof::bump(prof::Counter::MemoMoved);
                     }
                     // Straight from the memo into the queue (no copies on

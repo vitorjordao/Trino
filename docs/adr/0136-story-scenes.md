@@ -43,7 +43,7 @@ ending. A PC or Web game holds its recap until the level's pipelines are built: 
 load's start it asks `Renderer::precompile` for what the level draws with (`with_linear`,
 `with_precision`, `with_surfaces`; plain `EVERYTHING` leaves those to the first frame),
 and says `set_hold(!renderer.precompile_status().is_done())` before each update. The
-engine's scene player asks when it opens a scene (`ScenePlayer::precompile_request`).
+engine's scene player asks when it opens a scene (`ScenePlayer::warm_up`).
 
 The player holds the current panel's group and the next one's, and lets go of the others.
 A group is held by each who asked for it (`trino_core::GroupHolder`: the game's
@@ -114,15 +114,15 @@ longer than its camera and twice its fade, so the preview is not the black of it
 
 ## Measured
 
-**Base N64** (CI, ares without the Expansion Pak, run 53174957405 against
-`env/wave3` at 1c32289b). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
+**Base N64** (CI, ares without the Expansion Pak, against the build without story
+scenes, commit `1c32289b`). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
 336 bytes smaller, and the heap's slack over the whole self-test is 73 728 bytes on both
 (the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
 30 KB larger than the default one.
 
-**The recap over a real level** (the old street of #361, whole: it has no interior
-group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
-the loaders before and after alternated in one `trun --bench` call, two runs of each
+**The recap over a real level** (the old street of #361 as it was then, whole: it had no
+interior group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
+the loaders before and after alternated in one session alone on the machine, two runs of each
 (`cargo test --release -p trino-app-pc recap -- --ignored --nocapture`):
 
 | under the recap | before | after |
@@ -134,26 +134,33 @@ the loaders before and after alternated in one `trun --bench` call, two runs of 
 
 The load itself is covered. The table's first frame of the street built pipelines: the boot's
 plain `EVERYTHING` warm-up leaves the linear tier and the post stack's 32 bits to it. With the
-level's own request at the load's start (`ScenePlayer::precompile_request`, the recap held
-until it is done), that frame builds none (`pipes=0`; 24 without the request, which the test's
-assert catches). Measured in a later `trun --bench` call, two runs:
+level's own warm-up at the load's start (`ScenePlayer::warm_up`, the recap held until it is
+done), that frame builds none (`pipes=0`; 24 without it, which the test's assert catches). The
+warm-up names what the level draws with, its sun cascades too, and shows the renderer its
+surfaces first, or the march of a parallax would be built in that frame. Measured on the
+street of 2027-01-02, two runs:
 
 | under the recap | first 3D frame of the street | a steady frame |
 |---|---|---|
-| CPU | 20–24 ms | 6–8 ms |
-| of it `end_frame`'s uploads and submits | 14–18 ms | 1.3–1.9 ms |
-| wait for the GPU | 17–21 ms | 13–19 ms |
-| static shadow casters sent | 13 MB | none |
-| frame time | 37–46 ms | about 20–27 ms |
+| CPU | 18–21 ms | 5–6.5 ms |
+| of it `end_frame`'s uploads and submits | 11–14 ms | 0.9–1.3 ms |
+| wait for the GPU | 19 ms | 6 ms |
+| static shadow casters sent | 11 MB | none |
+| frame time | 37–40 ms | about 11 ms |
 
-Every frame under the recap stays at 12–16 ms. The one long frame left is the cut to the
-street, and it is over 16.6 ms: the scene's steady frame already is on this integrated GPU,
-and the first one also sends 13 MB of static shadow casters and makes the driver's first
-submit of the level. Drawing the level once under the last panel moves that cost (54–64 ms)
-under a still picture, and the cut to the street is 36–38 ms. Without a recap the longest frame
-while loading went from 126–155 ms to 96–105 ms (the loader's measurement). No asset alone
+Every frame under the recap stays at or below 14.3 ms. The one long frame left is the cut to
+the street: it sends 11 MB of static shadow casters and makes the driver's first submit of the
+level. Drawing the level once under the last panel moves that cost (32–47 ms) under a still
+picture, and the cut to the street is 24–35 ms. Without a recap the longest frame while loading
+went from 126–155 ms to 96–105 ms (the loader's measurement; 89–115 ms on that street). No asset alone
 took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
 pump is 8.5 ms (`group_stream.rs`).
+
+**The room's group** (`old_street_room`, #380), PC release, 2027-01-02, two runs each
+(`the_recap_covers_the_old_street_room_load`): under the recap it was ready after 48 and 362
+frames, well before the cut, and alone after 2; no frame was over 16.7 ms up to the cut either
+way, and the first frame inside takes 7.9 to 8.1 ms. In a browser: not measured, the web build
+of the street plays no story.
 
 **The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
 over animation frames in Chromium on CI's software GPU, without drawing it: with block

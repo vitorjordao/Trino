@@ -2695,7 +2695,7 @@ impl App {
             }
             // (From the scene with the names given so far: parts of one
             // instance are named on one entity.)
-            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &self.lib, &f) {
+            let (owner, entity) = match named_by(&self.doc_at(path)?.scene, &self.lib, &f) {
                 Ok(found) => found,
                 Err(e) => {
                     failed.get_or_insert(format!(
@@ -2729,6 +2729,14 @@ impl App {
         }
         doc.unwritten = left;
         failed
+    }
+
+    /// The open document at `path`, to read.
+    fn doc_at(&self, path: &Path) -> Option<&Doc> {
+        let others = self.parked.iter().chain(&self.open_docs);
+        std::iter::once(&self.doc)
+            .chain(others)
+            .find(|d| d.path == path)
     }
 
     /// The open document at `path`, in front or not.

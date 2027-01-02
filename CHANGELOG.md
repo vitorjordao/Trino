@@ -124,9 +124,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   surface first drawn after a background warm-up draws flat for the frames until they are in.
   After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
   `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
-- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
-  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
-  reaches are left out of the ROM; no golden or ceiling moved.
+- **A level that loads under a loading screen or a story's panel is warmed for its own light** (PC
+  and Web, [ADR 0123](docs/adr/0123-surface-palettes.md), GitHub #380). The pipelines of its palettes and
+  grounds followed what frames drew with, and a frame of 2D alone drew with no light: the level's first
+  frame compiled them. Now its request counts (`with_linear`, `with_cascades`); the scene player names
+  its scene's cascades and surfaces, and so does the old street's game.
+- **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
+  with everything of this release, against a floor of 32 KB. Its steps are built by size and the
+  probes no N64 reaches are left out of the ROM; no golden or ceiling moved.
 - **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
   drew the change at its next input. The file watchers ask for the frame; an idle editor still
   draws none.
@@ -160,9 +165,6 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `EntityStore::draw_in_opts` and `draw_nodes_opts` with `LodStates`. The level drawn starts 10 % nearer
   until the object leaves it, so a camera that breathes at a start no longer flips the mesh. `draw`,
   `draw_in`, `draw_nodes` and `SceneNode::lod_from` ask nothing of the past and pick as before.
-- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
-  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
-  reaches are left out of the ROM; no golden or ceiling moved.
 - **Ambient occlusion under MSAA costs about 1 ms more than without, not about 5** (PC,
   [ADR 0137](docs/adr/0137-ambient-occlusion-under-msaa.md), GitHub #310). Its passes read
   one single-sampled copy of the depth instead of the multisampled one. Above 540 lines some open
@@ -390,8 +392,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
   entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
-  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
-  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  copy, each painted copy a draw of its own (on the CPU T&L where the model has no surface palette); the
+  N64 and the 3DS get a copy of the model with vertex colors, counted by `assets report`. Over a palette
+  model the paint changes the surfaces the palette draws; a burned palette model with no paint draws its
+  palette on the PC now. `Renderer::set_draw_mask` is a default method. A scene
   with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
   GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
@@ -436,6 +440,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
   working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
   until your own `unload_group`, even after `CellGroups` that streamed it lets go.
+- **The old street after the environment art** (GitHub #361): surface maps, levels of detail, trims,
+  kit runs, projected marks and house A's broken corners, cascades, AO Low and a warmer ground.
+  [docs/OLD_STREET.md](docs/OLD_STREET.md) has the baseline beside it, what each feature costs and
+  what is still over 16.6 ms at 1080p High.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
@@ -466,7 +474,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
-  target to those asset groups' models (the engine's own holds the old street alone).
+  target to those asset groups' models (the engine's own holds the old street alone). Surface palettes count:
+  `texture report` and the budget have a line for each on the PC and the Web, and a palette model's surfaces are
+  measured one by one on those platforms.
 - **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
   grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
   [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.

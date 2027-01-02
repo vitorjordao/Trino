@@ -57,8 +57,9 @@ pub enum PcGpuReject {
     /// its triangles goes to the GPU path (ADR 0016 §15). The budget can't
     /// see textures and doesn't predict it.
     TextureAlpha,
-    /// A painted instance (issue #372): its colors are the mask's, which
-    /// the CPU path reads in place of the mesh's (ADR 0128).
+    /// A painted instance (issue #372) of a model without a palette: its
+    /// colors are the mask's, which the CPU path reads in place of the
+    /// mesh's (ADR 0128).
     Painted,
     /// The GPU path is turned off (`TRINO_PC_TNL=cpu`,
     /// `PcRenderer::set_hw_tnl(false)`): a draw it would have taken.

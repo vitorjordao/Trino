@@ -3016,9 +3016,7 @@ cargo test --workspace
   (`ui_tests::engine_content`: each project starts with the baked folder and its record).
 - **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
   ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
-- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
-  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
-- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+- **`scene shot` draws no mip chain, no MSAA and every cell (no portal culling).** A picture of a
   textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
@@ -3042,26 +3040,13 @@ cargo test --workspace
 - **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
   review found by running the helpers in the documented order on walls with a thickness,
   aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
-- **An entity hidden on a platform loses its collider there** (#364): `platforms: (n64:
-  Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
-  A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
-  and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
 - **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
   Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
   `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
   portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
   takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
-  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
-- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
-  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
-  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
-  per-part materials there.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
+  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`). `physics check`
+  and `physics query` read the PC's version of a scene unless `--platform` says otherwise.
 - **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
   `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
   instance, the mesh shared.
@@ -3089,9 +3074,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist: a change to what the
   engine does for a place updates the skill's "What Trino does" table in the same PR.
 
-- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
-  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
-  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5). A palette
+  model reads the mask as its surfaces (a second `SurfVertex` stream per mask in the
+  palette's slot). Any other model's mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`): the mesh pipelines use all 16 vertex attributes.
+- **A mask starts from the model's own surfaces** (`paint::own_surfaces`), not from the plain
+  surface: on a palette model a mask of plain values would repaint every vertex as entry 0.
 - **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
   vertices moves every file through the transfer by place; a lossy one fails the PC bake
   until `cargo xtask paint transfer`.
@@ -3838,7 +3826,15 @@ cargo test --workspace
 - **`f32::clamp` and `Ord::clamp` assert `lo <= hi` in release builds too** (and panic on
   a NaN bound): a slider narrower than its knob crashed the UI draw. Where a bound comes
   from data or geometry, use `trino_core::math::clamp_or` / `clamp_or_i32` (the same
-  result when the bounds are in order).
+  result when the bounds are in order). On the N64 a runtime-bounded `f32::clamp` also links its
+  panic's float printing: ~27 KB of heap for one line of the old street (2027-01-02).
+- **A world's scale decides what the N64's RSP takes.** A textured edge deeper than 3 world units
+  is split, so the draw goes to the CPU: the old street at 1 m = 1 unit took 280 ms a frame, drawn at
+  1/4 (`old_street::DRAW_SCALE`: every length, fog and shadows too) 86. Also CPU: a material without a
+  texture on a mesh with UVs (give it a white one) and UVs past 32 repeats.
+- **The N64's memo moves a command only under the same view rotation.** A turning camera
+  rebuilds every RSP draw; an untextured colored (fogged) command is reused only unmoved. The
+  RSP's draws of a batch are ordered by texture, not in the game's order.
 - **A float loop counter stops counting past 2^24** (`c += 1.0 == c`): clip events and
   root motion looped forever on a tiny clip duration. Count cycles in integers.
 - **Size products from a header wrap on the consoles' 32-bit `usize`** (and wasm32's):
@@ -4521,9 +4517,6 @@ cargo test --workspace
 - **A "do the sides tile" check must compare the seam with the sharpest column step
   inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
   though the same joint tiled inside.
-- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
-  any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
-  measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - **A palette draw is a variant of the surface pipeline family, not of layer sets.** What
   ensures or warms that family asks for `palettes` too: `ensure_surface` once ran only with
   layer sets, and a game with a palette and none drew nothing, with no wgpu error
@@ -4689,6 +4682,10 @@ cargo test --workspace
 - **Two endpoints a block don't hold three channels that go their own ways:** BC7 mode 6 alone left an
   occlusion / roughness / metalness map at 22 to 25 dB. A new packed format is measured on channels that
   are not correlated.
+- **Never mark "no answer" with a value a real one can touch** (ADR 0135, #379): a cascade says -1
+  outside its box and the shader asked `b >= 0.0`. Metal's fast math turns `1 - lit / 9` of a fully
+  lit point into a hair under 0, so lit ground took the next, coarser map, and a ghost stood around
+  each shadow on Macs only. Ask halfway (`b > -0.5`); macOS CI's `cascades` tests hold it.
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
@@ -4697,11 +4694,6 @@ cargo test --workspace
   (2 ms of an iGPU's frame). What a surface doesn't use goes in another variant
   (`surface::Relief`, and `surface::Fill` for a ground's slots and a palette); compare
   `RADV_DEBUG=shaderstats` of a scene that doesn't use a feature.
-- **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
-  #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
-  cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in
-  another variant (`surface::Relief`, `//#march`); compare `RADV_DEBUG=shaderstats` of a scene that
-  doesn't use a feature.
 - **A pipeline a scene is first to ask for can stall that frame** (ADR 0122 §6): a warm-up
   can't plan what only a draw shows, and `warm_wait` then waits for the job (481 ms for the
   parallax depth variants). Draw without the feature while the job is still to come, if what it

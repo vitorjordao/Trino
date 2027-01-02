@@ -665,6 +665,7 @@ fn rsp_checks(r: &mut N64Renderer) {
         r.draw_model_matrix(card, &grid, Material::VertexLit, &unlit);
         r.end_frame();
     });
+    memo_pan_check(r, &unlit);
     pixel_check(r, "rigid parts", &|r| {
         r.begin_frame(Color::BLACK);
         setup(r);
@@ -802,6 +803,46 @@ fn pixel_check(r: &mut N64Renderer, what: &str, draw: &dyn Fn(&mut N64Renderer))
         ));
     } else {
         runtime::log(&alloc::format!("TRINO_RSP:pixels {what}: {msg}\n"));
+    }
+}
+
+/// A textured draw the camera pans past comes from the memo, its command
+/// moved, and paints what a command built for that view paints (in fog, so
+/// the color words count).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn memo_pan_check(r: &mut N64Renderer, params: &ModelParams) {
+    let at = translation(Vec3::new(0.0, 0.0, 4.0));
+    let mut shot = |x: f32, fresh: bool| {
+        r.begin_frame(Color::BLACK);
+        // A changed light drops every remembered command.
+        if fresh {
+            r.set_light(&WARM);
+        }
+        r.set_light(&FOGGY);
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(x, 0.0, 0.0),
+            target: Vec3::new(x, 0.0, 1.0),
+            ..Camera3::default()
+        });
+        r.draw_model_matrix(CARD, &at, Material::VertexLit, params);
+        r.end_frame();
+        let mut px = [Color::BLACK; 169];
+        for (i, p) in px.iter_mut().enumerate() {
+            let (x, y) = (142 + (i % 13) as u32 * 3, 102 + (i / 13) as u32 * 3);
+            *p = r.read_pixel(x, y).unwrap_or(Color::BLACK);
+        }
+        (px, r.memo_moves())
+    };
+    let (still, before) = shot(0.0, false);
+    let (moved, after) = shot(0.05, false);
+    let (fresh, _) = shot(0.05, true);
+    if after == before {
+        runtime::log("TRINO_TEST_FAIL:rsp memo pan: the textured draw was built again\n");
+    } else if moved != fresh || moved == still {
+        runtime::log("TRINO_TEST_FAIL:rsp memo pan: the moved command paints other pixels\n");
+    } else {
+        runtime::log("TRINO_RSP:memo pan: a textured draw moved, pixels as built\n");
     }
 }
 

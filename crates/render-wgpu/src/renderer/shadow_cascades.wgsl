@@ -142,7 +142,9 @@ fn cascade_blocked(k: u32, world: vec3<f32>, wn: vec3<f32>, ndl: f32) -> f32 {
 fn cascade_from(k: u32, world: vec3<f32>, wn: vec3<f32>, ndl: f32) -> f32 {
     for (var i = k; i < P.count; i = i + 1u) {
         let b = cascade_blocked(i, world, wn, ndl);
-        if b >= 0.0 {
+        // (Not `>= 0.0`: a lit point's `1 - lit / n` is a hair under it on a
+        // GPU that divides by multiplying, and the coarser map showed.)
+        if b > -0.5 {
             return b;
         }
     }

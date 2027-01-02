@@ -35,7 +35,7 @@ use crate::model::ModelOptions;
 use crate::record::chain;
 use crate::resolve::resolve_source;
 use crate::texture::bc::{BcFormat, BlockSprite, Traits};
-use crate::texture::{Ktx2Mode, ktx2};
+use crate::texture::{Ktx2Mode, TexKind, TextureReport, ktx2};
 
 /// One texture array of a baked palette, as a PC host uploads it.
 pub struct Array<'a> {
@@ -234,6 +234,25 @@ pub(crate) fn inputs(
         )?);
     }
     Some(out)
+}
+
+/// What the palette `logical` is to the products' key: the settings of its
+/// sprites, and every file it reads for `platform`, relative to `assets/`.
+/// The PC and the Web pick surfaces and fold no colors: the definition does.
+pub(crate) fn key_inputs(
+    assets_root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    logical: &str,
+) -> Option<(String, Vec<String>)> {
+    let (def, file) = load_def(assets_root, manifest, logical).ok()?;
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        return Some((String::new(), vec![file]));
+    }
+    let said = (def.entry_sprites().chain(def.dirt.as_deref()))
+        .map(|s| format!("{:?}", sprite_decl(manifest, s).ok()))
+        .collect();
+    Some((said, inputs(assets_root, manifest, platform, logical)?))
 }
 
 /// The declared file of every sprite the palette names: part of what the
@@ -600,6 +619,72 @@ pub fn texture_bytes(
         None => 0,
     };
     Ok(layers * (color.chain_bytes(w, h) + BcFormat::Bc7.chain_bytes(w, h)) + dirt)
+}
+
+/// `texture report`'s line of the palette `logical` on `platform` (the PC or
+/// the Web): [`texture_bytes`] in memory. The Web's `bytes` is the download,
+/// the KTX2 files the bake writes, so the layers are encoded to know it.
+pub fn report(
+    assets_root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    logical: &str,
+) -> Result<TextureReport, String> {
+    let (def, _) = load_def(assets_root, manifest, logical)?;
+    // The bake's checks: one size for every layer, a dirt of a legal one.
+    let textures = textures(assets_root, manifest, platform, logical, &def)?;
+    let memory_bytes = texture_bytes(assets_root, manifest, platform, logical)?;
+    let (width, height) = (textures.width, textures.height);
+    let rgba8 = |w, h| trino_core::mip::rgba8_chain_bytes(w, h) as u64;
+    let dirt = textures.dirt.as_ref().map_or(0, |d| rgba8(d.0, d.1));
+    let rgba8 = 2 * array_layers(textures.indices.len()) as u64 * rgba8(width, height) + dirt;
+    let (bytes, budget) = match platform {
+        Platform::Web => {
+            let mut download = 0;
+            for layer in layers(logical, &textures) {
+                download += encode_layer(platform, &def, &layer)?.0.len() as u64;
+            }
+            let budget = trino_core::Caps::WEB.texture_memory_bytes as u64;
+            (download, Some(budget))
+        }
+        _ => (memory_bytes, None),
+    };
+    let dirt = match &textures.dirt {
+        Some(_) => " and the dirt",
+        None => "",
+    };
+    Ok(TextureReport {
+        platform,
+        format: match (platform, def.color_format.as_str()) {
+            (Platform::Web, "BC1") => Ktx2Mode::Etc1s.name().into(),
+            (Platform::Web, _) => Ktx2Mode::Uastc.name().into(),
+            (_, format) => format.into(),
+        },
+        width,
+        height,
+        bytes,
+        levels: trino_core::mip::levels(width, height),
+        psnr: None,
+        memory: "VRAM",
+        memory_bytes,
+        memory_budget: budget,
+        note: Some(format!(
+            "a surface palette: {} surfaces in a color and a maps array of {} layers{dirt}; \
+             PSNR not measured",
+            textures.indices.len(),
+            array_layers(textures.indices.len()),
+        )),
+        auto: false,
+        reason: "the palette file's `color_format`, maps and dirt BC7".into(),
+        threshold: None,
+        kind: TexKind::Color,
+        angle: None,
+        max_angle: None,
+        normal: None,
+        content: "surface palette",
+        candidates: Vec::new(),
+        rgba8: Some(rgba8),
+    })
 }
 
 /// What a model's bake needs of the palette it names.

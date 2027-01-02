@@ -82,7 +82,7 @@ impl PcRenderer {
             // Looked for again once the new renderer's frames compile.
             follow_ups: _,
             blend_drawn,
-            linear_drawn,
+            drawn,
             cascades_asked,
             cascades_lit,
             shadow_pipes: _,
@@ -389,7 +389,7 @@ impl PcRenderer {
         // frames go on meanwhile.
         self.paced = *paced;
         self.blend_drawn = *blend_drawn;
-        self.linear_drawn = *linear_drawn;
+        self.drawn = *drawn;
         self.cascades_asked = *cascades_asked;
         self.cascades_lit = *cascades_lit;
         for mut request in take(asked) {

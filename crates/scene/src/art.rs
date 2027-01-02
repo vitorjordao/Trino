@@ -306,8 +306,8 @@ impl Default for AutoLod {
 
 /// A model's distance LOD: a list of levels written by hand, or `Auto`.
 ///
-/// It reads as the list of the authored levels (none for `Auto`, which lane
-/// lods' resolve fills in), so what only reads levels takes it as a slice.
+/// It reads as the list of the authored levels (none for `Auto`, which the
+/// resolve fills in), so what only reads levels takes it as a slice.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LodChain {
     Levels(Vec<LodDef>),

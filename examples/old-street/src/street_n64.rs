@@ -77,6 +77,15 @@ pub const POST: Option<PostSettings> = Some(PostSettings {
     precision: trino_core::ScenePrecision::Bits32,
 });
 
+pub const WIND: Option<trino_core::wind::Wind> = Some(trino_core::wind::Wind {
+    direction: trino_core::Vec2 { x: 1.0, y: 0.4 },
+    strength: 0.2,
+    gust: 0.4,
+    gust_size: 6.0,
+    gust_speed: 2.5,
+    flutter: 0.015,
+});
+
 /// Where blob and planar shadows land (receivers' tops).
 pub const RECEIVERS: &[ShadowPlane] = &[
 ];
@@ -97,7 +106,6 @@ pub const REQUIRES: &[trino_core::GroupId] = &[trino_core::GroupId::from_name("b
 /// (cell, group): what each cell streams (`trino_core::CellGroups::add`).
 pub const CELL_GROUPS: &[(u8, trino_core::GroupId)] = &[
     (1, trino_core::GroupId::from_name("old_street_room")),
-    (2, trino_core::GroupId::from_name("old_street_room")),
 ];
 
 pub static NODES: &[SceneNode] = &[
@@ -3212,3 +3220,10 @@ pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&[
     trino_core::SceneCamera { node: 69, fov_y: 1.0821041, near: 0.1, far: 500.0 },
     trino_core::SceneCamera { node: 70, fov_y: 0.7679449, near: 0.1, far: 500.0 },
 ]);
+
+/// The plants of the scene: `trino_core::foliage::draw_plants` after its nodes.
+pub static PLANTS: trino_core::foliage::PlantList = trino_core::foliage::PlantList {
+    blobs: &[
+    ],
+    cell: 0,
+};

@@ -65,9 +65,10 @@ color and its bytes, on every platform, are the ones it had.
 
 ### 2. One id names a whole surface
 
-`trino_core::surface_set::Surface` is the maps, the layers (ADR 0047), the detail texture and, for
-the next two lanes, parallax (#366) and a palette (#367). `Renderer::surface(&Surface) -> LayersId`
-interns it by value and answers an id tagged `0xC000`, beside the tags of layers, toon and liquids.
+`trino_core::surface_set::Surface` is the maps, the layers (ADR 0047), the parallax (#366,
+ADR 0122), the palette (#367, ADR 0123) and the detail texture, which a baked scene keeps there.
+`Renderer::surface(&Surface) -> LayersId`
+interns all but the detail by value and answers an id tagged `0xC000`, beside the tags of layers, toon and liquids.
 
 One id and not two, because maps, layers and parallax shade the same pixel in one function, a draw
 has two bytes for it, and one id is one key of the bind group. `ModelParams` stays 144 bytes.
@@ -205,6 +206,11 @@ in every round. The issue asks for at most 1.0 ms over the same draw without map
 The GPU ran at 1.2 to 1.5 GHz of its 2.0 meanwhile, on a machine with other work. A slower clock makes all
 of it dearer: in an earlier run that measured one tier after the other, the base tier without maps took 3.09 ms
 and normal + orm 1.34 ms more, past the limit, while the linear tier took 0.67 ms more.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): the old street with its maps and parallax
+off is 0.5 ms cheaper at the street camera and 0.3 ms at a house's wall, at Medium (a frame there is
+8.9 and 7.2 ms).
 
 ## Consequences
 

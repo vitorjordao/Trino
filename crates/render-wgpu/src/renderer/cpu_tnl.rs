@@ -106,6 +106,9 @@ pub struct CpuJob {
     /// A painted instance's vertex colors, in place of the mesh's
     /// (issue #372).
     pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
+    /// Its surfaces, for a palette job: the corners take them in place of the
+    /// mesh's.
+    pub surfaces: Option<std::sync::Arc<[[u8; 4]]>>,
     /// A debug view is on, and asks for the surfaces too ([`ChunkOut::view`]).
     pub view: Option<ViewNote>,
 }
@@ -399,7 +402,9 @@ fn run_job(
     // (A mesh past the corner limit keeps its vertex colors.)
     let mut tint_set = None;
     let mesh = match job.palette {
-        Some(set) if super::palette::corners(&mesh, &mut scratch.corners) => {
+        Some(set)
+            if super::palette::corners(&mesh, job.surfaces.as_deref(), &mut scratch.corners) =>
+        {
             tint_set = Some(set);
             Mesh::from_tmdl(&scratch.corners.blob).expect("just written")
         }
@@ -1109,6 +1114,7 @@ mod tests {
                     cutoff: None,
                     palette: None,
                     mask: None,
+                    surfaces: None,
                     view: None,
                 }
             })
@@ -1160,6 +1166,7 @@ mod tests {
             cutoff: None,
             palette: None,
             mask: None,
+            surfaces: None,
             view: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

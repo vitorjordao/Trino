@@ -41,8 +41,6 @@ found before you fix anything.
 The scene player has a window and takes no picture of itself. With no desktop, run it inside
 `gamescope --backend headless -W 1280 -H 720 -- <script>`, where the script starts the player in
 the background, waits, and calls `gamescopectl screenshot /full/path/x.png`.
-The first play of a fresh project shows no decals and no painted masks (the log says `scene:
-products not made`): run it a second time.
 
 ## How to say it
 

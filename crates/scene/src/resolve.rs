@@ -432,6 +432,19 @@ impl Resolved {
         start..start + run(&self.items[start..], |i| i.owner.starts_with(path))
     }
 
+    /// Name every surface its items draw with to `r` ([`Renderer::surface`]),
+    /// before a warm-up: a renderer plans the pipelines of the kinds it has
+    /// seen (a parallax, a ground of layers).
+    ///
+    /// [`Renderer::surface`]: trino_core::Renderer::surface
+    pub fn name_surfaces(&self, r: &mut dyn trino_core::Renderer) {
+        for item in &self.items {
+            for set in item.surface.iter().chain(item.sets.iter().flatten()) {
+                r.surface(set);
+            }
+        }
+    }
+
     /// The surfaces blob and planar shadows land on
     /// (`Renderer::set_shadow_receivers`), in scene order.
     pub fn receivers(&self) -> Vec<ShadowPlane> {

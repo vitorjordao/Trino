@@ -118,7 +118,7 @@ fn fill_info_and_transfer_follow_a_changed_model() {
     write(
         "scenes/huts.scene.ron",
         "(version: 18, name: \"huts\", entities: [\n    (name: \"hut\", prefab: Some((path: \
-         \"prefabs/hut\")), transform: (position: (0.0, 0.0, 0.0))),\n])\n",
+         \"prefabs/hut\"))),\n])\n",
     );
     let huts = "scenes/huts.scene.ron";
     let mut part = fill;

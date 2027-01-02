@@ -202,6 +202,9 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     if resolved.items.iter().any(grows) {
         hash_foliage_inputs(&mut h, resolved, req);
     }
+    if req.stages.has(Stages::MASKS) {
+        super::masks::hash_palettes(&mut h, resolved, req);
+    }
     h.0
 }
 

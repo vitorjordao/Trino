@@ -89,7 +89,7 @@ fn a_set_reads_back_from_its_bytes() {
     ] {
         assert_eq!(Surface::unpack(&s.pack()), s);
     }
-    // The bytes lanes #366 and #367 and every blob count on.
+    // The bytes parallax (#366), palettes (#367) and every blob count on.
     assert_eq!((SURFACE_SET_BYTES, PACKED[0]), (104, 15));
     assert_eq!(PACKED[4..8], 0x1122_3344u32.to_le_bytes());
     assert_eq!((PACKED[17], PACKED[18]), (24, 144), "steps, depth");

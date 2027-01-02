@@ -735,7 +735,8 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 - The press loads the instances on a thread (`Brush::load`); the pointer's way is kept and
   painted over when they arrive. A UI test waits on `brush.loaded()` or on the files.
 - While a stroke goes on the view draws the brush's own mask (`Brush::mask`), over the
-  products'. A painted draw is on the CPU T&L.
+  products'. A painted draw is on the CPU T&L, but a palette model's takes the mask as its
+  surfaces on both paths.
 - A prefab document has no brush.
 - Tests: `ui_tests_paint.rs` (ignored, run alone).
 

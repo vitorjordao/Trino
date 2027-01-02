@@ -1,8 +1,11 @@
 # The candle maker's house's text files (issue #364, trial 3): its prefab, its own block of
 # `scenes/old-street.scene.ron`, its entries of the manifest, and the few overrides that clear
-# the garden where it stands. Plain Python, run by `candle_house.py --write` or alone:
+# the garden where it stands, and its colliders in the walk game's scene. Plain Python, run by `candle_house.py --write` or alone:
 #
 #   python3 tools/blender/candle_house_text.py [--blockout]
+#
+# The grass at the foot of its front is the street's lawn; where the lawn stops under the house
+# is `LAWN_CUT` in old_street_layout.py.
 #
 # Everything it writes sits between markers or in overrides it writes whole, so running it again
 # on a scene another change has edited puts the house back without touching the rest.
@@ -18,6 +21,7 @@ sys.dont_write_bytecode = True
 
 SCENE = "scenes/old-street.scene.ron"
 PREFAB = "prefabs/old-street/candle-house.prefab.ron"
+WALK = "scenes/walk-street.scene.ron"
 MANIFEST = "assets/manifest.toml"
 BEGIN = "# ---- the candle maker's house (trial 3, tools/blender/candle_house.py) ----"
 END = "# ---- end of the candle maker's house ----"
@@ -79,6 +83,54 @@ def box(name, x0, x1, y0, y1, z0, z1):
             f'offset: {v3(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))})))')
 
 
+# What a body touches (a model stops nobody), in the house's frame: x0, x1, y0, y1, z0, z1.
+BOXES = [
+    ("floor", -3.13, 3.13, -2.4, 0.0, 0.0, 7.21),
+    ("left", -3.13, -2.78, 0.0, 2.4, 0.35, 6.86),
+    ("right", 2.78, 3.13, 0.0, 2.4, 0.35, 6.86),
+    ("back", -3.13, 3.13, 0.0, 2.4, 6.86, 7.21),
+    ("front-uphill", -3.13, -2.08, 0.0, 2.4, 0.0, 0.35),
+    ("front", -1.02, 3.13, 0.0, 2.4, 0.0, 0.35),
+    ("lintel", -2.08, -1.02, 2.05, 2.4, 0.0, 0.35),
+    ("upper", -3.28, 3.48, 2.4, 4.9, -0.35, 7.21),
+]
+
+
+def walk(root):
+    """The house in the walk's colliders (`walk-street.scene.ron`, baked to `walk.tscn`): the
+    same boxes in world places, and a gap at the door in the street's right edge. The walk
+    takes boxes, not ramps: its step is one box half way up."""
+    text = open(os.path.join(root, WALK), encoding="utf-8").read()
+
+    def solid(name, x0, x1, y0, y1, z0, z1, *tags):
+        t = tr(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+        shape = f"collider: Some((shape: Box(size: {v3((x1 - x0, y1 - y0, z1 - z0))})))"
+        marks = "tags: [" + ", ".join(f'"{g}"' for g in tags) + "]" if tags else ""
+        return ent(name, t, marks, shape)
+
+    out = []
+    for name, x0, x1, y0, y1, z0, z1 in BOXES:
+        a, b = world(x0, y0, z0), world(x1, y1, z1)
+        lo, hi = [min(p) for p in zip(a, b)], [max(p) for p in zip(a, b)]
+        tags = () if name == "floor" else ("camera",)
+        out.append(solid(f"candle-{name}", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], *tags))
+    # The door's opening in z, and its step from the pavement's edge to the front.
+    gap0, gap1 = AT_Z + 1.02, AT_Z + 2.08
+    out.append(solid("candle-step", 2.42, FRONT_X, -0.5, 0.30, AT_Z + 0.83, AT_Z + 2.27))
+    # The street's right edge (z -14..6.75), in two pieces about the door.
+    low = solid("edge-right-low", 2.3, 3.0, -4.0, 10.0, -14.0, gap0, "bounds")
+    mid = solid("edge-right-mid", 2.3, 3.0, -4.0, 10.0, gap1, 6.75, "bounds")
+    old = re.compile(r'        \(\s*name: "edge-right-low".*?collider: Some\(\(shape: Box\(size: \([^)]*\)\)\)\),\s*\),\n', re.S)
+    block_ = "        // " + BEGIN[2:] + "\n" + "".join(f"        {e},\n" for e in out) + "        // " + END[2:] + "\n"
+    again = between(text, block_)
+    if again is None:
+        text, found = old.subn(f"        {low},\n        {mid},\n", text)
+        assert found == 1, "the walk's right edge"
+        close = text.rindex("    ],\n)")
+        again = text[:close] + block_ + text[close:]
+    save(root, WALK, again)
+
+
 def prefab(materials, blockout):
     def swap(name, **by):
         have = materials.get(name, [])
@@ -91,7 +143,6 @@ def prefab(materials, blockout):
         # The door stands open, swung in against the wall beside it: a shop at work.
         kids.append(ent("door", tr((-2.07, 0.0, 0.30), (0.0, -68.0, 0.0)), model("candle_door"), CAST, PC_ONLY))
         kids.append(ent("light", tr(), model("candle_low"), CONSOLE_ONLY, "static: true"))
-        kids.append(ent("tallow-barrel", tr((2.75, -0.70, -0.42), (0.0, 35.0, 0.0), 0.86), model("street_barrel", lod=True), CAST, PC_ONLY))
         cx, cy, cz = 0.05, 1.2, 3.6
         inside = [
             ent("shop", tr(), far("candle_room", 8.5, "models/candle_room_low")),
@@ -110,7 +161,7 @@ def prefab(materials, blockout):
             ent("light-room", tr(back), CONSOLE_ONLY, children=[ent("room-light", tr(), model("candle_room_low"), CONSOLE_ONLY)]),
         ]
         kids.append(ent("room", tr((cx, cy, cz)),
-                        'vis: Some(Cell(size: (6.3, 2.42, 7.32), groups: ["old_street_room"], environment: Some((exposure: 0.25))))',
+                        'vis: Some(Cell(size: (6.3, 2.42, 7.32), environment: Some((exposure: 0.25))))',
                         children=room))
         kids.append(ent("doorway", tr((-1.55, 1.02, 0.17)), 'vis: Some(Portal(size: (1.06, 2.05, 0.45), a: "room", b: "street", open: true))'))
     if not blockout:
@@ -120,15 +171,7 @@ def prefab(materials, blockout):
             kids.append(ent(name, tr((x, y, z), (0.0, 180.0, 0.0)),
                             f'decal: Some((material: "materials/old-street/marks", size: ({size[0]}, {size[1]}, 0.35), angle: 65.0, fade: 0.08, order: 1, rect: {rect}))', PC_ONLY))
     # What a body touches: a model stops nobody.
-    solid = [
-        box("floor", -3.13, 3.13, -2.4, 0.0, 0.0, 7.21),
-        box("left", -3.13, -2.78, 0.0, 2.4, 0.35, 6.86),
-        box("right", 2.78, 3.13, 0.0, 2.4, 0.35, 6.86),
-        box("back", -3.13, 3.13, 0.0, 2.4, 6.86, 7.21),
-        box("front-uphill", -3.13, -2.08, 0.0, 2.4, 0.0, 0.35),
-        box("front", -1.02, 3.13, 0.0, 2.4, 0.0, 0.35),
-        box("lintel", -2.08, -1.02, 2.05, 2.4, 0.0, 0.35),
-        box("upper", -3.28, 3.48, 2.4, 4.9, -0.35, 7.21),
+    solid = [box(name, *b) for name, *b in BOXES] + [
         '(name: "step", transform: (pos: (-1.55, -0.17, -0.34), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), '
         'collider: Some((shape: Ramp(size: (1.45, 0.34, 0.68), dir: PosZ))))',
     ]
@@ -162,10 +205,6 @@ def block(blockout):
     yaw = round(90.0 + math.degrees(math.atan2(bend, run)), 2)
     kids.append(ent("wall-end", f"transform: (pos: {v3((3.1 + bend / 2, -0.27, (-6.04 + end) / 2))}, rot: (0.0, {yaw}, 0.0), scale: {v3((round(math.hypot(run, bend) / 3.0, 4), 1.0, 1.0))})",
                     model("street_garden_wall", lod=True), CAST, STILL, PC_ONLY))
-    # The grass that grows where a wall meets the street.
-    for i, (x, z, turn, s) in enumerate(((2.96, -4.05, 40.0, 0.62), (2.99, -3.25, 130.0, 0.44), (3.0, 1.25, 75.0, 0.5), (2.98, 1.95, 15.0, 0.6))):
-        y = round(-0.128 + (z + 3.06) * 0.0715 - 0.03, 3)
-        kids.append(ent(f"tuft-{i + 1}", tr((x, y, z), (0.0, turn, 0.0), s), 'model: Some((path: "models/street_grass_card", material: Some("materials/old-street/leaf")))', PC_ONLY))
     for name, (eye, target, fov) in CAMERAS.items():
         t, cam = look(eye, target, fov)
         kids.append(ent(name, t, cam))
@@ -240,13 +279,26 @@ def manifest(materials, blockout=False):
             out.append("lods = { error = [0.012] }")
         if not blockout and not every:     # the grey massing is drawn by every target
             out.append(f'platforms = {["n64", "3ds"] if console else ["pc", "web"]}'.replace("'", '"'))
-        out.append(f'groups = ["{"old_street_room" if "room" in name else "old_street"}"]')
+        out.append('groups = ["old_street"]')
         out.append('topology = { allow = ["islands", "open-borders"], reason = "stones, timbers, tiles and candles that touch, open where the next part or the ground closes them" }')
         out.append(f"\n[models.{name}.origin]")
         out.append('kind = "original"')
         out.append('tool = "tools/blender/candle_house.py"')
     out.append("\n" + END)
     return "\n".join(out) + "\n"
+
+
+def shared_props(text):
+    """The town's stool and embers stand in this room too. Its door is never shut, so its cell
+    streams nothing (a shared group would keep house A's room loaded for ever): they are also in
+    the street's group."""
+    for name in ("street_stool", "street_embers"):
+        a = text.index(f"[models.{name}]\n")
+        b = text.index('groups = ["old_street_room"', a)
+        assert b < text.index("\n[", a + 1), name
+        end = text.index("\n", b)
+        text = text[:b] + 'groups = ["old_street_room", "old_street"]' + text[end:]
+    return text
 
 
 def between(text, new):
@@ -269,7 +321,7 @@ def write(root, blockout=False, materials=None):
     save(root, PREFAB, prefab(materials, blockout))
     text = open(os.path.join(root, MANIFEST), encoding="utf-8").read()
     new = manifest(materials, blockout)
-    save(root, MANIFEST, between(text, new) or text.rstrip("\n") + "\n\n" + new)
+    save(root, MANIFEST, shared_props(between(text, new) or text.rstrip("\n") + "\n\n" + new))
     scene = open(os.path.join(root, SCENE), encoding="utf-8").read()
     new = block(blockout)
     scene = between(scene, new) or scene.replace('        (name: "street", transform: (pos: (-0.9,', new + '        (name: "street", transform: (pos: (-0.9,', 1)
@@ -277,7 +329,9 @@ def write(root, blockout=False, materials=None):
     scene = set_overrides(scene, "planting", planting_overrides(root))
     scene = set_overrides(scene, "yard", yard_overrides())
     save(root, SCENE, scene)
-    print("CANDLE wrote", PREFAB, SCENE, MANIFEST)
+    if not blockout:
+        walk(root)
+    print("CANDLE wrote", PREFAB, SCENE, MANIFEST, WALK)
 
 
 def read_materials(root):

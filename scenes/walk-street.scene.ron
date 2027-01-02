@@ -20,12 +20,8 @@
             tags: ["bounds"],
             collider: Some((shape: Box(size: (0.4, 14, 27)))),
         ),
-        (
-            name: "edge-right-low",
-            transform: (pos: (2.65, 3.0, -3.625), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
-            tags: ["bounds"],
-            collider: Some((shape: Box(size: (0.7, 14, 20.75)))),
-        ),
+        (name: "edge-right-low", transform: (pos: (2.65, 3.0, -6.99), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["bounds"], collider: Some((shape: Box(size: (0.7, 14.0, 14.02))))),
+        (name: "edge-right-mid", transform: (pos: (2.65, 3.0, 3.915), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["bounds"], collider: Some((shape: Box(size: (0.7, 14.0, 5.67))))),
         (
             name: "edge-right-high",
             transform: (pos: (2.65, 3.0, 10.625), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
@@ -124,5 +120,16 @@
             transform: (pos: (7.5, 2.362, 8.55), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             collider: Some((shape: Box(size: (1.4, 0.996, 0.9)))),
         ),
+        // ---- the candle maker's house (trial 3, tools/blender/candle_house.py) ----
+        (name: "candle-floor", transform: (pos: (6.705, -0.7, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), collider: Some((shape: Box(size: (7.21, 2.4, 6.26))))),
+        (name: "candle-left", transform: (pos: (6.705, 1.7, 1.955), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (6.51, 2.4, 0.35))))),
+        (name: "candle-right", transform: (pos: (6.705, 1.7, -3.955), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (6.51, 2.4, 0.35))))),
+        (name: "candle-back", transform: (pos: (10.135, 1.7, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (0.35, 2.4, 6.26))))),
+        (name: "candle-front-uphill", transform: (pos: (3.275, 1.7, 1.605), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (0.35, 2.4, 1.05))))),
+        (name: "candle-front", transform: (pos: (3.275, 1.7, -2.055), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (0.35, 2.4, 4.15))))),
+        (name: "candle-lintel", transform: (pos: (3.275, 2.725, 0.55), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (0.35, 0.35, 1.06))))),
+        (name: "candle-upper", transform: (pos: (6.53, 4.15, -1.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["camera"], collider: Some((shape: Box(size: (7.56, 2.5, 6.76))))),
+        (name: "candle-step", transform: (pos: (2.76, -0.1, 0.55), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), collider: Some((shape: Box(size: (0.68, 0.8, 1.44))))),
+        // ---- end of the candle maker's house ----
     ],
 )

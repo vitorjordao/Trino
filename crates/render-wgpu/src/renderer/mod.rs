@@ -1242,6 +1242,7 @@ const NO_SURFACE: SurfaceVert = SurfaceVert {
     pos: trino_core::Vec3::ZERO,
     normal: trino_core::Vec3::ZERO,
     base: Color::WHITE,
+    march: 255.0,
 };
 
 /// The water pipelines and their group 3: the water sets and a copy of
@@ -7936,6 +7937,12 @@ impl PcRenderer {
                     v.world = [sv.pos.x, sv.pos.y, sv.pos.z];
                     v.normal = [sv.normal.x, sv.normal.y, sv.normal.z];
                     v.base = rgba(sv.base);
+                    // The weights' alpha, which no layer reads: what of a
+                    // parallax the strip of `relief_edges` leaves the march.
+                    // (A painted liquid's is its border, and marches not.)
+                    if sv.march < 255.0 {
+                        v.weights[3] = (sv.march + 0.5) as u8;
+                    }
                     v.gloss = s.gloss;
                     // The set (5 bits), the light mask and the metal, packed: exact in f32
                     // (a water set for water triangles).

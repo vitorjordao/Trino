@@ -236,6 +236,7 @@ fn panel(name: &str, at: Vec3, yaw: f32, lean: f32, uv: [Vec2; 4], surface: Surf
             filter: TexFilter::Bilinear,
             ..ModelParams::DEFAULT
         },
+        march: [255; 4],
     }
 }
 
@@ -412,6 +413,51 @@ fn the_march_matches_the_reference() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// `relief_edges` (ADR 0124) leaves the march the share of the depth its
+/// strip did not move the surface by (`RLFW`): the frame is the core's march
+/// at that share pixel by pixel, on both T&L paths and in both tiers, from
+/// none of it at one edge of the wall to all of it at the other.
+#[test]
+fn the_march_takes_only_what_the_strip_left_it() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    level(&mut r, SurfaceSetting::High);
+    let mut s = wall(with(Surface::of(height_only(SMOOTH)), parallax(80, 32)));
+    s.upload(&mut r);
+    let whole = s.draw(&mut r);
+    s.panels[0].model = model("models/wall-of-a-strip");
+    s.panels[0].march = [0, 0, 255, 255];
+    s.upload(&mut r);
+    let mut failed = Vec::new();
+    for (tier, linear) in [("base", None), ("linear", Some(linear()))] {
+        let base = linear.is_none();
+        s.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let frame = s.draw(&mut r);
+            let off = compare_to(r.internal_size(), &frame, 1, |at| {
+                s.expect_at(SIZE, at, SurfaceSetting::High)
+            });
+            let path = if hw { "gpu" } else { "cpu" };
+            let what = format!("share, {tier}, {path}");
+            eprintln!("{what}: {off:?}");
+            save(&what, &frame);
+            assert!(off.pixels > 20_000, "{what}: {off:?}");
+            let share = off.over as f32 / off.pixels as f32;
+            if off.mean > 1.0 || share > 0.005 {
+                failed.push(format!("{what}: {off:?}"));
+            }
+            // And the share is seen: it is not the whole march's frame.
+            if base {
+                assert!(count(&apart(&frame, &whole, 8)) > 2_000, "{what}");
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// The march of 1024 samples, then the secant: what the surface's ray truly
 /// meets.
 fn fine(
@@ -420,10 +466,11 @@ fn fine(
     f: &set::Frame,
     v: Vec3,
     p: &Parallax,
+    left: f32,
     dist: f32,
 ) -> set::Hit {
     let t = set::fade_of(p, dist);
-    let depth = p.depth() * (1.0 - t);
+    let depth = p.depth() * (1.0 - t) * left;
     let z = v.dot(f.n).abs().max(Parallax::MIN_VIEW_Z);
     let full = Vec2::new(
         -v.dot(f.t) * f.per_m.x * depth / z,
@@ -1243,6 +1290,7 @@ fn quad(name: &str, c: [Vec3; 4], tile: f32, surface: Surface) -> Panel {
             filter: TexFilter::Bilinear,
             ..ModelParams::DEFAULT
         },
+        march: [255; 4],
     }
 }
 

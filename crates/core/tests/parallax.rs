@@ -94,7 +94,7 @@ fn the_march_meets_the_surface_within_a_step() {
         let uv = Vec2::new(dice.next(), dice.next());
         let v = view(dice.between(0.25, 1.0), dice.next() * TAU);
         let p = parallax(40, 32);
-        let hit = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Medium);
+        let hit = march(&smooth, uv, &f, v, &p, 1.0, 2.0, SurfaceSetting::Medium);
         let n = set::steps_for(32, v.dot(f.n), 0.0);
         let want = fine(&smooth, uv, &f, v, p.depth());
         let err = (1.0 - hit.height - want).abs();
@@ -122,7 +122,7 @@ fn more_steps_never_see_less_of_a_stepped_wall() {
             // Grazing: 75 degrees from the normal.
             let v = view(0.26, dice.next() * TAU);
             let p = parallax(40, steps);
-            let hit = march(&stepped, uv, &f, v, &p, 2.0, SurfaceSetting::High);
+            let hit = march(&stepped, uv, &f, v, &p, 1.0, 2.0, SurfaceSetting::High);
             total += (1.0 - hit.height - fine(&stepped, uv, &f, v, p.depth())).abs();
         }
         total / 800.0
@@ -171,15 +171,15 @@ fn past_the_fade_and_below_its_level_nothing_is_read() {
         (50.0, SurfaceSetting::Low),
         (2.0, SurfaceSetting::Off),
     ] {
-        assert_eq!(march(&none, uv, &f, v, &p, dist, level), flat);
+        assert_eq!(march(&none, uv, &f, v, &p, 1.0, dist, level), flat);
         assert_eq!(
-            set::self_shadow(&none, &flat, &f, view(0.5, 0.0), &p, dist),
+            set::self_shadow(&none, &flat, &f, view(0.5, 0.0), &p, 1.0, dist),
             1.0
         );
     }
     let nothing = parallax(0, 32);
     assert_eq!(
-        march(&none, uv, &f, v, &nothing, 2.0, SurfaceSetting::High),
+        march(&none, uv, &f, v, &nothing, 1.0, 2.0, SurfaceSetting::High),
         flat
     );
 }
@@ -197,7 +197,7 @@ fn the_shift_shrinks_to_nothing_across_the_fade() {
             // From 11 m to past the end at 18.
             for i in 0..=800 {
                 let dist = 11.0 + i as f32 * 0.01;
-                let hit = march(&smooth, uv, &f, v, &p, dist, level);
+                let hit = march(&smooth, uv, &f, v, &p, 1.0, dist, level);
                 if let Some(last) = last {
                     let step = (hit.uv.x - last.uv.x).hypot(hit.uv.y - last.uv.y);
                     // A centimetre of the way moves the read under a
@@ -229,10 +229,10 @@ fn offset_limiting_never_passes_the_depth_and_the_march_lifts_what_it_reads() {
         for _ in 0..400 {
             let uv = Vec2::new(dice.next(), dice.next());
             let v = view(dice.between(0.02, 1.0), dice.next() * TAU);
-            let low = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Low);
+            let low = march(&smooth, uv, &f, v, &p, 1.0, 2.0, SurfaceSetting::Low);
             let shift = (low.uv.x - uv.x).hypot(low.uv.y - uv.y);
             assert!(shift <= p.depth() * stretch * 1.0001, "{shift}");
-            let hit = march(&smooth, uv, &f, v, &p, 2.0, SurfaceSetting::Medium);
+            let hit = march(&smooth, uv, &f, v, &p, 1.0, 2.0, SurfaceSetting::Medium);
             // The point `lift` past the face along the ray is over the texel
             // read: what the sun's map is asked about, and the depth written.
             for h in [low, hit] {
@@ -274,8 +274,8 @@ fn a_mirrored_or_turned_picture_has_the_same_depth_and_shadow_side() {
                 smooth(Vec2::new(x, y))
             };
             let uv = Vec2::new(u, w);
-            let hit = march(&height, uv, &f, v, &p, 2.0, SurfaceSetting::High);
-            let shade = set::self_shadow(&height, &hit, &f, sun, &p, 2.0);
+            let hit = march(&height, uv, &f, v, &p, 1.0, 2.0, SurfaceSetting::High);
+            let shade = set::self_shadow(&height, &hit, &f, sun, &p, 1.0, 2.0);
             // Where that reads the wall, in metres.
             let (hx, hy) = back(hit.uv.x, hit.uv.y);
             let got = (Vec3::new(hx, hy, 0.0), hit.height, shade);
@@ -311,10 +311,10 @@ fn the_relief_shades_what_lies_behind_its_high_side() {
             &f,
             view(1.0, 0.0),
             &p,
-            2.0,
+            1.0, 2.0,
             SurfaceSetting::High,
         );
-        set::self_shadow(&ridge, &hit, &f, sun, &p, 2.0)
+        set::self_shadow(&ridge, &hit, &f, sun, &p, 1.0, 2.0)
     };
     assert_eq!(at(0.45), 0.0, "the ground left of the ridge");
     assert_eq!(at(0.75), 1.0, "the ground right of it");
@@ -327,11 +327,11 @@ fn the_relief_shades_what_lies_behind_its_high_side() {
         &f,
         view(1.0, 0.0),
         &p,
-        2.0,
+        1.0, 2.0,
         SurfaceSetting::High,
     );
     let behind = Vec3::new(0.5, 0.0, 0.8);
-    assert_eq!(set::self_shadow(&ridge, &hit, &f, behind, &p, 2.0), 1.0);
+    assert_eq!(set::self_shadow(&ridge, &hit, &f, behind, &p, 1.0, 2.0), 1.0);
 }
 
 #[test]
@@ -374,4 +374,34 @@ fn a_layered_march_reads_the_two_heaviest() {
     );
     let h = march_height(&l, [0.0, 0.5, 0.0], [0.4, 0.0, 0.9, 0.0]);
     assert!((h - 0.6).abs() < 1e-6, "{h}");
+}
+
+/// The share of the depth left to the march (`relief_edges`) is the depth
+/// itself: half of it marches as half the depth does, and none of it leaves
+/// the pixel where it is, in its own light.
+#[test]
+fn what_is_left_of_the_depth_is_the_depth() {
+    let smooth = |uv: Vec2| 0.5 + 0.4 * (uv.x * 19.0).sin() * (uv.y * 13.0).cos();
+    let f = wall(|u, v| (u, v));
+    let mut dice = Dice(7);
+    let (whole, half) = (parallax(80, 32), parallax(40, 32));
+    let sun = view(0.4, 0.7);
+    for _ in 0..200 {
+        let uv = Vec2::new(dice.next(), dice.next());
+        let v = view(dice.between(0.1, 1.0), dice.next() * TAU);
+        for level in [SurfaceSetting::Low, SurfaceSetting::High] {
+            let some = march(&smooth, uv, &f, v, &whole, 0.5, 2.0, level);
+            assert_eq!(some, march(&smooth, uv, &f, v, &half, 1.0, 2.0, level));
+            assert_eq!(
+                set::self_shadow(&smooth, &some, &f, sun, &whole, 0.5, 2.0),
+                set::self_shadow(&smooth, &some, &f, sun, &half, 1.0, 2.0),
+            );
+            let none = march(&smooth, uv, &f, v, &whole, 0.0, 2.0, level);
+            assert_eq!((none.uv, none.lift, none.steps), (uv, 0.0, 0));
+            assert_eq!(
+                set::self_shadow(&smooth, &none, &f, sun, &whole, 0.0, 2.0),
+                1.0
+            );
+        }
+    }
 }

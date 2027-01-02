@@ -298,6 +298,10 @@ pub struct Mesh<'a> {
     /// as raw bytes (PC and Web only).
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<&'a [[u8; 3]]>,
+    /// `RLFW`: what of a parallax's depth the march draws at each vertex
+    /// (PC and Web: nothing else marches).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    march: Option<&'a [u8]>,
     /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
     /// none baked), checked once at parse. Compiled out of N64.
     #[cfg(not(target_os = "none"))]
@@ -374,6 +378,8 @@ pub struct MeshLayout {
     toon_attrs: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     toon_normals: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    march: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -421,6 +427,8 @@ impl MeshLayout {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -711,6 +719,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: true,
@@ -919,6 +929,15 @@ impl<'a> Mesh<'a> {
                         }
                     }
                 }
+                b"RLFW" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < v {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.march = Some(&body[..v]);
+                    }
+                }
                 b"HLPR" => {
                     #[cfg(not(target_os = "none"))]
                     {
@@ -985,6 +1004,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: self.toon_attrs.map(|a| span(a.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: self.march.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -1041,6 +1062,8 @@ impl<'a> Mesh<'a> {
             toon_attrs: l.toon_attrs.map(|a| a.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            march: l.march.map(|m| m.get(blob)),
             #[cfg(not(target_os = "none"))]
             springs: &[],
             opaque: l.opaque,
@@ -1105,6 +1128,7 @@ impl<'a> Mesh<'a> {
             wide: self.wide.map(|_| none),
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
+            march: self.march.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1534,6 +1558,22 @@ impl<'a> Mesh<'a> {
         {
             false
         }
+    }
+
+    /// What of a parallax's depth the march draws at vertex `i` (`RLFW`,
+    /// `relief_edges`): 255 all of it, which is every vertex of a mesh
+    /// without the section.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[inline]
+    pub fn march_weight(&self, i: usize) -> u8 {
+        self.march.map_or(255, |m| m[i])
+    }
+
+    /// Whether some vertex leaves part of a parallax's depth to its place
+    /// (`RLFW`).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn has_march_weights(&self) -> bool {
+        self.march.is_some()
     }
 
     /// Per-vertex ramp threshold bias byte (`128` = no shift; `0` = always
@@ -6427,6 +6467,24 @@ pub(crate) mod tests {
             b.extend_from_slice(&[9, 255]);
         }
         section(&mut bad, b"SKW2", &b);
+        assert_eq!(Mesh::from_tmdl(&bad).unwrap_err(), MeshError::BadSection);
+    }
+
+    #[test]
+    fn march_weights_are_a_byte_a_vertex() {
+        let mut blob = cube_tmdl();
+        let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+        assert!(!Mesh::from_tmdl(&blob).unwrap().has_march_weights());
+        assert_eq!(Mesh::from_tmdl(&blob).unwrap().march_weight(0), 255);
+        let weights: std::vec::Vec<u8> = (0..n).map(|i| i as u8).collect();
+        section(&mut blob, b"RLFW", &weights);
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(mesh.has_march_weights());
+        assert_eq!(mesh.march_weight(n - 1), (n - 1) as u8);
+        let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
+        assert_eq!(again.march_weight(1), 1);
+        let mut bad = cube_tmdl();
+        section(&mut bad, b"RLFW", &weights[..n - 1]);
         assert_eq!(Mesh::from_tmdl(&bad).unwrap_err(), MeshError::BadSection);
     }
 

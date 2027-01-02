@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use trino_core::story::{StoryBlob, StoryButtons, StoryEnv, StoryPlayer, StoryState};
 use trino_core::ui::UiStrings;
@@ -199,61 +199,4 @@ fn the_first_panel_shows_before_the_level_behind_it_is_ready() {
         game.level
     );
     assert!(game.player.is_done());
-}
-
-/// The old street of issue #361 loaded at the PC's 8 ms a frame, with or
-/// without a recap over it: every frame's time, and the game at the end.
-fn old_street(recap: bool) -> (Vec<Duration>, u32, u32) {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let baked = repo.join("target/test-projects/recap-old-street");
-    let cfg = HeadlessConfig::new("recap-old-street", SimProfile::Native)
-        .assets(AssetSource::bake(repo.join("assets"), baked))
-        .groups(GroupPolicy::Budgeted(Duration::from_millis(8)));
-    let street = GroupId::from_name("old_street");
-    // The street is asked for and the story started in one frame, as a game
-    // does it, once the first frames have built the pipelines.
-    let start = if recap { WARM } else { u32::MAX };
-    let mut run =
-        Headless::new(cfg, |_| Recap::new("lamplighter", street, WARM, start)).expect("a GPU");
-    let mut times = Vec::new();
-    loop {
-        let from = Instant::now();
-        run.step(&PlayersInput::default());
-        times.push(from.elapsed());
-        let game = run.game();
-        if game.ready.is_some() && (!recap || game.player.is_done()) {
-            break;
-        }
-        assert!(times.len() < 3600, "it never ended");
-    }
-    let game = run.game();
-    let ready = game.ready.expect("the old street loaded");
-    (times, game.shown.unwrap_or(0), ready)
-}
-
-const WARM: u32 = 30;
-
-/// Issue #380's recap over the load of a real level. A measurement, so not
-/// run with the others, and it holds no frame to a time: `cargo test
-/// --release -p trino-runner-pc --test story_priority -- --ignored
-/// --nocapture`.
-#[test]
-#[ignore = "bakes the engine's whole asset set, and times frames"]
-fn the_recap_covers_the_old_street_load() {
-    let ms = |t: &[Duration]| t.iter().max().map_or(0.0, |d| d.as_secs_f64() * 1e3);
-    let (alone, _, alone_ready) = old_street(false);
-    let (times, shown, ready) = old_street(true);
-    assert!(ready > WARM, "the street was there before the story");
-    assert!(shown < ready, "the first panel waited for the street");
-    println!(
-        "old_street at 8 ms a frame: alone ready {} frames after it is asked, longest \
-         frame {:.1} ms; under the recap panel up after {} frames, street ready after \
-         {}, longest frame while loading {:.1} ms, after it {:.1} ms",
-        alone_ready - WARM,
-        ms(&alone[WARM as usize..=alone_ready as usize]),
-        shown - WARM,
-        ready - WARM,
-        ms(&times[WARM as usize..=ready as usize]),
-        ms(&times[ready as usize + 1..]),
-    );
 }

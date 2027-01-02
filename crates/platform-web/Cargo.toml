@@ -23,6 +23,8 @@ js-sys = { workspace = true }
 # Platform::save_image downloads a PNG (Bongo-Kart #183).
 png = { workspace = true }
 web-sys = { workspace = true, features = [
+    "AbortController",
+    "AbortSignal",
     "AddEventListenerOptions",
     "AudioBuffer",
     "AudioBufferSourceNode",

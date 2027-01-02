@@ -714,6 +714,24 @@ Columns beat a lean struct only on the query over one hot column (flushed: −23
 −48 µs at 128; −24 % at 512). Whole `Entity` slots as a game's hot data cost ~4.5× the
 update. Measure a new layout question with this step before building a framework.
 
+## The old street's walk (2027-01-02, #361): 280 to 54 ms
+
+In the order of what paid (ares, frames 61 on; `docs/OLD_STREET.md` has the table):
+
+- **Draw a world of long textured edges smaller.** `split_policy`'s 3 units are absolute: 1/4 scale,
+  280 to 86 ms.
+- **Give every material of a UV mesh a texture** (a white 4x4 I4): without one the draw is the CPU's.
+  Keep UVs under 32 repeats (shift each material's UVs by whole repeats).
+- **Measure per draw before cutting content:** reason, triangles in and out, µs (a `println` patch in
+  `renderer.rs` on the runner, never committed). One far mesh split for fog was 20 ms; a flat
+  `fill_rect` band behind the street replaced it.
+- **Leave out what no camera sees** (house backs), not whole meshes into tiles: 196 small draws were
+  slower than 52 big ones.
+- **Per-frame uploads:** `tex_upload` in the `--trace` counters; ordering RSP draws by texture halved
+  them (1 ms).
+- **No gain:** snapping the camera so that its rotation stays bit for bit (`memo_miss` did not move:
+  textured commands are only reused unmoved).
+
 ## Workflow for a perf change
 
 1. Baseline and change over the same paddings: `cargo xtask perf ab --base <base>

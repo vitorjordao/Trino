@@ -213,7 +213,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | 3DS frame | 33 ms | not measured | open: no host, no emulator here | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
 | 3DS draws | 60 | 47 | met | 45, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 280 ms mean, 346 p95: **missed** by 230 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 53.7 ms mean, 65.1 p95: **missed** by 3.7 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged |
 
@@ -227,8 +227,8 @@ on a 1920×1080 canvas.
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on | 50 ms | 280 ms | 346 ms | **missed** |
-| N64 without | — (holds, does not draw in time) | 277 ms | 346 ms | |
+| N64 with the Pak (ares), frames 61 on | 50 ms | 53.7 ms | 65.1 ms | **missed** by 3.7 ms |
+| N64 without | — | 53.9 ms | 65.3 ms | |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 27.5 ms | 33.9 ms | **missed** at p95 |
 | 3DS, the presented frame | 33 ms | 34.7 ms | 50.1 ms | **missed** |
 | WebGL2, Medium | 16.6 ms | 12.8 ms | 17.3 ms | mean met, **p95 missed** by 0.7 ms |
@@ -236,25 +236,54 @@ on a 1920×1080 canvas.
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame: submitting triangles 127 ms, T&L 88 ms, sorting 30 ms, the game 5 ms. The
-  RSP's commands take 1.8 ms (`--prof rsp`, 9.5 commands and 106 triangles a frame). Of 52 draws a frame (means
-  from frame 61), 9 run on the RSP, 15 are culled whole and about 27 go through the CPU: 12 for a textured edge
-  deeper than 3 world units (`Textured`: the street's stretches 2 to 4, the houses, the room), 7 crossing the
-  clip band (`ClipBand`) and 6.5 the near plane (`NearPlane`: the stretches, the houses, the door, the far
-  houses), and 1.7 a mesh with more than 32 texture repeats (`TexturedMesh`: `street_low_5`). Without the Pak it
-  is the same.
-- **N64, the levers.** The 3 units are absolute, so a world drawn at 1/4 (one constant in the walk's N64 host:
-  camera, body, fog, shadows and the street's root matrix) takes the `Textured` draws to the RSP: 94 ms mean,
-  106 p95, 19 RSP draws a frame, and the picture within 1/255 of today's on average (at most 0.7% of the pixels
-  past 16/255, five frames). The CPU keeps 7 draws a frame on `ClipBand` and 7 on `NearPlane` (geometry near the
-  camera the RSP can't clip, BACKLOG P0 #1 (b)), 3 of the houses' and the room's `plain` material (it has
-  texture coordinates and no texture, so the RSP path has nothing to load) and the 1.7 of `street_low_5`.
-  Cutting the meshes in tiles does not get there: 3 m edges in 9 m tiles made 196 draws a frame, 329 ms alone
-  and 188 with the scale; coarser tiles on the ground stretches alone (12 m edges in 9 m cells, 111 draws) with
-  the scale take 111 ms, slower than the scale alone. No content change tried gets under 50 ms.
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.7, the same recording and hash
+  (frames 61 on, with the Pak; the Pak makes no difference):
+
+  | Step | Mean | p95 |
+  |---|---|---|
+  | as first measured | 280 ms | 346 ms |
+  | the world drawn at 1/4 (`DRAW_SCALE`, `src/scale.rs`): textured edges under 3 units, so the RSP takes them | 85.8 | 97.7 |
+  | materials without a texture wear a white one; UVs under 32 repeats; the far land from 128 to 32 triangles | 69.6 | 84.2 |
+  | a submesh's RSP band check reads its own vertices (engine) | 67.9 | 81.0 |
+  | the far land a flat band on the N64, the house sides no camera sees left out, one ground column less | 54.2 | 65.8 |
+  | the RSP's draws ordered by texture (engine): 21.6 to 10.7 uploads a frame | 53.2 | 65.0 |
+  | as committed (another code layout: under 1 ms is not a difference) | 53.7 | 65.1 |
+
+  What the CPU drew at 1/4, before and after the content changes (means a frame from frame 61, an
+  instrumented build, so the times run high):
+
+  | Why not on the RSP | Draws | Triangles in | ms | | Draws | Triangles in | ms |
+  |---|---|---|---|---|---|---|---|
+  | near plane (`NearPlane`) | 6.7 | 296 | 18.7 | | 5.3 | 132 | 6.7 |
+  | clip band (`ClipBand`) | 7.1 | 194 | 12.0 | | 7.1 | 176 | 11.3 |
+  | material without a texture | 2.9 | 132 | 7.5 | | 0 | 0 | 0 |
+  | UVs past 32 repeats (`street_low_5`) | 1.7 | 41 | 1.2 | | 0 | 0 | 0 |
+  | off screen (culled whole) | 10.2 | 0 | 0.5 | | 10.8 | 0 | 0.6 |
+  | sorting and submitting the CPU's triangles | | 443 sorted | 3.5 + 17.4 | | | 104 | 0.9 + 5.1 |
+
+  The far land alone was one `NearPlane` draw of 10.7 ms, split for fog into 260 triangles that were most of
+  the submitting. Now the most expensive are house A's four materials across the clip band (2.3 draws, 3.9 ms) and the street's
+  stretches near the camera (`street_low_1` and `_2`, about 5.5 ms).
+
+  Where the 53.7 ms go (a timed build, 57 ms a frame): the simulation 4.5 (p95 of the whole update 11), the
+  streaming and the camera 0.9, the wait for a buffer and the far band 3.5, the street's 49 nodes 36.5, the
+  body 1.4, the flush and present 11 (sorting 0.8, submitting 7, the frame's end 1.4). The RSP draws 23
+  commands a frame and rebuilds nearly all: a textured command is reused from the memo only if it did not
+  move.
+
+  ![the walk on the N64, frames 120, 300, 500, 700 and 880: before the content changes (top) and after](media/old-street/n64_walk.jpg)
+
+  The top row is the walk at 1/4 before the content changes, the bottom one after them (ares frames; at
+  most 1.9% of the pixels differ past 16/255). Cutting the meshes in tiles does not help: 3 m edges in 9 m
+  tiles made 196 draws and 188 ms at 1/4. A camera snapped to a grid left the memo as it was. Not done:
+  BACKLOG. There is no N64 golden frame of the walk; CI replays its hashes.
+- **The base N64** draws the walk as fast. At its peak 1.0 MB of the 2.72 MB heap is free (boot assets 475 KB,
+  the stack 44 KB of 64). The content, the band and the two engine changes add about 1 KB of image.
 - **3DS.** All 47 draws a frame (at most 49) go through the CPU T&L (`textured mesh`, and the skinned
   robot), 3,100 triangles a frame; the GPU takes 1.4 ms. The frame waits for the screen, so a CPU frame past
-  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes.
+  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes. The 3DS
+  figures were taken before the N64 work's content changes, which its light models share (the far land's 32
+  triangles, the white material, the house sides left out, one ground column less).
 - **Web.** The frame callback takes 12.2 ms of the 12.8 on WebGL2, part of it waiting on the GPU (8.7 ms
   when each frame starts with an idle GPU). Waiting for the GPU after every frame (CPU, then GPU, with no
   overlap) a WebGL2 Medium frame is 25.8 ms mean, 34.4 p95: the worst case, not what a player sees.
@@ -268,11 +297,11 @@ What the file costs:
 | In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.0 MB of goldens and 2.1 MB of pictures |
 | On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
 | On the 3DS | 8 textures at most 256² (the 4 no console model wears are 8²), 1.1 MB with the models in RAM |
-| On the N64 | the same 8 in CI4 at 64², 106 KB with the models in RAM |
+| On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
 
 The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
-(`assets report --platform n64 --tier base`). It does not draw it in time, with or without the
-Expansion Pak: see below.
+(`assets report --platform n64 --tier base`). The walk draws at about 54 ms a frame, with or without the
+Expansion Pak: see above.
 
 ## What each step cost
 

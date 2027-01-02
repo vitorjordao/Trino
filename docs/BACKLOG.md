@@ -284,10 +284,16 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
-- **The old street on the N64** (M, #361). The walk takes 280 ms a frame in ares against 50. Drawing the
-  world at 1/4 in the walk's N64 host (one constant, the picture within 1/255) gets 94 ms: the textured
-  draws reach the RSP. The rest: geometry crossing the near plane or the clip band (RSP clipping, P0 #1 (b)),
-  the houses' `plain` material (texture coordinates, no texture) and `street_low_5`'s UVs past 32 repeats.
+- **The old street on the N64, the last 4 ms** (M, #361). The walk takes 53.7 ms a frame in ares (65.1
+  at p95) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
+  - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
+    (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
+  - The 23 RSP draws a frame are rebuilt every frame of a moving camera: the memo reuses a textured
+    command only unmoved. Moving it as it moves a plain one needs the fog row and the W scale redone;
+    the edge-depth test does not change under a move. Estimated 3 to 4 ms, not measured.
+  - The simulation: 4.5 ms mean, the update's p95 11 (the controller against the street's mesh).
+  - The walk works out its camera twice a frame (streaming, then drawing): 0.35 ms.
+  - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
   (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame.
 - **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,

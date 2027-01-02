@@ -157,27 +157,8 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     c.check(h, "start", true);
 
     // ---- every tab ------------------------------------------------------
-    for tab in [
-        Tab::Scene,
-        Tab::Game,
-        Tab::Animation,
-        Tab::Ui,
-        Tab::Localization,
-        Tab::Project,
-        Tab::Profiler,
-        Tab::Net,
-        Tab::Saves,
-        Tab::Story,
-        Tab::Level,
-        Tab::Assets,
-        Tab::Mixer,
-        Tab::Quality,
-        Tab::Memory,
-        Tab::Accessibility,
-        Tab::Console,
-        Tab::Hierarchy,
-        Tab::Inspector,
-    ] {
+    // Every tab there is: one added later is crawled too.
+    for tab in Tab::ALL {
         if !tab.offered() {
             c.note(format!("tab {tab:?}: not offered in this project"));
             continue;

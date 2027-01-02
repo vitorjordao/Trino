@@ -3,8 +3,8 @@
 // doorway, and two pieces of furniture. The ground of the street itself is a mesh
 // (`examples/old-street/src/ground.tcol`, cut from the drawn cobbles). The numbers are the
 // street's (tools/blender/old_street_layout.py and prefabs/old-street/house-a).
-// `examples/old-street/src/walk_gen.rs` is this scene exported; regenerate it with
-// `cargo xtask scene export scenes/walk-street.scene.ron examples/old-street/src/walk_gen.rs`.
+// `examples/old-street/src/walk.tscn` is this scene baked; write it again with
+// `TRINO_BLESS=1 cargo test -p old-street --test codegen`.
 (
     version: 11,
     name: "walk-street",

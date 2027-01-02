@@ -545,7 +545,12 @@ impl<G: Game> Headless<G> {
     /// [`step`](Self::step) without drawing (a sim-only stretch; the
     /// recorder gets no picture for it, the audio still plays).
     pub fn step_no_render(&mut self, players: &PlayersInput) -> StepOut {
-        let out = self.advance(players, 1.0 / self.cfg.fps as f32, false);
+        self.step_no_render_with(players, 1.0 / self.cfg.fps as f32)
+    }
+
+    /// [`step_with`](Self::step_with) without drawing.
+    pub fn step_no_render_with(&mut self, players: &PlayersInput, dt: f32) -> StepOut {
+        let out = self.advance(players, dt, false);
         if let Some(r) = &mut self.recorder {
             r.audio(&self.last_mix);
         }

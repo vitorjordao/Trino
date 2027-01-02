@@ -2,7 +2,7 @@
 //! goes, and the camera with the character's back to each wall of the room.
 
 use old_street::bot::toward;
-use old_street::{MAX_SOLIDS, Sim, ground};
+use old_street::{MAX_SOLIDS, Sim, Walls, ground};
 use trino_core::physics::{Aabb, MeshInstance, Solid, V3, raycast_solids};
 use trino_core::{Button, InputState, Vec3};
 
@@ -18,7 +18,7 @@ fn at(ground: &MeshInstance, x: f32, z: f32, floor: f32) -> Sim {
     let mut sim = Sim::new();
     sim.body.pos = V3::new(x, floor + 0.85, z);
     for _ in 0..30 {
-        sim.update(&InputState::default(), DT, ground);
+        sim.update(&InputState::default(), DT, ground, &Walls::load());
     }
     assert!(sim.body.on_ground, "not standing at {x}, {z}");
     sim
@@ -27,8 +27,8 @@ fn at(ground: &MeshInstance, x: f32, z: f32, floor: f32) -> Sim {
 fn press_a(sim: &mut Sim, ground: &MeshInstance) {
     let mut input = InputState::default();
     input.set(Button::A, true);
-    sim.update(&input, DT, ground);
-    sim.update(&InputState::default(), DT, ground);
+    sim.update(&input, DT, ground, &Walls::load());
+    sim.update(&InputState::default(), DT, ground, &Walls::load());
 }
 
 /// `frames` of walking toward (x, z), the feet never above `top`.
@@ -36,7 +36,7 @@ fn walk(sim: &mut Sim, ground: &MeshInstance, x: f32, z: f32, frames: u32, top: 
     for frame in 0..frames {
         let mut input = InputState::default();
         input.stick = toward(sim, x, z).0;
-        sim.update(&input, DT, ground);
+        sim.update(&input, DT, ground, &Walls::load());
         let feet = sim.feet();
         assert!(
             feet.y < top,
@@ -79,7 +79,7 @@ fn the_camera_stays_in_the_room_with_its_back_to_each_wall() {
         let mut sim = at(&ground, x, z, FLOOR);
         sim.cam_yaw = yaw;
         let mut solids = [Solid::new(Aabb::EMPTY, 0); MAX_SOLIDS];
-        let n = sim.camera_solids(&mut solids);
+        let n = sim.camera_solids(&Walls::load(), &mut solids);
         let (eye, target) = sim.camera(&ground, &solids[..n]);
         assert!(
             eye.x > ROOM_X.0 && eye.x < ROOM_X.1 && eye.z > ROOM_Z.0 && eye.z < ROOM_Z.1,
@@ -100,5 +100,5 @@ fn every_wall_of_the_walk_fits_the_simulation() {
     let sim = Sim::new();
     let mut solids = [Solid::new(Aabb::EMPTY, 0); MAX_SOLIDS];
     // `walls` stops at the array's end: a full one dropped something.
-    assert!(sim.walls(&mut solids) < MAX_SOLIDS);
+    assert!(sim.walls(&Walls::load(), &mut solids) < MAX_SOLIDS);
 }

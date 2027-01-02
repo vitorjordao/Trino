@@ -8,7 +8,8 @@
 //! - `replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N]
 //!   [--shot out.png] [--window] [--json]`: play it on that target and
 //!   print where it diverged. The PC runs the game's sim headless in this
-//!   process (castle64, the showcase, Solid Eleven), with `--shot` in the
+//!   process (castle64, Solid Eleven, old-street; the showcase in the PC app,
+//!   so that its scene exports are not linked here), with `--shot` in the
 //!   PC app without a window (`TRINO_HEADLESS=1`), or in its real window
 //!   with `--window`; the consoles build an image with the
 //!   recording in it (`replay.trec`) and boot it in ares or Azahar; the Web
@@ -738,7 +739,8 @@ struct ScopedEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
 impl ScopedEnv {
     fn set(&mut self, key: &'static str, value: &str) {
         self.0.push((key, std::env::var_os(key)));
-        // SAFETY: xtask is single-threaded here (before the build).
+        // SAFETY: xtask is single-threaded here (before the build); its test
+        // of this runs in a process of its own.
         unsafe { std::env::set_var(key, value) };
     }
 }
@@ -757,14 +759,20 @@ impl Drop for ScopedEnv {
     }
 }
 
-/// What a run of `name`'s recording on `platform` needs of the environment.
-fn run_env(project: &Project, platform: &str, name: &str) -> ScopedEnv {
-    let mut env = ScopedEnv(Vec::new());
+/// What a run of `name`'s recording on `platform` needs of the environment;
+/// `set` says which variables the caller already has.
+fn run_vars(
+    engine: bool,
+    platform: &str,
+    name: &str,
+    set: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, String)> {
+    let mut vars = Vec::new();
     // The engine's console images are built for one game, whatever the shell
     // still says.
-    if project.is_engine && matches!(platform, "n64" | "3ds") {
-        env.set("TRINO_N64_GAME", name);
-        env.set("TRINO_3DS_GAME", name);
+    if engine && matches!(platform, "n64" | "3ds") {
+        vars.push(("TRINO_N64_GAME", name.to_string()));
+        vars.push(("TRINO_3DS_GAME", name.to_string()));
     }
     // The walk draws the whole street: on an emulator or a software GPU a
     // frame takes a second or more, so the whole-run limits are raised where
@@ -772,10 +780,20 @@ fn run_env(project: &Project, platform: &str, name: &str) -> ScopedEnv {
     // prints its progress (`TRINO_PROGRESS`).
     if name == "old-street" {
         for key in ["TRINO_EMU_TIMEOUT", "TRINO_WEB_TIMEOUT"] {
-            if std::env::var_os(key).is_none() {
-                env.set(key, "3600");
+            if !set(key) {
+                vars.push((key, "3600".to_string()));
             }
         }
+    }
+    vars
+}
+
+/// [`run_vars`], set until the value drops.
+fn run_env(project: &Project, platform: &str, name: &str) -> ScopedEnv {
+    let mut env = ScopedEnv(Vec::new());
+    let set = |key: &str| std::env::var_os(key).is_some();
+    for (key, value) in run_vars(project.is_engine, platform, name, set) {
+        env.set(key, &value);
     }
     env
 }
@@ -1139,10 +1157,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_recording_gets_its_own_games_variables() {
+        let none = |_: &str| false;
+        let walk = run_vars(true, "3ds", "old-street", none);
+        assert!(walk.contains(&("TRINO_3DS_GAME", "old-street".into())));
+        assert!(walk.contains(&("TRINO_EMU_TIMEOUT", "3600".into())));
+        let castle = run_vars(true, "n64", "castle64", none);
+        assert!(castle.contains(&("TRINO_N64_GAME", "castle64".into())));
+        assert_eq!(castle.len(), 2, "{castle:?}");
+        // A limit the caller set stays; a PC run and a project need no game.
+        assert!(run_vars(true, "pc", "old-street", |_| true).is_empty());
+        assert!(run_vars(false, "3ds", "castle64", none).is_empty());
+    }
+
+    /// Changes this process's environment, which other tests read: it runs in
+    /// a process of its own.
+    #[test]
     fn a_run_leaves_the_environment_as_it_found_it() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "replay::tests::environment_child"])
+            .args(["--ignored", "--test-threads=1", "--nocapture"])
+            .env("TRINO_SCOPED_ENV_CHILD", "1")
+            .env_remove("TRINO_3DS_GAME")
+            .env_remove("TRINO_EMU_TIMEOUT")
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && out.contains("1 passed"), "{out}");
+    }
+
+    #[test]
+    #[ignore = "the child of a_run_leaves_the_environment_as_it_found_it"]
+    fn environment_child() {
+        if std::env::var_os("TRINO_SCOPED_ENV_CHILD").is_none() {
+            return;
+        }
         let project = Project::engine();
         let var = |key| std::env::var(key).ok();
-        let before = (var("TRINO_3DS_GAME"), var("TRINO_EMU_TIMEOUT"));
         {
             let _walk = run_env(&project, "3ds", "old-street");
             assert_eq!(var("TRINO_3DS_GAME").as_deref(), Some("old-street"));
@@ -1151,7 +1202,8 @@ mod tests {
             let _castle = run_env(&project, "3ds", "castle64");
             assert_eq!(var("TRINO_3DS_GAME").as_deref(), Some("castle64"));
         }
-        assert_eq!((var("TRINO_3DS_GAME"), var("TRINO_EMU_TIMEOUT")), before);
+        assert_eq!(var("TRINO_3DS_GAME"), None);
+        assert_eq!(var("TRINO_EMU_TIMEOUT"), None);
     }
 
     #[test]

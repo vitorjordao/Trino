@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use old_street::{OldStreetGame, Sim, bot::Bot};
+use old_street::{OldStreetGame, Sim, Walls, bot::Bot};
 use trino_core::physics::{Aabb, MeshInstance, Solid, raycast_solids};
 use trino_core::replay::{Check, Header, Recorder, Replay};
 use trino_core::{Audio, Game, MusicId, PlayersInput, SoundId, Vec2, Vec3};
@@ -33,7 +33,7 @@ fn check(sim: &Sim, ground: &MeshInstance, frame: u32) {
     let half = Vec3::from(sim.body.cfg.half);
     // Never below the ground: what is under the body's middle, from above.
     let mut solids = [Solid::new(Aabb::EMPTY, 0); old_street::MAX_SOLIDS];
-    let n = sim.walls(&mut solids);
+    let n = sim.walls(&Walls::load(), &mut solids);
     let from = Vec3::new(feet.x, feet.y + 0.6, feet.z);
     let down = Vec3::new(0.0, -1.0, 0.0);
     let box_top = raycast_solids(from, down, 5.0, u16::MAX, &solids[..n]).map(|h| from.y - h.t);

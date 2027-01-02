@@ -32,7 +32,7 @@ use trino_core::{
 #[cfg(feature = "draw")]
 use trino_core::{GroupId, LightPicker, LightView, LoadState};
 
-pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, ground, leaf_solid};
+pub use sim::{DOOR_DELAY, MAX_SOLIDS, Sim, Walls, ground, leaf_solid};
 #[cfg(feature = "draw")]
 use street::code;
 
@@ -164,6 +164,7 @@ pub struct Shown {
 pub struct OldStreetGame {
     pub sim: Sim,
     mesh: MeshInstance<'static>,
+    walls: Walls,
     #[cfg(feature = "draw")]
     view: Option<View>,
     screen: Vec2,
@@ -186,6 +187,7 @@ impl OldStreetGame {
         OldStreetGame {
             sim: Sim::new(),
             mesh: sim::ground(),
+            walls: Walls::load(),
             #[cfg(feature = "draw")]
             view: None,
             screen,
@@ -214,7 +216,7 @@ impl OldStreetGame {
     /// The camera behind the character, no further than the first wall.
     pub fn camera(&self) -> Camera3 {
         let mut solids = [Solid::new(Aabb::EMPTY, 0); sim::MAX_SOLIDS];
-        let n = self.sim.camera_solids(&mut solids);
+        let n = self.sim.camera_solids(&self.walls, &mut solids);
         let (eye, target) = self.sim.camera(&self.mesh, &solids[..n]);
         Camera3 {
             eye,
@@ -377,7 +379,7 @@ impl OldStreetGame {
 
 impl Game for OldStreetGame {
     fn update(&mut self, input: &InputState, _audio: &mut dyn Audio, dt: f32) {
-        self.sim.update(input, dt, &self.mesh);
+        self.sim.update(input, dt, &self.mesh, &self.walls);
         self.near_door = self.sim.near_door();
     }
 

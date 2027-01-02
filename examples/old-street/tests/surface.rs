@@ -11,7 +11,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::height;
-use old_street::{Sim, bot::toward, ground};
+use old_street::{Sim, Walls, bot::toward, ground};
 use trino_asset_pipeline::collision::load_triangles_with;
 use trino_core::physics::V3;
 use trino_core::{InputState, Vec3};
@@ -58,7 +58,7 @@ fn a_walk_of_the_whole_street_rests_on_what_is_drawn() {
             }
             let mut input = InputState::default();
             input.stick = stick;
-            sim.update(&input, DT, &mesh);
+            sim.update(&input, DT, &mesh, &Walls::load());
             // The first moments are the drop onto the street.
             if frame < 30 {
                 continue;

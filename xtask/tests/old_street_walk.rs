@@ -6,6 +6,12 @@
 //! `walk` test.
 //! Pictures go to `target/evidence/old-street-walk`. GPU-gated like the goldens
 //! (`TRINO_REQUIRE_GPU=1` turns a missing adapter into a failure).
+//!
+//! Drawing the whole street for 896 frames takes minutes on a software
+//! adapter, so the gate simulates every frame (hashes, floor, door) and draws
+//! one in [`STRIDE`]: what is asked of a picture (nothing missing, the room
+//! behind its door) is asked of those alone. The ignored test draws them all:
+//! `cargo test -p xtask --test old_street_walk -- --ignored`.
 
 use std::path::PathBuf;
 
@@ -15,6 +21,9 @@ use trino_core::{Audio, BlobId, Game, GroupId, InputState, LoadState, Platform, 
 use trino_platform_pc::SimProfile;
 use trino_runner_pc::golden::headless_or_skip;
 use trino_runner_pc::headless::{AssetSource, Headless, HeadlessConfig};
+
+/// The gate draws one frame in this many.
+const STRIDE: u32 = 8;
 
 /// A walk, on this machine or on one with a slower disk.
 trait Walk: Game {
@@ -116,24 +125,38 @@ fn root() -> PathBuf {
 }
 
 /// The harness with the street baked, or `None` with no GPU.
-fn harness<G: Walk>(name: &str, make: impl FnOnce(trino_core::Vec2) -> G) -> Option<Headless<G>> {
+fn harness<G: Walk>(
+    name: &str,
+    size: (u32, u32),
+    make: impl FnOnce(trino_core::Vec2) -> G,
+) -> Option<Headless<G>> {
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let cfg = HeadlessConfig::new("old-street", SimProfile::Native)
         .assets(AssetSource::bake(root().join("assets"), out))
-        .size(640, 360);
+        .size(size.0, size.1);
     headless_or_skip(cfg, make)
 }
 
-/// Replay the recording, holding every frame to its hashes, and hand what
-/// was drawn to `frame`.
-fn replay<G: Walk>(h: &mut Headless<G>, mut frame_of: impl FnMut(&mut Headless<G>, u32, Shown)) {
+/// Replay the recording, holding every frame to its hashes, drawing one in
+/// `stride`, and hand what was last drawn to `frame` with whether it is this
+/// frame's.
+fn replay<G: Walk>(
+    h: &mut Headless<G>,
+    stride: u32,
+    mut frame_of: impl FnMut(&mut Headless<G>, u32, Shown, bool),
+) {
     let bytes = std::fs::read(root().join("examples/old-street/walk.trec")).unwrap();
     let mut replay = Replay::new(&bytes, "old-street").unwrap();
     assert!(matches!(replay.start(h.game()), Check::Match));
     let mut frames = 0u32;
     while let Some(frame) = replay.next_frame() {
         let frame = frame.unwrap();
-        h.step_with(&frame.players, frame.dt);
+        let drawn = frames.is_multiple_of(stride);
+        if drawn {
+            h.step_with(&frame.players, frame.dt);
+        } else {
+            h.step_no_render_with(&frame.players, frame.dt);
+        }
         let check = replay.check(&frame, h.game());
         assert!(
             !matches!(check, Check::Diverged { .. }),
@@ -146,14 +169,24 @@ fn replay<G: Walk>(h: &mut Headless<G>, mut frame_of: impl FnMut(&mut Headless<G
             !shown.open || shown.loaded || shown.covered,
             "frame {frames}: an empty room behind the open door"
         );
-        frame_of(h, frames, shown);
+        frame_of(h, frames, shown, drawn);
     }
     assert!(replay.checked > 10);
 }
 
 #[test]
 fn the_recorded_walk_goes_into_the_house_and_back() {
-    let Some(mut h) = harness("old-street-walk", OldStreetGame::new) else {
+    walk_in_and_back("old-street-walk", STRIDE, (320, 180));
+}
+
+#[test]
+#[ignore = "draws all 896 frames, minutes on a software adapter"]
+fn every_frame_of_the_walk_is_drawn_right() {
+    walk_in_and_back("old-street-walk-all", 1, (640, 360));
+}
+
+fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
+    let Some(mut h) = harness(name, size, OldStreetGame::new) else {
         return;
     };
     let evidence = root().join("target/evidence/old-street-walk");
@@ -161,7 +194,7 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
     let mut wanted = vec!["street", "threshold", "room"];
     let (mut deepest, mut opened) = (0.0f32, false);
     let (mut fewest, mut room_seen, mut street_only) = (u32::MAX, 0, 0);
-    replay(&mut h, |h, frames, shown| {
+    replay(&mut h, stride, |h, frames, shown, drawn| {
         let game = h.game();
         let feet = game.sim.feet();
         // (The street falls to the south, to 1 m below the origin.)
@@ -172,7 +205,7 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
         opened |= game.sim.door.amount() == 1.0;
         let (ready, deep_in) = (game.street_ready(), feet.x > 4.9);
         let stats = h.stats();
-        if ready {
+        if ready && drawn {
             // The street is drawn, with everything it asks for; only the
             // room's may be coming, behind the stand-in.
             fewest = fewest.min(stats.models);
@@ -195,7 +228,7 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
             Some(&"room") => deep_in,
             _ => false,
         };
-        if here {
+        if here && drawn {
             let name = wanted.remove(0);
             h.frame()
                 .write_png(&evidence.join(format!("{name}.png")))
@@ -211,7 +244,7 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
         "a frame drew {fewest} models"
     );
     assert!(
-        room_seen > 30 && street_only > 30,
+        room_seen > 30 / stride && street_only > 30 / stride,
         "the room drawn in {room_seen} frames, culled in {street_only}"
     );
     let game = h.game();
@@ -225,19 +258,32 @@ fn the_recorded_walk_goes_into_the_house_and_back() {
 
 #[test]
 fn a_room_that_loads_late_is_covered_and_the_walk_does_not_wait() {
+    late_room("old-street-late", STRIDE, (320, 180));
+}
+
+#[test]
+#[ignore = "draws all 896 frames, minutes on a software adapter"]
+fn a_late_room_is_covered_on_every_frame() {
+    late_room("old-street-late-all", 1, (640, 360));
+}
+
+fn late_room(name: &str, stride: u32, size: (u32, u32)) {
     let late = |screen| Late {
         game: OldStreetGame::new(screen),
         open_frames: 0,
     };
-    let Some(mut h) = harness("old-street-late", late) else {
+    let Some(mut h) = harness(name, size, late) else {
         return;
     };
     let (mut covered, mut room_after) = (0u32, false);
     // Every frame is held to the recording's hashes: nothing waits on a load.
-    replay(&mut h, |_, _, shown| {
-        covered += shown.covered as u32;
+    replay(&mut h, stride, |_, _, shown, drawn| {
+        covered += (drawn && shown.covered) as u32;
         room_after |= covered > 0 && shown.loaded && !shown.covered && shown.room_drawn;
     });
-    assert!(covered > 10, "the stand-in covered only {covered} frames");
+    assert!(
+        covered > 10 / stride,
+        "the stand-in covered only {covered} frames"
+    );
     assert!(room_after, "the room never came");
 }

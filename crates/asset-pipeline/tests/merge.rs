@@ -525,6 +525,22 @@ fn a_cluster_keeps_its_surface_maps() {
     assert!(made.models.is_empty(), "{:?}", made.report);
 }
 
+/// A merged mesh is one draw at one place in the batch.
+#[test]
+fn draws_of_another_order_keep_apart() {
+    let text = [piece("a0", "a", 0.0, ""), piece("b0", "b", 1.1, "")].concat();
+    let scene = scene(&text);
+    let mut resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    for item in &mut resolved.items {
+        item.params = item.params.with_order(1);
+    }
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    assert_eq!(made.models.len(), 1, "{:?}", made.report);
+    resolved.items[0].params = resolved.items[0].params.with_order(0);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    assert!(made.models.is_empty(), "{:?}", made.report);
+}
+
 /// An entity at `pos`, turned `rot`, stretched `scale`, with `rest`.
 fn entity(name: &str, pos: [f32; 3], rot: [f32; 3], scale: [f32; 3], rest: &str) -> String {
     let t = |v: [f32; 3]| format!("({:?}, {:?}, {:?})", v[0], v[1], v[2]);

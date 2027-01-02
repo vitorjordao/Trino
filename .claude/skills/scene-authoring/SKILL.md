@@ -13,7 +13,7 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
 |---|---|---|
 | `scenes/<name>.scene.ron` | — | entity tree + environment |
 | `prefabs/<name>.prefab.ron` | `prefabs/<name>` | reusable linked entity tree |
-| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides, scroll, decal, wrap) |
+| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides, scroll, decal, wrap, order) |
 | `assets/shared/models/proxies/<name>.prim.ron` + manifest | `models/<name>` | fake object (see `add-asset`) |
 
 ## Scene (v3)
@@ -396,6 +396,13 @@ rules in mind:
   it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
+- **A big mesh around the camera is drawn first and painted over** (a sky dome, a far ring,
+  the ground): give its material `order: 1` (-8 to 7, 0 unless set; lower first). The picture
+  is the same, and it is shaded only where nothing covers it. Not for an occluder (a house the
+  camera stands in): drawn late, what it hides is shaded first. Opaque draws: cost only (but
+  for two surfaces at one depth). Translucent ones: it decides who is over whom, before the
+  distance. A whole model's (the entity's `material`, ignored in `materials`), ignored on water;
+  PC and Web only. A decal's own `order` wins over its material's. View › Overdraw shows it.
 - **Portal visibility:** without an exterior cell, a camera outside every cell sees
   everything and nodes outside all cells (`NO_CELL`: walls, sky) always draw. With one, it
   sees what open portals show (below).

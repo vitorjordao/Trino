@@ -361,6 +361,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A material says when its draws are drawn** (PC and Web, ADR 0090 §6, GitHub #381):
+  `order: -8..7` in `*.material.ron` (0 unless set) is `ModelParams::with_order` for the models
+  that wear it. Give `order: 1` to what surrounds the camera and is mostly hidden (a sky, a far
+  ring, the ground): the same picture, shaded only where nothing covers it. The consoles ignore
+  it. No format change: exported and baked scenes already carried a draw's order.
+
 - **Surface palettes: one material for a district** ([ADR 0123](docs/adr/0123-surface-palettes.md), GitHub
   #367). `assets/surfaces/<name>.palette.ron` names up to 16 surfaces; each vertex picks one (`_ENTRY`, `_SURF`
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,

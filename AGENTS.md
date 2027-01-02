@@ -2945,9 +2945,9 @@ cargo test --workspace
   #381): opaque draws sort by the sphere center's view depth clamped to near, then by
   state. A far ring, a sky dome or a terrain in one mesh is shaded, then painted over (the
   old street's `threshold`: 3.0 fragments a pixel, 2.4 with the far ring in 80 m tiles).
-  Cut big surroundings in a grid, not in sectors around the viewer: each sector still holds
-  the eye. A renderer rule that drew holders last was measured and refused: a house holds
-  the eye too and is an occluder (+2 ms), and any change of order changes depth ties.
+  Give what is mostly hidden (sky, far ring, ground) `order: 1` in its material: 14.2 ms
+  from 18.5 there. A renderer rule that drew holders last was measured and refused: a house
+  holds the eye too and is an occluder (+2 ms), and any change of order changes depth ties.
 - **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
   nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
   `lod` is empty too.

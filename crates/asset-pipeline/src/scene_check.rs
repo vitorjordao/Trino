@@ -464,7 +464,7 @@ impl<'a> Checker<'a> {
             }
         };
         lib.errors.iter().cloned().for_each(&mut project);
-        relief_problems(root, lib, manifest.as_ref())
+        relief_problems(root, lib, manifest.as_deref())
             .into_iter()
             .for_each(&mut project);
         if let Some(m) = &manifest {

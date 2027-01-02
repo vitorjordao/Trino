@@ -367,6 +367,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
   list|inspect|check`. A model without a palette bakes byte for byte as before.
+  `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
+  masks of a glTF that names no palette.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.

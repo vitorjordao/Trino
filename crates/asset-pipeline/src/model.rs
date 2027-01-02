@@ -2113,6 +2113,29 @@ pub fn surf_facts(path: &Path, opts: &ModelOptions) -> Result<SurfFacts, String>
     Ok(data.surf_facts)
 }
 
+/// A file's surface values and where they came from ([`file_masks`]).
+pub type FileMasks = (Vec<[u8; 4]>, SurfFacts);
+
+/// The surface masks a glTF carries (`_ENTRY` with `_DIRT`, `_OCCL` and
+/// `_WET`, or `_SURF`), a value a vertex of the file, whether or not a palette
+/// reads them; `None` when no primitive has any (`model inspect`).
+pub fn file_masks(path: &Path) -> Result<Option<FileMasks>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(path).map_err(|e| err(&e))?;
+    let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(|e| err(&e))?;
+    let buf = |b: gltf::Buffer| buffers.get(b.index()).map(|d| &d.0[..]);
+    let mut out = FileMasks::default();
+    for primitive in document.meshes().flat_map(|m| m.primitives()) {
+        let Some(positions) = primitive.get(&gltf::Semantic::Positions) else {
+            continue;
+        };
+        let surf =
+            read_surf(&primitive, buf, None, positions.count(), &mut out.1).map_err(|e| err(&e))?;
+        out.0.extend(surf);
+    }
+    Ok((out.1.attributes > 0).then_some(out))
+}
+
 /// A master's triangles as the bake reads them (glTF node transforms
 /// applied, fake objects built), before any vertex reordering: the
 /// collision bake's input.

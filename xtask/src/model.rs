@@ -170,8 +170,9 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             if compressed {
                 r.add_compression(&path, &opts);
             }
-            if let Some(p) = &palette {
-                r.add_surf(&path, &opts, p);
+            match &palette {
+                Some(p) => r.add_surf(&path, &opts, p),
+                None => r.add_masks(&path),
             }
             r.add_trim(root, &path, &opts, flag_trim.as_deref());
             r.add_levels(root, file);
@@ -345,7 +346,8 @@ fn declared_model(root: &Path, file: &str) -> Result<Option<Declared>, String> {
 
 /// A palette model's surface values (`SURF`).
 pub struct SurfReport {
-    pub palette: String,
+    /// `None`: the file's masks, which no palette reads (entries by number).
+    pub palette: Option<String>,
     /// Each surface of the palette, by index, and the vertices that are it.
     pub entries: Vec<(u8, String, usize)>,
     /// Least and most dirt, and the vertices with any (bytes).
@@ -358,6 +360,45 @@ pub struct SurfReport {
 }
 
 impl SurfReport {
+    /// The counts over `values`. Without a palette, `entries` starts empty and
+    /// gets one for each number the values have.
+    fn of(
+        palette: Option<String>,
+        entries: Vec<(u8, String, usize)>,
+        values: impl Iterator<Item = [u8; 4]>,
+        facts: trino_asset_pipeline::SurfFacts,
+    ) -> SurfReport {
+        let mut out = SurfReport {
+            palette,
+            entries,
+            dirt: (u8::MAX, 0, 0),
+            occlusion: (u8::MAX, 0),
+            free: 0,
+            facts,
+        };
+        for [entry, dirt, occlusion, free] in values {
+            match out.entries.iter_mut().find(|e| e.0 == entry) {
+                Some((.., n)) => *n += 1,
+                None if out.palette.is_none() => out.entries.push((entry, String::new(), 1)),
+                None => {}
+            }
+            out.dirt = (
+                out.dirt.0.min(dirt),
+                out.dirt.1.max(dirt),
+                out.dirt.2 + usize::from(dirt > 0),
+            );
+            out.occlusion = (
+                out.occlusion.0.min(occlusion),
+                out.occlusion.1.max(occlusion),
+            );
+            out.free += usize::from(free > 0);
+        }
+        if out.palette.is_none() {
+            out.entries.sort_by_key(|e| e.0);
+        }
+        out
+    }
+
     fn json(&self) -> String {
         let entries: Vec<String> = self
             .entries
@@ -371,7 +412,7 @@ impl SurfReport {
             .collect();
         format!(
             "{{\"palette\":{},\"entries\":[{}],\"dirt\":{{\"min\":{},\"max\":{},\"vertices\":{}}},\"occlusion\":{{\"min\":{},\"max\":{}}},\"free_vertices\":{},\"from\":{{\"attributes\":{},\"color1\":{},\"none\":{}}},\"fractions\":{}}}",
-            quote(&self.palette),
+            (self.palette.as_deref()).map_or_else(|| "null".to_string(), quote),
             entries.join(","),
             self.dirt.0,
             self.dirt.1,
@@ -387,9 +428,15 @@ impl SurfReport {
     }
 
     fn text(&self) -> String {
-        let mut s = format!("  surfaces of `{}`:\n", self.palette);
+        let mut s = match &self.palette {
+            Some(palette) => format!("  surfaces of `{palette}`:\n"),
+            None => "  surface masks (no palette declared):\n".to_string(),
+        };
         for (i, name, n) in &self.entries {
-            s += &format!("    {i} `{name}`: {n} vertices\n");
+            s += &match &self.palette {
+                Some(_) => format!("    {i} `{name}`: {n} vertices\n"),
+                None => format!("    entry {i}: {n} vertices\n"),
+            };
         }
         s += &format!(
             "  dirt {} to {} ({} vertices), occlusion {} to {} (255: none), free value on {} \
@@ -705,33 +752,11 @@ impl Report {
         let Ok(mesh) = Mesh::from_tmdl(&blob) else {
             return;
         };
-        let mut out = SurfReport {
-            palette: palette.logical.clone(),
-            entries: palette
-                .entries
-                .iter()
-                .map(|(i, n)| (*i, n.clone(), 0))
-                .collect(),
-            dirt: (u8::MAX, 0, 0),
-            occlusion: (u8::MAX, 0),
-            free: 0,
-            facts,
-        };
-        for [entry, dirt, occlusion, free] in (0..mesh.vertex_count).filter_map(|i| mesh.surf(i)) {
-            if let Some((.., n)) = out.entries.iter_mut().find(|e| e.0 == entry) {
-                *n += 1;
-            }
-            out.dirt = (
-                out.dirt.0.min(dirt),
-                out.dirt.1.max(dirt),
-                out.dirt.2 + usize::from(dirt > 0),
-            );
-            out.occlusion = (
-                out.occlusion.0.min(occlusion),
-                out.occlusion.1.max(occlusion),
-            );
-            out.free += usize::from(free > 0);
-        }
+        let entries = (palette.entries.iter())
+            .map(|(i, n)| (*i, n.clone(), 0))
+            .collect();
+        let values = (0..mesh.vertex_count).filter_map(|i| mesh.surf(i));
+        let out = SurfReport::of(Some(palette.logical.clone()), entries, values, facts);
         self.warnings.extend(palette.warnings.iter().cloned());
         if facts.none > 0 {
             self.warnings.push(format!(
@@ -746,6 +771,21 @@ impl Report {
             ));
         }
         self.surf = Some(out);
+    }
+
+    /// The surface masks of a glTF that no palette reads.
+    fn add_masks(&mut self, path: &Path) {
+        if !path.extension().is_some_and(|e| e == "glb" || e == "gltf") {
+            return;
+        }
+        match trino_asset_pipeline::file_masks(path) {
+            Ok(Some((values, facts))) => {
+                let values = values.into_iter();
+                self.surf = Some(SurfReport::of(None, Vec::new(), values, facts));
+            }
+            Ok(None) => {}
+            Err(e) => self.warnings.push(format!("surface masks: {e}")),
+        }
     }
 
     /// The UVs of every submesh textured with a sheet of a layout of the
@@ -1153,7 +1193,7 @@ impl Report {
         );
         if let Some(t) = &self.texel {
             s += &texel_text(t);
-            if self.surf.is_some() {
+            if self.surf.as_ref().is_some_and(|s| s.palette.is_some()) {
                 s += "    palette surfaces: not measured (`span_m` is their size)\n";
             }
         }

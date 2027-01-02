@@ -140,6 +140,25 @@ fn two_coplanar_faces_fail() {
 }
 
 #[test]
+fn a_kit_naming_a_palette_the_project_lacks_fails() {
+    let p = project(Mutation::None);
+    let file = p.path().join("kits/grey.kit.ron");
+    let kit = std::fs::read_to_string(&file).unwrap();
+    let kit = kit.replacen("footprint:", "palette: \"surfaces/none\", footprint:", 1);
+    std::fs::write(&file, kit).unwrap();
+    let o = xtask(p.path(), &["kit", "check", "grey", "--json"]);
+    let report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert!(!o.status.success());
+    let errors = errors(&report);
+    assert!(
+        errors
+            .iter()
+            .any(|(part, m)| part == "kit" && m.contains("`palette`") && m.contains("none")),
+        "{errors:#?}"
+    );
+}
+
+#[test]
 fn stress_writes_the_same_scene_twice_and_its_sheet_is_the_golden() {
     let p = project(Mutation::None);
     let run = |scene: &str, sheet: Option<&str>| -> Value {

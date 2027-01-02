@@ -17,6 +17,7 @@
 //! | [`targets`] | the vertices and the surfaces a drag lands on |
 //! | [`wire`] | the wireframe view |
 //! | [`brush`] | masks painted on the selected instances |
+//! | [`plant_brush`] | the same brush on a lawn: density, plants taken out |
 //!
 //! The viewport calls [`Tools`]; nothing here is worked out while no drag
 //! goes on, but the center of the selection once per change of the scene
@@ -29,6 +30,7 @@ pub mod gizmo;
 pub mod group;
 pub mod handle;
 pub mod knobs;
+pub mod plant_brush;
 pub mod points;
 pub mod prop_gizmo;
 pub mod snap;

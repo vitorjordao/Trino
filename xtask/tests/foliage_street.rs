@@ -13,7 +13,7 @@ use trino_core::debug_view::DebugView;
 use trino_core::foliage::{CASTING_PARAMS, Foliage, FoliageView, PLANT_PARAMS};
 use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
-use trino_core::shadow::ShadowSettings;
+use trino_core::shadow::{ShadowCast, ShadowSettings};
 use trino_core::wind::Wind;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId, ModelParams, Renderer, Vec3,
@@ -214,7 +214,12 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
             .expect("a manifest model")
             .1;
         let file = assets.join("shared").join(&decl.file);
-        let tmdl = bake_model_tmdl(&file).unwrap();
+        let mut tmdl = bake_model_tmdl(&file).unwrap();
+        // A flutter mask on each, so the kept plants carry theirs too.
+        let n = Mesh::from_tmdl(&tmdl).unwrap().vertex_count;
+        tmdl.extend_from_slice(b"FLUT");
+        tmdl.extend_from_slice(&(n as u32).to_le_bytes());
+        tmdl.extend((0..n).map(|i| (i * 37 % 255) as u8));
         let (centre, reach) = Mesh::from_tmdl(&tmdl).unwrap().bounds().unwrap();
         radius.push(centre.dot(centre).sqrt() + reach);
         r.upload_mesh(id, tmdl);
@@ -464,6 +469,11 @@ fn walking_back_from_a_lawn_changes_it_without_a_step() {
         let (_, full, _) = seen(&mut r, metres, false);
         // The share of what the whole lawn would cover.
         let kept = share / full;
+        // The lawn is all but gone a metre before its end: the last plants
+        // shrink away, they don't vanish together.
+        if metres == 59.0 {
+            assert!(kept < 0.1, "{kept} of the cover pops out at the end");
+        }
         // With the whole lawn short of where plants fade out, the thinned and
         // widened ones keep four fifths of its cover.
         if metres <= 40.0 {
@@ -601,4 +611,113 @@ fn a_casting_species_keeps_its_shadows_from_behind_the_camera() {
     let far = all.iter().zip(&seen).filter(|(a, b)| a.abs_diff(**b) > 8);
     let far = far.count();
     assert!(far < 200, "{far} channels differ from every plant drawn");
+}
+
+/// Issue #374, impostors far away: what the far plants of a lawn cost, beside
+/// the same copies as two triangles each (the least an impostor could draw,
+/// without its atlas) and beside none. Numbers in ADR 0130 §13. Then what
+/// casting bushes cost: the same lawn under a sun map with one caster, with
+/// and without the bushes casting (ADR 0130 §8).
+#[test]
+#[ignore = "a benchmark: --release --ignored --nocapture"]
+fn the_cost_of_the_far_lawn() {
+    let path = rules_path("foliage/lawn").unwrap();
+    let text = std::fs::read_to_string(root().join(path)).unwrap();
+    let rules = FoliageRules::from_ron(&text).unwrap();
+    let area = Area::Box {
+        place: Mat34::IDENTITY,
+        size: [60.0, 2.0, 60.0],
+    };
+    let got = scatter(&rules, &area, 1.0, None, &Flat, usize::MAX).unwrap();
+    let blob = encode(&rules, &got.plants, &[]);
+    let foliage = Foliage::parse(&blob).unwrap();
+    let mut casting = rules.clone();
+    for s in &mut casting.species {
+        s.shadow = s.model.ends_with("bush");
+    }
+    let blob_casting = encode(&casting, &got.plants, &[]);
+    let casting = Foliage::parse(&blob_casting).unwrap();
+    let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).expect("a GPU");
+    r.set_internal_size(1920, 1080);
+    let assets = root().join("assets");
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    // Two triangles of the size of a tuft, for an impostor's cost.
+    let card = {
+        let n = Vec3::new(0.0, 0.0, -1.0);
+        let c = Color::rgb(90, 160, 60);
+        let v = [(-0.15, 0.0), (0.15, 0.0), (0.15, 0.4), (-0.15, 0.4)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, 0.0), n, c));
+        let i = [0, 2, 1, 0, 3, 2];
+        let mesh = DynamicMesh::new(&v, &i);
+        let mut b = vec![0; mesh.tmdl_len().unwrap()];
+        mesh.write_tmdl(&mut b).unwrap();
+        b
+    };
+    let post = ModelId::from_path("models/bench_post");
+    r.upload_mesh(post, card.clone());
+    // (Three rounds: the first of a process is slower than the rest.)
+    let round = [
+        ("plants", false, true),
+        ("cards", true, true),
+        ("none", false, false),
+        ("one post casting", false, true),
+        ("the bushes casting", false, true),
+    ];
+    for (what, cards, draw) in round.into_iter().cycle().take(15) {
+        let shadows = what.ends_with("casting");
+        let lawn = match what {
+            "the bushes casting" => &casting,
+            _ => &foliage,
+        };
+        for id in foliage.models() {
+            let decl = manifest
+                .models
+                .iter()
+                .find(|(name, _)| trino_core::asset_id(&format!("models/{name}")) == id.0)
+                .expect("a manifest model")
+                .1;
+            let tmdl = bake_model_tmdl(&assets.join("shared").join(&decl.file)).unwrap();
+            r.upload_mesh(id, if cards { card.clone() } else { tmdl });
+        }
+        let (mut plants, mut tris) = (0, 0);
+        let mut frame = |r: &mut PcRenderer| {
+            let eye = Vec3::new(0.0, 8.0, -45.0);
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&Camera3 {
+                eye,
+                target: Vec3::new(0.0, 0.0, 5.0),
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&Light::DEFAULT);
+            if shadows {
+                r.set_shadows(Some(&ShadowSettings::default()));
+                let params = ModelParams {
+                    shadow: ShadowCast::Mesh,
+                    ..ModelParams::DEFAULT
+                };
+                r.draw_model_instances(post, &[Instance::new(Mat34::IDENTITY)], &params);
+            }
+            if draw {
+                plants = lawn.draw(r, &FoliageView::new(eye));
+            }
+            r.end_frame();
+            tris = r.stats().tnl.pc_gpu_tris;
+            r.read_offscreen().len()
+        };
+        for _ in 0..30 {
+            frame(&mut r);
+        }
+        let mut times: Vec<u128> = (0..200)
+            .map(|_| {
+                let at = std::time::Instant::now();
+                frame(&mut r);
+                at.elapsed().as_micros()
+            })
+            .collect();
+        times.sort_unstable();
+        eprintln!(
+            "far lawn, {what}: {plants} plants, {tris} triangles, median {} us, p90 {} us",
+            times[100], times[180]
+        );
+    }
 }

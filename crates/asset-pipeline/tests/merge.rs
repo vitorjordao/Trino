@@ -525,6 +525,22 @@ fn a_cluster_keeps_its_surface_maps() {
     assert!(made.models.is_empty(), "{:?}", made.report);
 }
 
+/// A merged mesh is one draw at one place in the batch.
+#[test]
+fn draws_of_another_order_keep_apart() {
+    let text = [piece("a0", "a", 0.0, ""), piece("b0", "b", 1.1, "")].concat();
+    let scene = scene(&text);
+    let mut resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    for item in &mut resolved.items {
+        item.params = item.params.with_order(1);
+    }
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    assert_eq!(made.models.len(), 1, "{:?}", made.report);
+    resolved.items[0].params = resolved.items[0].params.with_order(0);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    assert!(made.models.is_empty(), "{:?}", made.report);
+}
+
 /// An entity at `pos`, turned `rot`, stretched `scale`, with `rest`.
 fn entity(name: &str, pos: [f32; 3], rot: [f32; 3], scale: [f32; 3], rest: &str) -> String {
     let t = |v: [f32; 3]| format!("({:?}, {:?}, {:?})", v[0], v[1], v[2]);
@@ -1573,6 +1589,69 @@ fn the_pc_bake_sees_its_budget_and_grading_change() {
     put("trino.toml", b"[products]\nmerge_kb = { pcc = 0 }\n");
     let said = format!("{:?}", bake().err());
     assert!(said.contains("no target `pcc`"), "{said}");
+}
+
+/// [`slab`] with a march share a vertex (`RLFW`), as a `relief_edges` bake
+/// writes it.
+fn relieved(n: u32) -> Vec<u8> {
+    let mut blob = slab(n);
+    let shares: Vec<u8> = (0..(n + 1) * (n + 1)).map(|i| (i * 7) as u8).collect();
+    blob.extend_from_slice(b"RLFW");
+    blob.extend_from_slice(&(shares.len() as u32).to_le_bytes());
+    blob.extend_from_slice(&shares);
+    blob
+}
+
+/// The march shares of a mesh, sorted.
+fn shares(tmdl: &[u8]) -> Vec<u8> {
+    let mesh = trino_core::Mesh::from_tmdl(tmdl).unwrap();
+    let mut all: Vec<u8> = (0..mesh.vertex_count)
+        .map(|i| mesh.march_weight(i))
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn a_merged_cluster_keeps_the_march_shares_of_its_parts() {
+    let mut models = models();
+    models.insert("models/relief".to_string(), relieved(2));
+    let entities = [
+        piece("a", "relief", 0.0, "merge: Always"),
+        piece("b", "b", 1.0, "merge: Always"),
+    ]
+    .concat();
+    let resolved = resolve_for(&scene(&entities), &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    let clusters: Vec<_> = made
+        .models
+        .iter()
+        .filter(|m| m.kind == Kind::Cluster)
+        .collect();
+    assert_eq!(clusters.len(), 1, "{:?}", made.report);
+    // Each vertex its own; a part without shares marches whole.
+    let mut expected = shares(&models["models/relief"]);
+    expected.extend(shares(&models["models/b"]));
+    expected.sort_unstable();
+    assert_eq!(shares(&clusters[0].tmdl), expected);
+}
+
+#[test]
+fn a_proxy_takes_a_building_of_relieved_walls() {
+    let scene = house_with("At(30.0)", "merge: Always");
+    let proxy = |models: &BTreeMap<String, Vec<u8>>| {
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+        let made = run(&resolved, Target::Pc, models, &repo());
+        let said = format!("{:?}", made.report);
+        assert!(!said.contains("RLFW"), "{said}");
+        let mesh = made.models.iter().find(|m| m.kind == Kind::Proxy);
+        mesh.expect("a proxy").tmdl.clone()
+    };
+    let plain = proxy(&models());
+    let mut relief = models();
+    relief.insert("models/b".to_string(), relieved(3));
+    // A proxy has no march: the same mesh, the walls' shares left behind.
+    assert_eq!(proxy(&relief), plain);
 }
 
 #[test]

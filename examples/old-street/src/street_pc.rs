@@ -36,7 +36,7 @@ pub const AO: Option<AmbientOcclusion> = Some(AmbientOcclusion {
     radius: 0.55,
     intensity: 1.0,
     bias: 0.025,
-    quality: AoQuality::Medium,
+    quality: AoQuality::Low,
 });
 
 pub const LINEAR_LIGHT: Option<LinearLight> = Some(LinearLight {
@@ -52,14 +52,14 @@ pub const LINEAR_BLEND: Option<LinearBlend> = None;
 
 pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {
     tier_max: ShadowTier::Map,
-    map_size: 2048,
+    map_size: 1024,
     distance: 60.0,
     softness: 160,
     color: Color::rgba(0, 0, 0, 140),
     soft_growth: 0.0,
     fade_distance: 0.0,
     normal_bias: 0.0,
-    cascades: 1,
+    cascades: 3,
     cascade_split: 0.75,
 });
 
@@ -83,7 +83,7 @@ pub const RECEIVERS: &[ShadowPlane] = &[
 
 /// The scene's doors (`trino_core::Door`, `Cells::set_preload`).
 pub const DOORS: &[trino_core::DoorDef] = &[
-    trino_core::DoorDef { item: 129, portal: 0, preload: 4.0, limit: 2.0 },
+    trino_core::DoorDef { item: 127, portal: 0, preload: 4.0, limit: 2.0 },
 ];
 
 /// (cell, environment): what a room changes (`trino_core::vis::blend_env`).
@@ -142,49 +142,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "drawn",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "drawn/ground",
+        name: "ground",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -226,7 +184,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "drawn/cobbles",
+        name: "cobbles",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -268,7 +226,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "drawn/far",
+        name: "far",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -526,49 +484,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.0, 0.0, 1.0, 7.5], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 6.0]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-a/house-a/kit/still/foundation-1",
+        name: "house-a/house-a/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -597,7 +513,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -610,7 +526,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_door-1",
+        name: "house-a/house-a/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -639,7 +555,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.709066, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3765984), (LodLevel { distance: 10.835233, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.3765984), (LodLevel { distance: 36.92177, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.3765984)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.835233, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3765984)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -652,7 +568,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-2",
+        name: "house-a/house-a/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -681,7 +597,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -694,7 +610,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_b-1",
+        name: "house-a/house-a/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -723,7 +639,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -736,7 +652,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-3",
+        name: "house-a/house-a/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -765,7 +681,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -778,7 +694,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_a-1",
+        name: "house-a/house-a/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -807,7 +723,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -820,7 +736,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-4",
+        name: "house-a/house-a/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -849,7 +765,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -862,7 +778,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_window-1",
+        name: "house-a/house-a/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -891,7 +807,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763685), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763685), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763685)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763685)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -904,7 +820,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-5",
+        name: "house-a/house-a/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -933,7 +849,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -946,7 +862,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_b-2",
+        name: "house-a/house-a/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -975,7 +891,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -988,7 +904,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-6",
+        name: "house-a/house-a/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 4.5]],
@@ -1017,7 +933,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1030,7 +946,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_a-2",
+        name: "house-a/house-a/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 4.5]],
@@ -1059,7 +975,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1072,7 +988,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-7",
+        name: "house-a/house-a/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 7.5]],
@@ -1101,7 +1017,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1114,7 +1030,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_b-3",
+        name: "house-a/house-a/kit/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 7.5]],
@@ -1143,7 +1059,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1156,7 +1072,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-8",
+        name: "house-a/house-a/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1185,7 +1101,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1198,7 +1114,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_b-4",
+        name: "house-a/house-a/kit/wall_stone_b-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1227,7 +1143,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1240,7 +1156,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-9",
+        name: "house-a/house-a/kit/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1269,7 +1185,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1282,7 +1198,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_window-2",
+        name: "house-a/house-a/kit/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1311,7 +1227,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763685), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763685), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763685)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763685)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1324,7 +1240,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation-10",
+        name: "house-a/house-a/kit/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1353,7 +1269,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307121), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307121)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307121)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1366,7 +1282,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_stone_a-3",
+        name: "house-a/house-a/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1395,7 +1311,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723042), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723042)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723042)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1408,7 +1324,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation_corner-1",
+        name: "house-a/house-a/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 3.0]],
@@ -1437,7 +1353,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173835)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1450,12 +1366,12 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_stone-1",
+        name: "house-a/house-a/kit/corner_stone_worn-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 3.0]],
         },
-        model: Some(ModelId(0x80cef507)) /* models/street_corner_stone */,
+        model: Some(ModelId(0x84aecc16)) /* models/street_corner_stone_worn */,
         params: ModelParams {
             tint: Color::rgba(255, 255, 255, 255),
             emissive: Color::rgba(0, 0, 0, 255),
@@ -1479,7 +1395,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.106384)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 36.62745, model: Some(ModelId(0x4049d182)) /* models/street_corner_stone_worn.lod1 */, impostor: None }, 3.1024625)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1492,7 +1408,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation_corner-2",
+        name: "house-a/house-a/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 12.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1521,7 +1437,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173835)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1534,7 +1450,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_stone-2",
+        name: "house-a/house-a/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 12.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1563,7 +1479,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.106384)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1576,7 +1492,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation_corner-3",
+        name: "house-a/house-a/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 9.0]],
@@ -1605,7 +1521,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173835)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1618,7 +1534,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_stone-3",
+        name: "house-a/house-a/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 9.0]],
@@ -1647,7 +1563,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.106384)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1660,7 +1576,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/foundation_corner-4",
+        name: "house-a/house-a/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 3.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1689,7 +1605,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173835)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -1702,12 +1618,12 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_stone-4",
+        name: "house-a/house-a/kit/corner_stone_worn-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 3.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
         },
-        model: Some(ModelId(0x80cef507)) /* models/street_corner_stone */,
+        model: Some(ModelId(0x84aecc16)) /* models/street_corner_stone_worn */,
         params: ModelParams {
             tint: Color::rgba(255, 255, 255, 255),
             emissive: Color::rgba(0, 0, 0, 255),
@@ -1731,7 +1647,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.106384)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 36.62745, model: Some(ModelId(0x4049d182)) /* models/street_corner_stone_worn.lod1 */, impostor: None }, 3.1024625)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1744,7 +1660,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/beams-1",
+        name: "house-a/house-a/kit/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 4.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -1773,7 +1689,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050599), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050599), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050599)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050599)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1786,7 +1702,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_a-1",
+        name: "house-a/house-a/kit/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 7.5]],
@@ -1815,7 +1731,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600497), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1828,7 +1744,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/beams-2",
+        name: "house-a/house-a/kit/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 4.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -1857,7 +1773,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050599), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050599), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050599)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050599)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1870,7 +1786,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_window-1",
+        name: "house-a/house-a/kit/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 4.5]],
@@ -1899,7 +1815,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693988), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693988)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1912,7 +1828,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-1",
+        name: "house-a/house-a/kit/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1941,7 +1857,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1954,7 +1870,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_window-2",
+        name: "house-a/house-a/kit/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -1983,7 +1899,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693988), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693988)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -1996,7 +1912,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-2",
+        name: "house-a/house-a/kit/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -2025,7 +1941,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2038,7 +1954,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_b-1",
+        name: "house-a/house-a/kit/wall_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -2067,7 +1983,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7272456, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.3636215), (LodLevel { distance: 11.211403, model: Some(ModelId(0xab272dc2)) /* models/street_wall_b.lod2 */, impostor: None }, 3.3636215), (LodLevel { distance: 37.070377, model: Some(ModelId(0xac272f55)) /* models/street_wall_b.lod3 */, impostor: None }, 3.3636215)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.211403, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.3636215)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2080,7 +1996,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-3",
+        name: "house-a/house-a/kit/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -2109,7 +2025,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2122,7 +2038,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_a-2",
+        name: "house-a/house-a/kit/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -2151,7 +2067,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600497), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2164,7 +2080,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-4",
+        name: "house-a/house-a/kit/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 4.864], [1.0, 0.0, 0.0, 4.5]],
@@ -2193,7 +2109,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2206,7 +2122,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_a-3",
+        name: "house-a/house-a/kit/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 4.5]],
@@ -2235,7 +2151,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600497), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2248,7 +2164,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-5",
+        name: "house-a/house-a/kit/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 4.864], [1.0, 0.0, 0.0, 7.5]],
@@ -2277,7 +2193,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2290,7 +2206,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_c-1",
+        name: "house-a/house-a/kit/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 7.5]],
@@ -2319,7 +2235,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.362907), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.362907)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2332,7 +2248,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-6",
+        name: "house-a/house-a/kit/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2361,7 +2277,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2374,7 +2290,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_a-4",
+        name: "house-a/house-a/kit/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2403,7 +2319,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600497), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2416,7 +2332,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-7",
+        name: "house-a/house-a/kit/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2445,7 +2361,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2458,7 +2374,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_window-3",
+        name: "house-a/house-a/kit/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2487,7 +2403,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693988), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693988)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693988)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2500,7 +2416,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/band-8",
+        name: "house-a/house-a/kit/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2529,7 +2445,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407143)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407143)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2542,7 +2458,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/wall_c-2",
+        name: "house-a/house-a/kit/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2571,7 +2487,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.362907), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.362907)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2584,7 +2500,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_timber-1",
+        name: "house-a/house-a/kit/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 3.0]],
@@ -2613,7 +2529,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230125), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230125)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2626,7 +2542,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_timber-2",
+        name: "house-a/house-a/kit/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -2655,7 +2571,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230125), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230125)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2668,7 +2584,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_timber-3",
+        name: "house-a/house-a/kit/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 9.0]],
@@ -2697,7 +2613,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230125), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230125)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2710,7 +2626,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/corner_timber-4",
+        name: "house-a/house-a/kit/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2739,7 +2655,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230125), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230125)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230125)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2752,7 +2668,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_a-1",
+        name: "house-a/house-a/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2794,7 +2710,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-1",
+        name: "house-a/house-a/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2823,7 +2739,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2836,7 +2752,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_verge_b-1",
+        name: "house-a/house-a/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2865,7 +2781,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.732983), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.732983), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.732983)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.732983)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2878,7 +2794,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_b-1",
+        name: "house-a/house-a/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2920,7 +2836,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-2",
+        name: "house-a/house-a/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2949,7 +2865,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -2962,7 +2878,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_a-2",
+        name: "house-a/house-a/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -3004,7 +2920,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-3",
+        name: "house-a/house-a/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -3033,7 +2949,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3046,7 +2962,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_verge_a-1",
+        name: "house-a/house-a/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -3075,7 +2991,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.732983), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.732983), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.732983)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.732983)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3088,7 +3004,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_b-2",
+        name: "house-a/house-a/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3130,7 +3046,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-4",
+        name: "house-a/house-a/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3159,7 +3075,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3172,7 +3088,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_verge_b-2",
+        name: "house-a/house-a/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3201,7 +3117,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.732983), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.732983), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.732983)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.732983)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3214,7 +3130,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_a-3",
+        name: "house-a/house-a/kit/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3256,7 +3172,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-5",
+        name: "house-a/house-a/kit/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3285,7 +3201,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3298,7 +3214,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_b-3",
+        name: "house-a/house-a/kit/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3340,7 +3256,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_edge-6",
+        name: "house-a/house-a/kit/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3369,7 +3285,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486949), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486949)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486949)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3382,7 +3298,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_verge_a-2",
+        name: "house-a/house-a/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3411,7 +3327,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.732983), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.732983), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.732983)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.732983)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3424,7 +3340,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/gable-1",
+        name: "house-a/house-a/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [-1.0, 0.0, 0.0, 6.0]],
@@ -3453,7 +3369,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320763), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320763), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320763)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320763)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3466,7 +3382,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/gable-2",
+        name: "house-a/house-a/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [1.0, 0.0, 0.0, 6.0]],
@@ -3495,7 +3411,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320763), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320763), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320763)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320763)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3508,7 +3424,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_ridge-1",
+        name: "house-a/house-a/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3550,7 +3466,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_ridge-2",
+        name: "house-a/house-a/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3592,7 +3508,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/roof_ridge-3",
+        name: "house-a/house-a/kit/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3634,7 +3550,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/ridge_end_b-1",
+        name: "house-a/house-a/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3676,7 +3592,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/ridge_end_a-1",
+        name: "house-a/house-a/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3718,7 +3634,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/still/chimney-1",
+        name: "house-a/house-a/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 8.95], [0.0, 1.0, 0.0, 11.6640005], [-1.0, 0.0, 0.0, 6.0]],
@@ -3747,7 +3663,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678565, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608275), (LodLevel { distance: 11.003569, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.0608275), (LodLevel { distance: 35.408493, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.0608275)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.003569, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608275)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3789,7 +3705,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5356429, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4677157), (LodLevel { distance: 11.096161, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.4677157), (LodLevel { distance: 36.7992, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.4677157)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.096161, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4677157)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -3963,7 +3879,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4005,7 +3921,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4047,7 +3963,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4089,7 +4005,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4131,7 +4047,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4173,7 +4089,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4215,7 +4131,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4257,7 +4173,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7274516, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364), (LodLevel { distance: 9.699923, model: Some(ModelId(0xa66a857b)) /* models/street_floor.lod2 */, impostor: None }, 2.135364), (LodLevel { distance: 37.40442, model: Some(ModelId(0xa56a83e8)) /* models/street_floor.lod3 */, impostor: None }, 2.135364)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.699923, model: Some(ModelId(0xa76a870e)) /* models/street_floor.lod1 */, impostor: None }, 2.135364)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4299,7 +4215,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600497), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600497)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4341,7 +4257,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.362907), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.362907)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.362907)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4635,7 +4551,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.019892, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0413898), (LodLevel { distance: 16.462135, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0413898)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.019892, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0413898)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4677,7 +4593,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 7.397911, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.8539787), (LodLevel { distance: 13.501869, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.8539787)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 7.397911, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.8539787)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4719,7 +4635,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 8.124843, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.9374259), (LodLevel { distance: 14.828587, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.9374259)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 8.124843, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.9374259)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4761,7 +4677,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0415844), (LodLevel { distance: 16.476137, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0415844)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0415844)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4803,7 +4719,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 7.2171288, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.83328503), (LodLevel { distance: 13.171926, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.83328503)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 7.2171288, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.83328503)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4929,7 +4845,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.705728, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.31240967), (LodLevel { distance: 4.9382033, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.31240967)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.705728, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.31240967)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -4971,7 +4887,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.166618, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.24997924), (LodLevel { distance: 3.9542778, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.24997924)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.166618, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.24997924)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5013,7 +4929,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.976298, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.3436451), (LodLevel { distance: 5.4320183, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.3436451)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.976298, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.3436451)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5055,7 +4971,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.346271, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.27078903), (LodLevel { distance: 4.2821608, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.27078903)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.346271, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.27078903)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5097,7 +5013,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.4353814, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.28117532), (LodLevel { distance: 4.4447956, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.28117532)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.4353814, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.28117532)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5139,7 +5055,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 1.9843838, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.22910582), (LodLevel { distance: 3.6216834, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.22910582)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 1.9843838, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.22910582)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5181,7 +5097,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.707231, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.3124478), (LodLevel { distance: 4.940946, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.3124478)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 2.707231, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.3124478)]),
         sound: None,
         cell: 1,
         vis: None,
@@ -5866,49 +5782,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 16.81]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-b/house-b/kit/still/foundation-1",
+        name: "house-b/house-b/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -5937,7 +5811,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -5950,7 +5824,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_window-1",
+        name: "house-b/house-b/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -5979,7 +5853,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407937, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.376374), (LodLevel { distance: 10.894009, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.376374), (LodLevel { distance: 37.331257, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.376374)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.894009, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.376374)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -5992,7 +5866,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-2",
+        name: "house-b/house-b/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -6021,7 +5895,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6034,7 +5908,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_door-1",
+        name: "house-b/house-b/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -6063,7 +5937,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7090967, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3766038), (LodLevel { distance: 10.835323, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.3766038), (LodLevel { distance: 36.922077, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.3766038)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.835323, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3766038)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6076,7 +5950,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-3",
+        name: "house-b/house-b/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -6105,7 +5979,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6118,7 +5992,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_a-1",
+        name: "house-b/house-b/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -6147,7 +6021,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411582, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.221915, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.35953, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221915, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6160,7 +6034,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-4",
+        name: "house-b/house-b/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -6189,7 +6063,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6202,7 +6076,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_b-1",
+        name: "house-b/house-b/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -6231,7 +6105,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.708682, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.216796, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.32969, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216796, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6244,7 +6118,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-5",
+        name: "house-b/house-b/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -6273,7 +6147,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6286,7 +6160,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_a-2",
+        name: "house-b/house-b/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -6315,7 +6189,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411582, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.221915, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.35953, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221915, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6328,7 +6202,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-6",
+        name: "house-b/house-b/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -6357,7 +6231,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6370,7 +6244,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_a-3",
+        name: "house-b/house-b/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -6399,7 +6273,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411582, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.221915, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.35953, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221915, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6412,7 +6286,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-7",
+        name: "house-b/house-b/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -6441,7 +6315,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6454,7 +6328,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_b-2",
+        name: "house-b/house-b/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -6483,7 +6357,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.708682, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.216796, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.32969, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216796, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6496,7 +6370,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-8",
+        name: "house-b/house-b/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -6525,7 +6399,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6538,7 +6412,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_a-4",
+        name: "house-b/house-b/kit/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -6567,7 +6441,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411582, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.221915, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.35953, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221915, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6580,7 +6454,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-9",
+        name: "house-b/house-b/kit/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -6609,7 +6483,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6622,7 +6496,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_a-5",
+        name: "house-b/house-b/kit/wall_stone_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -6651,7 +6525,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411582, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.221915, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.35953, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221915, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6664,7 +6538,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation-10",
+        name: "house-b/house-b/kit/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -6693,7 +6567,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6557393, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126), (LodLevel { distance: 10.89358, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307126), (LodLevel { distance: 37.2576, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307126)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89358, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307126)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6706,7 +6580,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_stone_b-3",
+        name: "house-b/house-b/kit/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -6735,7 +6609,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.708682, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102), (LodLevel { distance: 11.216796, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3723102), (LodLevel { distance: 37.32969, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3723102)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216796, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3723102)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -6748,7 +6622,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation_corner-1",
+        name: "house-b/house-b/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -6777,7 +6651,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.347073, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173836)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -6790,7 +6664,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_stone-1",
+        name: "house-b/house-b/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -6819,7 +6693,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.867577, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063857)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -6832,7 +6706,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation_corner-2",
+        name: "house-b/house-b/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -6861,7 +6735,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.347073, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173836)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -6874,7 +6748,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_stone-2",
+        name: "house-b/house-b/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -6903,7 +6777,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.867577, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063857)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -6916,7 +6790,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation_corner-3",
+        name: "house-b/house-b/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -6945,7 +6819,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.347073, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173836)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -6958,7 +6832,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_stone-3",
+        name: "house-b/house-b/kit/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -6987,7 +6861,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.867577, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063857)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -7000,7 +6874,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/foundation_corner-4",
+        name: "house-b/house-b/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -7029,7 +6903,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.347073, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173836)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -7042,7 +6916,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_stone-4",
+        name: "house-b/house-b/kit/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -7071,7 +6945,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.867577, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063857)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -7084,7 +6958,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-1",
+        name: "house-b/house-b/kit/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -7113,7 +6987,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7126,7 +7000,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_c-1",
+        name: "house-b/house-b/kit/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -7155,7 +7029,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732546, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127), (LodLevel { distance: 10.853209, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3629127), (LodLevel { distance: 35.802673, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3629127)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853209, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7168,7 +7042,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-2",
+        name: "house-b/house-b/kit/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -7197,7 +7071,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7210,7 +7084,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_window-1",
+        name: "house-b/house-b/kit/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -7239,7 +7113,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326427, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3694046), (LodLevel { distance: 11.026375, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3694046), (LodLevel { distance: 35.84048, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3694046)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026375, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3694046)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7252,7 +7126,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-3",
+        name: "house-b/house-b/kit/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -7281,7 +7155,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7294,7 +7168,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_c-2",
+        name: "house-b/house-b/kit/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -7323,7 +7197,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732546, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127), (LodLevel { distance: 10.853209, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3629127), (LodLevel { distance: 35.802673, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3629127)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853209, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7336,7 +7210,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-4",
+        name: "house-b/house-b/kit/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 6.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -7365,7 +7239,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407264)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7378,7 +7252,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_c-3",
+        name: "house-b/house-b/kit/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -7407,7 +7281,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732546, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127), (LodLevel { distance: 10.853209, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3629127), (LodLevel { distance: 35.802673, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3629127)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853209, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7420,7 +7294,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-5",
+        name: "house-b/house-b/kit/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 6.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -7449,7 +7323,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407264)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7462,7 +7336,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_window-2",
+        name: "house-b/house-b/kit/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -7491,7 +7365,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326427, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3694046), (LodLevel { distance: 11.026375, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3694046), (LodLevel { distance: 35.84048, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3694046)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026375, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3694046)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7504,7 +7378,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-6",
+        name: "house-b/house-b/kit/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -7533,7 +7407,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7546,7 +7420,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_a-1",
+        name: "house-b/house-b/kit/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -7575,7 +7449,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7098026, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552), (LodLevel { distance: 11.211196, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600552), (LodLevel { distance: 37.137337, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600552)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.211196, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7588,7 +7462,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-7",
+        name: "house-b/house-b/kit/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -7617,7 +7491,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7630,7 +7504,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_c-4",
+        name: "house-b/house-b/kit/wall_c-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -7659,7 +7533,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732546, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127), (LodLevel { distance: 10.853209, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3629127), (LodLevel { distance: 35.802673, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3629127)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853209, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7672,7 +7546,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-8",
+        name: "house-b/house-b/kit/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -7701,7 +7575,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7714,7 +7588,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_a-2",
+        name: "house-b/house-b/kit/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -7743,7 +7617,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7098026, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552), (LodLevel { distance: 11.211196, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600552), (LodLevel { distance: 37.137337, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600552)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.211196, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7756,7 +7630,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-9",
+        name: "house-b/house-b/kit/band-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 6.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -7785,7 +7659,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407264)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7798,7 +7672,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_c-5",
+        name: "house-b/house-b/kit/wall_c-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -7827,7 +7701,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732546, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127), (LodLevel { distance: 10.853209, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3629127), (LodLevel { distance: 35.802673, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3629127)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853209, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3629127)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7840,7 +7714,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/band-10",
+        name: "house-b/house-b/kit/band-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 6.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -7869,7 +7743,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623416, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264), (LodLevel { distance: 9.126837, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5407264)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.126837, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5407264)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7882,7 +7756,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/wall_a-3",
+        name: "house-b/house-b/kit/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -7911,7 +7785,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7098026, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552), (LodLevel { distance: 11.211196, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600552), (LodLevel { distance: 37.137337, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600552)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.211196, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600552)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7924,7 +7798,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_timber-1",
+        name: "house-b/house-b/kit/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -7953,7 +7827,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1815014, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283), (LodLevel { distance: 11.154191, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301283), (LodLevel { distance: 35.79228, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301283)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.154191, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -7966,7 +7840,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_timber-2",
+        name: "house-b/house-b/kit/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -7995,7 +7869,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1815014, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283), (LodLevel { distance: 11.154191, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301283), (LodLevel { distance: 35.79228, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301283)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.154191, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8008,7 +7882,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_timber-3",
+        name: "house-b/house-b/kit/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -8037,7 +7911,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1815014, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283), (LodLevel { distance: 11.154191, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301283), (LodLevel { distance: 35.79228, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301283)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.154191, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8050,7 +7924,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/corner_timber-4",
+        name: "house-b/house-b/kit/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -8079,7 +7953,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1815014, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283), (LodLevel { distance: 11.154191, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301283), (LodLevel { distance: 35.79228, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301283)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.154191, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301283)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8092,7 +7966,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_a-1",
+        name: "house-b/house-b/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -8134,7 +8008,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-1",
+        name: "house-b/house-b/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -8163,7 +8037,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8176,7 +8050,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_verge_b-1",
+        name: "house-b/house-b/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 0.78818464], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 20.20776]],
@@ -8205,7 +8079,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7059317, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.733), (LodLevel { distance: 10.673492, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.733), (LodLevel { distance: 28.726763, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.733)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673492, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.733)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8218,7 +8092,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_b-1",
+        name: "house-b/house-b/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -8260,7 +8134,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-2",
+        name: "house-b/house-b/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -8289,7 +8163,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8302,7 +8176,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_a-2",
+        name: "house-b/house-b/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -8344,7 +8218,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-3",
+        name: "house-b/house-b/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -8373,7 +8247,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8386,7 +8260,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_verge_a-1",
+        name: "house-b/house-b/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -8415,7 +8289,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7059317, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.733), (LodLevel { distance: 10.09945, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.733), (LodLevel { distance: 28.554167, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.733)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.09945, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.733)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8428,7 +8302,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_b-2",
+        name: "house-b/house-b/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -8470,7 +8344,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-4",
+        name: "house-b/house-b/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -8499,7 +8373,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8512,7 +8386,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_verge_b-2",
+        name: "house-b/house-b/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 9.203815], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 13.41224]],
@@ -8541,7 +8415,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7059317, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.733), (LodLevel { distance: 10.673492, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.733), (LodLevel { distance: 28.726763, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.733)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673492, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.733)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8554,7 +8428,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_a-3",
+        name: "house-b/house-b/kit/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -8596,7 +8470,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-5",
+        name: "house-b/house-b/kit/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -8625,7 +8499,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8638,7 +8512,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_b-3",
+        name: "house-b/house-b/kit/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -8680,7 +8554,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_edge-6",
+        name: "house-b/house-b/kit/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -8709,7 +8583,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072), (LodLevel { distance: 9.829825, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7487072), (LodLevel { distance: 27.228903, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7487072)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829825, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7487072)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8722,7 +8596,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_verge_a-2",
+        name: "house-b/house-b/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -8751,7 +8625,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7059317, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.733), (LodLevel { distance: 10.09945, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.733), (LodLevel { distance: 28.554167, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.733)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.09945, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.733)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8764,7 +8638,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/gable-1",
+        name: "house-b/house-b/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 6.3409057], [0.0, 1.0, 0.0, 10.015], [0.298868, 0.0, 0.954303, 12.515636]],
@@ -8793,7 +8667,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037752, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320925), (LodLevel { distance: 11.215697, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320925), (LodLevel { distance: 36.918285, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320925)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215697, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320925)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8806,7 +8680,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/gable-2",
+        name: "house-b/house-b/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 3.651094], [0.0, 1.0, 0.0, 10.015], [-0.298868, 0.0, -0.954303, 21.104362]],
@@ -8835,7 +8709,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037752, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320925), (LodLevel { distance: 11.215697, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320925), (LodLevel { distance: 36.918285, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320925)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215697, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320925)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -8848,7 +8722,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_ridge-1",
+        name: "house-b/house-b/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.0993958], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 19.672909]],
@@ -8890,7 +8764,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_ridge-2",
+        name: "house-b/house-b/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 16.81]],
@@ -8932,7 +8806,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/roof_ridge-3",
+        name: "house-b/house-b/kit/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 5.892604], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 13.94709]],
@@ -8974,7 +8848,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/ridge_end_b-1",
+        name: "house-b/house-b/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.651094], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 21.104362]],
@@ -9016,7 +8890,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/ridge_end_a-1",
+        name: "house-b/house-b/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 6.3409057], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 12.515636]],
@@ -9058,7 +8932,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/still/chimney-1",
+        name: "house-b/house-b/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.218943], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 19.291187]],
@@ -9087,7 +8961,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.667887, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608287), (LodLevel { distance: 11.00366, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.0608287), (LodLevel { distance: 35.408787, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.0608287)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.00366, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608287)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9129,7 +9003,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5356722, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4677207), (LodLevel { distance: 11.096253, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.4677207), (LodLevel { distance: 36.799503, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.4677207)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.096253, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4677207)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9268,49 +9142,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.95918405, 0.0, 0.28272387, -0.515], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 27.988]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-c/house-c/kit/still/foundation-1",
+        name: "house-c/house-c/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.8019476], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 25.534534]],
@@ -9339,7 +9171,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9352,7 +9184,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_window-1",
+        name: "house-c/house-c/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.8019476], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 25.534534]],
@@ -9381,7 +9213,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763564), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763564), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763564)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763564)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9394,7 +9226,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-2",
+        name: "house-c/house-c/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 0.07560444], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.686363]],
@@ -9423,7 +9255,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9436,7 +9268,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_door-1",
+        name: "house-c/house-c/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 0.07560444], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.686363]],
@@ -9465,7 +9297,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.709066, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3765862), (LodLevel { distance: 10.835233, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.3765862), (LodLevel { distance: 36.92177, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.3765862)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.835233, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3765862)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9478,7 +9310,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-3",
+        name: "house-c/house-c/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.9384662], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 25.701054]],
@@ -9507,7 +9339,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9520,7 +9352,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_a-1",
+        name: "house-c/house-c/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.9384662], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 25.701054]],
@@ -9549,7 +9381,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9562,7 +9394,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-4",
+        name: "house-c/house-c/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.7866378], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 28.578606]],
@@ -9591,7 +9423,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9604,7 +9436,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_b-1",
+        name: "house-c/house-c/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.7866378], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 28.578606]],
@@ -9633,7 +9465,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9646,7 +9478,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-5",
+        name: "house-c/house-c/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.7719477], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 30.441467]],
@@ -9675,7 +9507,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9688,7 +9520,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_a-2",
+        name: "house-c/house-c/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.7719477], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 30.441467]],
@@ -9717,7 +9549,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9730,7 +9562,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-6",
+        name: "house-c/house-c/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.1056044], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.289639]],
@@ -9759,7 +9591,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9772,7 +9604,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_b-2",
+        name: "house-c/house-c/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.1056044], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.289639]],
@@ -9801,7 +9633,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9814,7 +9646,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-7",
+        name: "house-c/house-c/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.9684663], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 30.274948]],
@@ -9843,7 +9675,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9856,7 +9688,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_b-3",
+        name: "house-c/house-c/kit/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.9684663], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 30.274948]],
@@ -9885,7 +9717,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9898,7 +9730,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation-8",
+        name: "house-c/house-c/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.816638], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 27.397396]],
@@ -9927,7 +9759,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071113), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071113)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071113)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9940,7 +9772,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_stone_a-3",
+        name: "house-c/house-c/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.816638], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 27.397396]],
@@ -9969,7 +9801,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.372293), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.372293)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.372293)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -9982,7 +9814,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation_corner-1",
+        name: "house-c/house-c/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.5143803], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.262278]],
@@ -10011,7 +9843,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738324)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10024,7 +9856,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_stone-1",
+        name: "house-c/house-c/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.5143803], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.262278]],
@@ -10053,7 +9885,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063807)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10066,7 +9898,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation_corner-2",
+        name: "house-c/house-c/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.2107239], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 30.017382]],
@@ -10095,7 +9927,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738324)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10108,7 +9940,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_stone-2",
+        name: "house-c/house-c/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.2107239], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 30.017382]],
@@ -10137,7 +9969,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063807)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10150,7 +9982,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation_corner-3",
+        name: "house-c/house-c/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.5443802], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.713724]],
@@ -10179,7 +10011,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738324)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10192,7 +10024,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_stone-3",
+        name: "house-c/house-c/kit/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.5443802], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.713724]],
@@ -10221,7 +10053,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063807)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10234,7 +10066,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/foundation_corner-4",
+        name: "house-c/house-c/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.2407236], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 25.95862]],
@@ -10263,7 +10095,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738324)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10276,7 +10108,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_stone-4",
+        name: "house-c/house-c/kit/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.2407236], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 25.95862]],
@@ -10305,7 +10137,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1063807)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -10318,7 +10150,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/beams-1",
+        name: "house-c/house-c/kit/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.9150372], [0.0, 1.0, 0.0, 9.311], [-0.28272387, 0.0, 0.95918405, 25.15086]],
@@ -10347,7 +10179,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050323), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050323)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10360,7 +10192,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_window-1",
+        name: "house-c/house-c/kit/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.9150372], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 25.15086]],
@@ -10389,7 +10221,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693876), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693876)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10402,7 +10234,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/beams-2",
+        name: "house-c/house-c/kit/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.037485182], [0.0, 1.0, 0.0, 9.311], [-0.28272387, 0.0, 0.95918405, 24.302689]],
@@ -10431,7 +10263,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050323), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050323)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10444,7 +10276,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-1",
+        name: "house-c/house-c/kit/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.037485182], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 24.302689]],
@@ -10473,7 +10305,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10486,7 +10318,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-1",
+        name: "house-c/house-c/kit/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.8253766], [0.0, 1.0, 0.0, 9.311], [0.95918405, 0.0, 0.28272387, 25.317379]],
@@ -10515,7 +10347,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10528,7 +10360,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-2",
+        name: "house-c/house-c/kit/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.8253766], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 25.317379]],
@@ -10557,7 +10389,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10570,7 +10402,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-2",
+        name: "house-c/house-c/kit/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.6735482], [0.0, 1.0, 0.0, 9.311], [0.95918405, 0.0, 0.28272387, 28.194931]],
@@ -10599,7 +10431,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10612,7 +10444,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_window-2",
+        name: "house-c/house-c/kit/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.6735482], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 28.194931]],
@@ -10641,7 +10473,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693876), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693876)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10654,7 +10486,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-3",
+        name: "house-c/house-c/kit/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.6588582], [0.0, 1.0, 0.0, 9.311], [0.28272387, 0.0, -0.95918405, 30.057793]],
@@ -10683,7 +10515,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406897)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10696,7 +10528,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-3",
+        name: "house-c/house-c/kit/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.6588582], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 30.057793]],
@@ -10725,7 +10557,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10738,7 +10570,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-4",
+        name: "house-c/house-c/kit/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.218694], [0.0, 1.0, 0.0, 9.311], [0.28272387, 0.0, -0.95918405, 30.905966]],
@@ -10767,7 +10599,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406897)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10780,7 +10612,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-1",
+        name: "house-c/house-c/kit/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.218694], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 30.905966]],
@@ -10809,7 +10641,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10822,7 +10654,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-5",
+        name: "house-c/house-c/kit/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.0815558], [0.0, 1.0, 0.0, 9.311], [-0.95918405, 0.0, -0.28272387, 29.891275]],
@@ -10851,7 +10683,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10864,7 +10696,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-2",
+        name: "house-c/house-c/kit/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.0815558], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 29.891275]],
@@ -10893,7 +10725,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10906,7 +10738,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-6",
+        name: "house-c/house-c/kit/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.9297276], [0.0, 1.0, 0.0, 9.311], [-0.95918405, 0.0, -0.28272387, 27.013723]],
@@ -10935,7 +10767,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10948,7 +10780,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-4",
+        name: "house-c/house-c/kit/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.9297276], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 27.013723]],
@@ -10977,7 +10809,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -10990,7 +10822,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-1",
+        name: "house-c/house-c/kit/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.4012908], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 23.878603]],
@@ -11019,7 +10851,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11032,7 +10864,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-2",
+        name: "house-c/house-c/kit/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.0976343], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 29.633707]],
@@ -11061,7 +10893,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11074,7 +10906,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-3",
+        name: "house-c/house-c/kit/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.6574697], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 31.330051]],
@@ -11103,7 +10935,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11116,7 +10948,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-4",
+        name: "house-c/house-c/kit/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.353813], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 25.574947]],
@@ -11145,7 +10977,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11158,7 +10990,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/beams-3",
+        name: "house-c/house-c/kit/beams-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -3.0281267], [0.0, 1.0, 0.0, 12.611], [-0.28272387, 0.0, 0.95918405, 24.767187]],
@@ -11187,7 +11019,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050323), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050323)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11200,7 +11032,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-3",
+        name: "house-c/house-c/kit/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -3.0281267], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 24.767187]],
@@ -11229,7 +11061,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11242,7 +11074,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/beams-4",
+        name: "house-c/house-c/kit/beams-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.15057468], [0.0, 1.0, 0.0, 12.611], [-0.28272387, 0.0, 0.95918405, 23.919016]],
@@ -11271,7 +11103,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5826273, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323), (LodLevel { distance: 10.7791395, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7050323), (LodLevel { distance: 37.19876, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7050323)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.7791395, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7050323)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11284,7 +11116,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_window-3",
+        name: "house-c/house-c/kit/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.15057468], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 23.919016]],
@@ -11313,7 +11145,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693876), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693876)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11326,7 +11158,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-7",
+        name: "house-c/house-c/kit/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 12.611], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11355,7 +11187,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11368,7 +11200,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_window-4",
+        name: "house-c/house-c/kit/wall_window-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11397,7 +11229,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7326117, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876), (LodLevel { distance: 11.026283, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3693876), (LodLevel { distance: 35.840183, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3693876)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.026283, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3693876)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11410,7 +11242,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-8",
+        name: "house-c/house-c/kit/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 12.611], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -11439,7 +11271,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11452,7 +11284,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-4",
+        name: "house-c/house-c/kit/wall_c-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -11481,7 +11313,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11494,7 +11326,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-9",
+        name: "house-c/house-c/kit/band-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.5457686], [0.0, 1.0, 0.0, 12.611], [0.28272387, 0.0, -0.95918405, 29.67412]],
@@ -11523,7 +11355,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406897)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11536,7 +11368,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-5",
+        name: "house-c/house-c/kit/wall_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.5457686], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 29.67412]],
@@ -11565,7 +11397,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11578,7 +11410,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-10",
+        name: "house-c/house-c/kit/band-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.3317835], [0.0, 1.0, 0.0, 12.611], [0.28272387, 0.0, -0.95918405, 30.522291]],
@@ -11607,7 +11439,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406897)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406897)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11620,7 +11452,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-5",
+        name: "house-c/house-c/kit/wall_c-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.3317835], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 30.522291]],
@@ -11649,7 +11481,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11662,7 +11494,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-11",
+        name: "house-c/house-c/kit/band-11",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 12.611], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -11691,7 +11523,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11704,7 +11536,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_a-6",
+        name: "house-c/house-c/kit/wall_a-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -11733,7 +11565,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7097719, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383), (LodLevel { distance: 11.2111025, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3600383), (LodLevel { distance: 37.137028, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3600383)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.2111025, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3600383)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11746,7 +11578,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/band-12",
+        name: "house-c/house-c/kit/band-12",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 12.611], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -11775,7 +11607,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6623113, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895), (LodLevel { distance: 9.1267605, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5406895)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.1267605, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5406895)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11788,7 +11620,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/wall_c-6",
+        name: "house-c/house-c/kit/wall_c-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -11817,7 +11649,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732515, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964), (LodLevel { distance: 10.853119, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3628964), (LodLevel { distance: 35.802376, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3628964)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.853119, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3628964)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11830,7 +11662,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-5",
+        name: "house-c/house-c/kit/corner_timber-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.2882013], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 23.49493]],
@@ -11859,7 +11691,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11872,7 +11704,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-6",
+        name: "house-c/house-c/kit/corner_timber-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.9845448], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 29.250034]],
@@ -11901,7 +11733,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11914,7 +11746,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-7",
+        name: "house-c/house-c/kit/corner_timber-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.7705593], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 30.946377]],
@@ -11943,7 +11775,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11956,7 +11788,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/corner_timber-8",
+        name: "house-c/house-c/kit/corner_timber-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.4669027], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 25.191273]],
@@ -11985,7 +11817,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1814833, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176), (LodLevel { distance: 11.1540985, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2301176), (LodLevel { distance: 35.791985, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2301176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.1540985, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2301176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -11998,7 +11830,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_a-1",
+        name: "house-c/house-c/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -12040,7 +11872,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_edge-1",
+        name: "house-c/house-c/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -12069,7 +11901,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486701), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486701)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12082,7 +11914,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_verge_b-1",
+        name: "house-c/house-c/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.2882013], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 23.49493]],
@@ -12111,7 +11943,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329497), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7329497), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7329497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12124,7 +11956,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_b-1",
+        name: "house-c/house-c/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -12166,7 +11998,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_edge-2",
+        name: "house-c/house-c/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -12195,7 +12027,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486701), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486701)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12208,7 +12040,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_verge_a-1",
+        name: "house-c/house-c/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.9845448], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 29.250034]],
@@ -12237,7 +12069,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329497), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7329497), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7329497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12250,7 +12082,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_a-2",
+        name: "house-c/house-c/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -12292,7 +12124,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_edge-3",
+        name: "house-c/house-c/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -12321,7 +12153,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486701), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486701)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12334,7 +12166,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_verge_b-2",
+        name: "house-c/house-c/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.7705593], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 30.946377]],
@@ -12363,7 +12195,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329497), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7329497), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7329497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12376,7 +12208,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_b-2",
+        name: "house-c/house-c/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -12418,7 +12250,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_edge-4",
+        name: "house-c/house-c/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -12447,7 +12279,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486701), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486701)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486701)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12460,7 +12292,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_verge_a-2",
+        name: "house-c/house-c/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.4669027], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 25.191273]],
@@ -12489,7 +12321,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329497), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7329497), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7329497)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329497)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12502,7 +12334,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/gable-1",
+        name: "house-c/house-c/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -1.5893507], [0.0, 1.0, 0.0, 15.911], [-0.28272387, 0.0, 0.95918405, 24.343102]],
@@ -12531,7 +12363,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.632044), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.632044), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.632044)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.632044)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12544,7 +12376,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/gable-2",
+        name: "house-c/house-c/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 0.10699254], [0.0, 1.0, 0.0, 15.911], [0.28272387, 0.0, -0.95918405, 30.098206]],
@@ -12573,7 +12405,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.632044), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.632044), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.632044)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.632044)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12586,7 +12418,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_ridge-1",
+        name: "house-c/house-c/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -1.1652648], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 25.781878]],
@@ -12628,7 +12460,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/roof_ridge-2",
+        name: "house-c/house-c/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -0.31709328], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 28.65943]],
@@ -12670,7 +12502,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/ridge_end_b-1",
+        name: "house-c/house-c/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -1.5893507], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 24.343102]],
@@ -12712,7 +12544,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/ridge_end_a-1",
+        name: "house-c/house-c/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 0.10699254], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 30.098206]],
@@ -12754,7 +12586,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/still/chimney-1",
+        name: "house-c/house-c/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.2605485], [0.0, 1.0, 0.0, 19.411], [-0.28272387, 0.0, 0.95918405, 28.851267]],
@@ -12783,7 +12615,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678565, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608244), (LodLevel { distance: 11.003569, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.0608244), (LodLevel { distance: 35.408493, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.0608244)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.003569, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0608244)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12825,7 +12657,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5356429, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.467706), (LodLevel { distance: 11.096161, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.467706), (LodLevel { distance: 36.7992, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.467706)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.096161, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.467706)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -12964,49 +12796,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.5]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-d/house-d/kit/still/foundation-1",
+        name: "house-d/house-d/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -13035,7 +12825,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13048,7 +12838,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_window-1",
+        name: "house-d/house-d/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -13077,7 +12867,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763545), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763545)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13090,7 +12880,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-2",
+        name: "house-d/house-d/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -13119,7 +12909,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13132,7 +12922,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_door-1",
+        name: "house-d/house-d/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -13161,7 +12951,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.709066, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.376584), (LodLevel { distance: 10.835233, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.376584), (LodLevel { distance: 36.92177, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.376584)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.835233, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.376584)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13174,7 +12964,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-3",
+        name: "house-d/house-d/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -13203,7 +12993,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13216,7 +13006,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_window-2",
+        name: "house-d/house-d/kit/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -13245,7 +13035,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763545), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763545)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13258,7 +13048,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-4",
+        name: "house-d/house-d/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -8.469065], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 6.916218]],
@@ -13287,7 +13077,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13300,7 +13090,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_a-1",
+        name: "house-d/house-d/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -8.469065], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 6.916218]],
@@ -13329,7 +13119,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13342,7 +13132,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-5",
+        name: "house-d/house-d/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -11.464982], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.071535]],
@@ -13371,7 +13161,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13384,7 +13174,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_window-3",
+        name: "house-d/house-d/kit/wall_stone_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -11.464982], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.071535]],
@@ -13413,7 +13203,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7407627, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545), (LodLevel { distance: 10.893918, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3763545), (LodLevel { distance: 37.330944, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3763545)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.893918, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3763545)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13426,7 +13216,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-6",
+        name: "house-d/house-d/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -13455,7 +13245,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13468,7 +13258,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_a-2",
+        name: "house-d/house-d/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -13497,7 +13287,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13510,7 +13300,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-7",
+        name: "house-d/house-d/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -13539,7 +13329,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13552,7 +13342,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_b-1",
+        name: "house-d/house-d/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -13581,7 +13371,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13594,7 +13384,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-8",
+        name: "house-d/house-d/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -13623,7 +13413,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13636,7 +13426,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_a-3",
+        name: "house-d/house-d/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -13665,7 +13455,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13678,7 +13468,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-9",
+        name: "house-d/house-d/kit/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -11.930935], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -1.9162178]],
@@ -13707,7 +13497,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13720,7 +13510,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_b-2",
+        name: "house-d/house-d/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -11.930935], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -1.9162178]],
@@ -13749,7 +13539,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7086513, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.216703, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.32938, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.216703, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13762,7 +13552,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation-10",
+        name: "house-d/house-d/kit/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -8.935018], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.071535]],
@@ -13791,7 +13581,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.655709, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094), (LodLevel { distance: 10.89349, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3071094), (LodLevel { distance: 37.25729, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3071094)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.89349, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3071094)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13804,7 +13594,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/wall_stone_a-4",
+        name: "house-d/house-d/kit/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -8.935018], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.071535]],
@@ -13833,7 +13623,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7411273, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908), (LodLevel { distance: 11.221823, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3722908), (LodLevel { distance: 37.359222, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3722908)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221823, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3722908)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -13846,7 +13636,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation_corner-1",
+        name: "house-d/house-d/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -13875,7 +13665,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738315)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -13888,7 +13678,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/corner_stone-1",
+        name: "house-d/house-d/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -13917,7 +13707,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.10638)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -13930,7 +13720,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation_corner-2",
+        name: "house-d/house-d/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -12.962941], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.1491942]],
@@ -13959,7 +13749,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738315)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -13972,7 +13762,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/corner_stone-2",
+        name: "house-d/house-d/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -12.962941], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.1491942]],
@@ -14001,7 +13791,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.10638)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -14014,7 +13804,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation_corner-3",
+        name: "house-d/house-d/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -14043,7 +13833,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738315)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -14056,7 +13846,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/corner_stone-3",
+        name: "house-d/house-d/kit/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -14085,7 +13875,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.10638)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -14098,7 +13888,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/foundation_corner-4",
+        name: "house-d/house-d/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -7.4370584], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.1491942]],
@@ -14127,7 +13917,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.346764, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.1738315)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -14140,7 +13930,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/corner_stone-4",
+        name: "house-d/house-d/kit/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -7.4370584], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.1491942]],
@@ -14169,7 +13959,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.86727, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.10638)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -14182,7 +13972,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_a-1",
+        name: "house-d/house-d/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -14224,7 +14014,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-1",
+        name: "house-d/house-d/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -14253,7 +14043,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14266,7 +14056,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_verge_b-1",
+        name: "house-d/house-d/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.4370584], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -2.1491942]],
@@ -14295,7 +14085,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329435), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7329435), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7329435)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329435)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14308,7 +14098,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_b-1",
+        name: "house-d/house-d/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -14350,7 +14140,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-2",
+        name: "house-d/house-d/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -14379,7 +14169,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14392,7 +14182,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_a-2",
+        name: "house-d/house-d/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -14434,7 +14224,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-3",
+        name: "house-d/house-d/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -14463,7 +14253,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14476,7 +14266,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_verge_a-1",
+        name: "house-d/house-d/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -14505,7 +14295,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329435), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7329435), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7329435)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329435)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14518,7 +14308,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_b-2",
+        name: "house-d/house-d/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -14560,7 +14350,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-4",
+        name: "house-d/house-d/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -14589,7 +14379,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14602,7 +14392,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_verge_b-2",
+        name: "house-d/house-d/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -12.962941], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 7.1491942]],
@@ -14631,7 +14421,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329435), (LodLevel { distance: 10.673404, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7329435), (LodLevel { distance: 28.726524, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7329435)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.673404, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7329435)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14644,7 +14434,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_a-3",
+        name: "house-d/house-d/kit/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -14686,7 +14476,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-5",
+        name: "house-d/house-d/kit/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -14715,7 +14505,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14728,7 +14518,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_b-3",
+        name: "house-d/house-d/kit/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -14770,7 +14560,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_edge-6",
+        name: "house-d/house-d/kit/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -14799,7 +14589,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1750093, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655), (LodLevel { distance: 9.829744, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7486655), (LodLevel { distance: 27.228676, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7486655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.829744, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7486655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14812,7 +14602,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_verge_a-2",
+        name: "house-d/house-d/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -14841,7 +14631,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.705901, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329435), (LodLevel { distance: 10.099366, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7329435), (LodLevel { distance: 28.55393, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7329435)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.099366, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7329435)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14854,7 +14644,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/gable-1",
+        name: "house-d/house-d/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -9.967023], [0.0, 1.0, 0.0, 6.807], [0.05177256, 0.0, -0.9986392, 6.9938765]],
@@ -14883,7 +14673,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320376), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320376), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320376)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320376)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14896,7 +14686,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/gable-2",
+        name: "house-d/house-d/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -10.432977], [0.0, 1.0, 0.0, 6.807], [-0.05177256, 0.0, 0.9986392, -1.9938765]],
@@ -14925,7 +14715,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7037444, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320376), (LodLevel { distance: 11.215605, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.6320376), (LodLevel { distance: 36.91798, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.6320376)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.215605, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.6320376)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -14938,7 +14728,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_ridge-1",
+        name: "house-d/house-d/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.355317], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, -0.4959178]],
@@ -14980,7 +14770,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_ridge-2",
+        name: "house-d/house-d/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 2.5]],
@@ -15022,7 +14812,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/roof_ridge-3",
+        name: "house-d/house-d/kit/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.0446825], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 5.495918]],
@@ -15064,7 +14854,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/ridge_end_b-1",
+        name: "house-d/house-d/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.432977], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, -1.9938765]],
@@ -15106,7 +14896,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/ridge_end_a-1",
+        name: "house-d/house-d/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -9.967023], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 6.9938765]],
@@ -15148,7 +14938,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/still/chimney-1",
+        name: "house-d/house-d/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.049859], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 5.396054]],
@@ -15177,7 +14967,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678565, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.060824), (LodLevel { distance: 11.003569, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.060824), (LodLevel { distance: 35.408493, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.060824)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.003569, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.060824)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15219,7 +15009,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5356429, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.467704), (LodLevel { distance: 11.096161, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.467704), (LodLevel { distance: 36.7992, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.467704)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.096161, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.467704)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15358,49 +15148,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[-0.60828084, 0.0, -0.79481906, -10.555], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 17.016]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-e/house-e/kit/still/foundation-1",
+        name: "house-e/house-e/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.065893], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 18.561035]],
@@ -15429,7 +15177,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15442,7 +15190,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_door-1",
+        name: "house-e/house-e/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.065893], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 18.561035]],
@@ -15471,7 +15219,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.712298, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.377218), (LodLevel { distance: 10.844675, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.377218), (LodLevel { distance: 36.95394, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.377218)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.844675, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.377218)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15484,7 +15232,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-2",
+        name: "house-e/house-e/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.8907356], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 20.945494]],
@@ -15513,7 +15261,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15526,7 +15274,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_window-1",
+        name: "house-e/house-e/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.8907356], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 20.945494]],
@@ -15555,7 +15303,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7440224, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3769875), (LodLevel { distance: 10.903411, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3769875), (LodLevel { distance: 37.363476, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3769875)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.903411, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3769875)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15568,7 +15316,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-3",
+        name: "house-e/house-e/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.995386], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 21.2253]],
@@ -15597,7 +15345,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15610,7 +15358,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_b-1",
+        name: "house-e/house-e/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.995386], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 21.2253]],
@@ -15639,7 +15387,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7118828, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.226477, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.361908, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226477, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15652,7 +15400,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-4",
+        name: "house-e/house-e/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.379843], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 19.400457]],
@@ -15681,7 +15429,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15694,7 +15442,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_a-1",
+        name: "house-e/house-e/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.379843], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 19.400457]],
@@ -15723,7 +15471,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7443871, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.231601, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.391773, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.231601, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15736,7 +15484,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-5",
+        name: "house-e/house-e/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.764299], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 17.575615]],
@@ -15765,7 +15513,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15778,7 +15526,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_b-2",
+        name: "house-e/house-e/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.764299], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 17.575615]],
@@ -15807,7 +15555,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7118828, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.226477, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.361908, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226477, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15820,7 +15568,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-6",
+        name: "house-e/house-e/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -15.044107], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 15.470965]],
@@ -15849,7 +15597,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15862,7 +15610,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_a-2",
+        name: "house-e/house-e/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -15.044107], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 15.470965]],
@@ -15891,7 +15639,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7443871, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.231601, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.391773, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.231601, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15904,7 +15652,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-7",
+        name: "house-e/house-e/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.219265], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 13.086509]],
@@ -15933,7 +15681,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15946,7 +15694,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_b-3",
+        name: "house-e/house-e/kit/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.219265], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 13.086509]],
@@ -15975,7 +15723,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7118828, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.226477, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.361908, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226477, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -15988,7 +15736,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-8",
+        name: "house-e/house-e/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.1146145], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 12.806702]],
@@ -16017,7 +15765,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16030,7 +15778,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_a-3",
+        name: "house-e/house-e/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.1146145], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 12.806702]],
@@ -16059,7 +15807,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7443871, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.231601, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.391773, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.231601, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16072,7 +15820,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-9",
+        name: "house-e/house-e/kit/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.730158], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 14.631544]],
@@ -16101,7 +15849,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16114,7 +15862,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_b-4",
+        name: "house-e/house-e/kit/wall_stone_b-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.730158], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 14.631544]],
@@ -16143,7 +15891,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7118828, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174), (LodLevel { distance: 11.226477, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729174), (LodLevel { distance: 37.361908, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729174)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226477, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729174)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16156,7 +15904,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation-10",
+        name: "house-e/house-e/kit/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.3457007], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 16.456387]],
@@ -16185,7 +15933,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6588945, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637), (LodLevel { distance: 10.902983, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.307637), (LodLevel { distance: 37.289757, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.307637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.902983, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.307637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16198,7 +15946,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_stone_window-2",
+        name: "house-e/house-e/kit/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.3457007], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 16.456387]],
@@ -16227,7 +15975,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7440224, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3769875), (LodLevel { distance: 10.903411, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3769875), (LodLevel { distance: 37.363476, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3769875)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.903411, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3769875)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16240,7 +15988,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation_corner-1",
+        name: "house-e/house-e/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.803157], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 22.137722]],
@@ -16269,7 +16017,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.379307, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173971)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16282,7 +16030,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_stone-1",
+        name: "house-e/house-e/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.803157], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 22.137722]],
@@ -16311,7 +16059,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.8994, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065643)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16324,7 +16072,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation_corner-2",
+        name: "house-e/house-e/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.956529], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 16.663195]],
@@ -16353,7 +16101,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.379307, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173971)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16366,7 +16114,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_stone-2",
+        name: "house-e/house-e/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.956529], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 16.663195]],
@@ -16395,7 +16143,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.8994, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065643)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16408,7 +16156,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation_corner-3",
+        name: "house-e/house-e/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.306844], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 11.8942795]],
@@ -16437,7 +16185,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.379307, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173971)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16450,7 +16198,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_stone-3",
+        name: "house-e/house-e/kit/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.306844], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 11.8942795]],
@@ -16479,7 +16227,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.8994, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065643)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16492,7 +16240,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/foundation_corner-4",
+        name: "house-e/house-e/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -5.153472], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 17.368807]],
@@ -16521,7 +16269,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.379307, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173971)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16534,7 +16282,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_stone-4",
+        name: "house-e/house-e/kit/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -5.153472], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 17.368807]],
@@ -16563,7 +16311,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.8994, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065643)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -16576,7 +16324,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/beams-1",
+        name: "house-e/house-e/kit/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -5.747966], [0.0, 1.0, 0.0, 8.785], [0.79481906, 0.0, -0.60828084, 18.804348]],
@@ -16605,7 +16353,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5857491, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7064968), (LodLevel { distance: 10.788532, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7064968), (LodLevel { distance: 37.231174, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7064968)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.788532, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7064968)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16618,7 +16366,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_window-1",
+        name: "house-e/house-e/kit/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -5.747966], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 18.804348]],
@@ -16647,7 +16395,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7358642, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3700075), (LodLevel { distance: 11.035891, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3700075), (LodLevel { distance: 35.871414, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3700075)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.035891, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3700075)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16660,7 +16408,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/beams-2",
+        name: "house-e/house-e/kit/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.5728083], [0.0, 1.0, 0.0, 8.785], [0.79481906, 0.0, -0.60828084, 21.188805]],
@@ -16689,7 +16437,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5857491, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7064968), (LodLevel { distance: 10.788532, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7064968), (LodLevel { distance: 37.231174, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7064968)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.788532, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7064968)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16702,7 +16450,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_b-1",
+        name: "house-e/house-e/kit/wall_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.5728083], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 21.188805]],
@@ -16731,7 +16479,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7304933, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.3642147), (LodLevel { distance: 11.221172, model: Some(ModelId(0xab272dc2)) /* models/street_wall_b.lod2 */, impostor: None }, 3.3642147), (LodLevel { distance: 37.10268, model: Some(ModelId(0xac272f55)) /* models/street_wall_b.lod3 */, impostor: None }, 3.3642147)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221172, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.3642147)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16744,7 +16492,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-1",
+        name: "house-e/house-e/kit/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -16773,7 +16521,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16786,7 +16534,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_c-1",
+        name: "house-e/house-e/kit/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -16815,7 +16563,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7357676, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006), (LodLevel { distance: 10.862576, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3635006), (LodLevel { distance: 35.833572, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3635006)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.862576, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16828,7 +16576,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-2",
+        name: "house-e/house-e/kit/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -16857,7 +16605,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16870,7 +16618,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_a-1",
+        name: "house-e/house-e/kit/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -16899,7 +16647,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7130046, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434), (LodLevel { distance: 11.220872, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3606434), (LodLevel { distance: 37.169388, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3606434)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.220872, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16912,7 +16660,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-3",
+        name: "house-e/house-e/kit/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -16941,7 +16689,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16954,7 +16702,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_c-2",
+        name: "house-e/house-e/kit/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -16983,7 +16731,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7357676, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006), (LodLevel { distance: 10.862576, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3635006), (LodLevel { distance: 35.833572, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3635006)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.862576, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -16996,7 +16744,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-4",
+        name: "house-e/house-e/kit/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -14.726179], [0.0, 1.0, 0.0, 8.785], [-0.79481906, 0.0, 0.60828084, 15.714278]],
@@ -17025,7 +16773,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17038,7 +16786,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_a-2",
+        name: "house-e/house-e/kit/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -14.726179], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 15.714278]],
@@ -17067,7 +16815,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7130046, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434), (LodLevel { distance: 11.220872, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3606434), (LodLevel { distance: 37.169388, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3606434)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.220872, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17080,7 +16828,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-5",
+        name: "house-e/house-e/kit/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.901337], [0.0, 1.0, 0.0, 8.785], [-0.79481906, 0.0, 0.60828084, 13.329821]],
@@ -17109,7 +16857,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17122,7 +16870,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_c-3",
+        name: "house-e/house-e/kit/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.901337], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 13.329821]],
@@ -17151,7 +16899,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7357676, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006), (LodLevel { distance: 10.862576, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.3635006), (LodLevel { distance: 35.833572, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.3635006)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.862576, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.3635006)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17164,7 +16912,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-6",
+        name: "house-e/house-e/kit/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17193,7 +16941,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17206,7 +16954,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_a-3",
+        name: "house-e/house-e/kit/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17235,7 +16983,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7130046, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434), (LodLevel { distance: 11.220872, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3606434), (LodLevel { distance: 37.169388, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3606434)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.220872, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3606434)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17248,7 +16996,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-7",
+        name: "house-e/house-e/kit/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17277,7 +17025,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17290,7 +17038,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_window-2",
+        name: "house-e/house-e/kit/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17319,7 +17067,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7358642, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3700075), (LodLevel { distance: 11.035891, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.3700075), (LodLevel { distance: 35.871414, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.3700075)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.035891, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.3700075)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17332,7 +17080,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/band-8",
+        name: "house-e/house-e/kit/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17361,7 +17109,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6655025, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076), (LodLevel { distance: 9.134714, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5420076)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.134714, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5420076)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17374,7 +17122,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/wall_b-2",
+        name: "house-e/house-e/kit/wall_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17403,7 +17151,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7304933, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.364215), (LodLevel { distance: 11.221172, model: Some(ModelId(0xab272dc2)) /* models/street_wall_b.lod2 */, impostor: None }, 3.364215), (LodLevel { distance: 37.10268, model: Some(ModelId(0xac272f55)) /* models/street_wall_b.lod3 */, impostor: None }, 3.364215)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.221172, model: Some(ModelId(0xaa272c2f)) /* models/street_wall_b.lod1 */, impostor: None }, 3.364215)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17416,7 +17164,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_timber-1",
+        name: "house-e/house-e/kit/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.4852295], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 22.381035]],
@@ -17445,7 +17193,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1833842, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114), (LodLevel { distance: 11.163817, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2305114), (LodLevel { distance: 35.82317, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2305114)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.163817, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17458,7 +17206,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_timber-2",
+        name: "house-e/house-e/kit/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.638601], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 16.906506]],
@@ -17487,7 +17235,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1833842, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114), (LodLevel { distance: 11.163817, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2305114), (LodLevel { distance: 35.82317, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2305114)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.163817, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17500,7 +17248,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_timber-3",
+        name: "house-e/house-e/kit/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -11.988916], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 12.137592]],
@@ -17529,7 +17277,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1833842, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114), (LodLevel { distance: 11.163817, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2305114), (LodLevel { distance: 35.82317, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2305114)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.163817, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17542,7 +17290,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/corner_timber-4",
+        name: "house-e/house-e/kit/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -4.8355446], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 17.61212]],
@@ -17571,7 +17319,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1833842, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114), (LodLevel { distance: 11.163817, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.2305114), (LodLevel { distance: 35.82317, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.2305114)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.163817, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.2305114)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17584,7 +17332,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_a-1",
+        name: "house-e/house-e/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -17626,7 +17374,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-1",
+        name: "house-e/house-e/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -17655,7 +17403,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17668,7 +17416,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_verge_b-1",
+        name: "house-e/house-e/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -8.4852295], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 22.381035]],
@@ -17697,7 +17445,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.70913, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7347507), (LodLevel { distance: 10.682705, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7347507), (LodLevel { distance: 28.751556, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7347507)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.682705, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7347507)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17710,7 +17458,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_b-1",
+        name: "house-e/house-e/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -17752,7 +17500,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-2",
+        name: "house-e/house-e/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -17781,7 +17529,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17794,7 +17542,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_a-2",
+        name: "house-e/house-e/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -17836,7 +17584,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-3",
+        name: "house-e/house-e/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -17865,7 +17613,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17878,7 +17626,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_verge_a-1",
+        name: "house-e/house-e/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.638601], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 16.906506]],
@@ -17907,7 +17655,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.70913, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7347503), (LodLevel { distance: 10.108167, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7347503), (LodLevel { distance: 28.578812, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7347503)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.108167, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7347503)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -17920,7 +17668,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_b-2",
+        name: "house-e/house-e/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17962,7 +17710,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-4",
+        name: "house-e/house-e/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17991,7 +17739,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18004,7 +17752,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_verge_b-2",
+        name: "house-e/house-e/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.988916], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 12.137592]],
@@ -18033,7 +17781,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.70913, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7347507), (LodLevel { distance: 10.682705, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7347507), (LodLevel { distance: 28.751556, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7347507)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.682705, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7347507)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18046,7 +17794,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_a-3",
+        name: "house-e/house-e/kit/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -18088,7 +17836,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-5",
+        name: "house-e/house-e/kit/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -18117,7 +17865,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18130,7 +17878,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_b-3",
+        name: "house-e/house-e/kit/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -18172,7 +17920,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_edge-6",
+        name: "house-e/house-e/kit/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -18201,7 +17949,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.1777759, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039), (LodLevel { distance: 9.838309, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7500039), (LodLevel { distance: 27.252403, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7500039)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.838309, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7500039)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18214,7 +17962,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_verge_a-2",
+        name: "house-e/house-e/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -4.8355446], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 17.61212]],
@@ -18243,7 +17991,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.70913, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7347503), (LodLevel { distance: 10.108167, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7347503), (LodLevel { distance: 28.578812, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7347503)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.108167, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7347503)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18256,7 +18004,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/gable-1",
+        name: "house-e/house-e/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.660387], [0.0, 1.0, 0.0, 12.085], [0.79481906, 0.0, -0.60828084, 19.996576]],
@@ -18285,7 +18033,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.706972, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.633806), (LodLevel { distance: 11.225378, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.633806), (LodLevel { distance: 36.95015, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.633806)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.225378, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.633806)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18298,7 +18046,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/gable-2",
+        name: "house-e/house-e/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.813759], [0.0, 1.0, 0.0, 12.085], [-0.79481906, 0.0, 0.60828084, 14.522049]],
@@ -18327,7 +18075,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.706972, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.633806), (LodLevel { distance: 11.225378, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.633806), (LodLevel { distance: 36.95015, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.633806)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.225378, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.633806)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18340,7 +18088,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_ridge-1",
+        name: "house-e/house-e/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -7.8526154], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 19.084156]],
@@ -18382,7 +18130,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_ridge-2",
+        name: "house-e/house-e/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -10.237073], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 17.259314]],
@@ -18424,7 +18172,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/roof_ridge-3",
+        name: "house-e/house-e/kit/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.62153], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 15.434471]],
@@ -18466,7 +18214,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/ridge_end_b-1",
+        name: "house-e/house-e/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -6.660387], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 19.996576]],
@@ -18508,7 +18256,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/ridge_end_a-1",
+        name: "house-e/house-e/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -13.813759], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 14.522049]],
@@ -18550,7 +18298,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/still/chimney-1",
+        name: "house-e/house-e/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -11.985675], [0.0, 1.0, 0.0, 15.585], [0.79481906, 0.0, -0.60828084, 15.921095]],
@@ -18579,7 +18327,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6710525, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0609825), (LodLevel { distance: 11.013157, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.0609825), (LodLevel { distance: 35.439346, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.0609825)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.013157, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.0609825)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18621,7 +18369,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5387237, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4682338), (LodLevel { distance: 11.10583, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.4682338), (LodLevel { distance: 36.83126, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.4682338)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.10583, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.4682338)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18760,49 +18508,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.7438934, 0.0, 0.66976, -10.024], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 35.174]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "house-f/house-f/kit/still/foundation-1",
+        name: "house-f/house-f/kit/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.26496], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 34.9516]],
@@ -18831,7 +18537,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18844,7 +18550,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_a-1",
+        name: "house-f/house-f/kit/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.26496], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 34.9516]],
@@ -18873,7 +18579,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7447855, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923), (LodLevel { distance: 11.232795, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729923), (LodLevel { distance: 37.395752, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729923)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.232795, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18886,7 +18592,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-2",
+        name: "house-f/house-f/kit/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.03328], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 32.942318]],
@@ -18915,7 +18621,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18928,7 +18634,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_door-1",
+        name: "house-f/house-f/kit/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.03328], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 32.942318]],
@@ -18957,7 +18663,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7126927, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3772936), (LodLevel { distance: 10.845828, model: Some(ModelId(0xa1e104ce)) /* models/street_wall_door.lod2 */, impostor: None }, 3.3772936), (LodLevel { distance: 36.95787, model: Some(ModelId(0xa2e10661)) /* models/street_wall_door.lod3 */, impostor: None }, 3.3772936)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.845828, model: Some(ModelId(0xa0e1033b)) /* models/street_wall_door.lod1 */, impostor: None }, 3.3772936)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -18970,7 +18676,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-3",
+        name: "house-f/house-f/kit/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -9.8015995], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 30.93304]],
@@ -18999,7 +18705,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19012,7 +18718,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_window-1",
+        name: "house-f/house-f/kit/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -9.8015995], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 30.93304]],
@@ -19041,7 +18747,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7444205, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3770633), (LodLevel { distance: 10.904571, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3770633), (LodLevel { distance: 37.367447, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3770633)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904571, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3770633)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19054,7 +18760,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-4",
+        name: "house-f/house-f/kit/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.68112], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 31.044239]],
@@ -19083,7 +18789,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19096,7 +18802,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_b-1",
+        name: "house-f/house-f/kit/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.68112], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 31.044239]],
@@ -19125,7 +18831,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7122777, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729925), (LodLevel { distance: 11.227671, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729925), (LodLevel { distance: 37.365883, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729925)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.227671, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729925)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19138,7 +18844,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-5",
+        name: "house-f/house-f/kit/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.6718397], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 33.27592]],
@@ -19167,7 +18873,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19180,7 +18886,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_a-2",
+        name: "house-f/house-f/kit/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.6718397], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 33.27592]],
@@ -19209,7 +18915,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7447855, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729925), (LodLevel { distance: 11.232795, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729925), (LodLevel { distance: 37.395752, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729925)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.232795, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729925)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19222,7 +18928,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-6",
+        name: "house-f/house-f/kit/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -5.78304], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 35.3964]],
@@ -19251,7 +18957,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19264,7 +18970,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_a-3",
+        name: "house-f/house-f/kit/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -5.78304], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 35.3964]],
@@ -19293,7 +18999,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7447855, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923), (LodLevel { distance: 11.232795, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729923), (LodLevel { distance: 37.395752, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729923)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.232795, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19306,7 +19012,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-7",
+        name: "house-f/house-f/kit/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.01472], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 37.40568]],
@@ -19335,7 +19041,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19348,7 +19054,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_b-2",
+        name: "house-f/house-f/kit/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.01472], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 37.40568]],
@@ -19377,7 +19083,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7122777, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729923), (LodLevel { distance: 11.227671, model: Some(ModelId(0xf6e7b0c4)) /* models/street_wall_stone_b.lod2 */, impostor: None }, 3.3729923), (LodLevel { distance: 37.365883, model: Some(ModelId(0xf7e7b257)) /* models/street_wall_stone_b.lod3 */, impostor: None }, 3.3729923)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.227671, model: Some(ModelId(0xf9e7b57d)) /* models/street_wall_stone_b.lod1 */, impostor: None }, 3.3729923)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19390,7 +19096,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-8",
+        name: "house-f/house-f/kit/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.246401], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 39.41496]],
@@ -19419,7 +19125,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19432,7 +19138,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_a-4",
+        name: "house-f/house-f/kit/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.246401], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 39.41496]],
@@ -19461,7 +19167,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7447855, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923), (LodLevel { distance: 11.232795, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729923), (LodLevel { distance: 37.395752, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729923)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.232795, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729923)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19474,7 +19180,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-9",
+        name: "house-f/house-f/kit/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.36688], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 39.30376]],
@@ -19503,7 +19209,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19516,7 +19222,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_a-5",
+        name: "house-f/house-f/kit/wall_stone_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.36688], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 39.30376]],
@@ -19545,7 +19251,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7447855, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729925), (LodLevel { distance: 11.232795, model: Some(ModelId(0xcfc8054b)) /* models/street_wall_stone_a.lod2 */, impostor: None }, 3.3729925), (LodLevel { distance: 37.395752, model: Some(ModelId(0xcec803b8)) /* models/street_wall_stone_a.lod3 */, impostor: None }, 3.3729925)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.232795, model: Some(ModelId(0xd0c806de)) /* models/street_wall_stone_a.lod1 */, impostor: None }, 3.3729925)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19558,7 +19264,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation-10",
+        name: "house-f/house-f/kit/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.376161], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 37.07208]],
@@ -19587,7 +19293,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6592836, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997), (LodLevel { distance: 10.904142, model: Some(ModelId(0x7b4701ca)) /* models/street_foundation.lod2 */, impostor: None }, 4.3076997), (LodLevel { distance: 37.293724, model: Some(ModelId(0x7c47035d)) /* models/street_foundation.lod3 */, impostor: None }, 4.3076997)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904142, model: Some(ModelId(0x7a470037)) /* models/street_foundation.lod1 */, impostor: None }, 4.3076997)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19600,7 +19306,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_stone_window-2",
+        name: "house-f/house-f/kit/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.376161], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 37.07208]],
@@ -19629,7 +19335,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7444205, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3770633), (LodLevel { distance: 10.904571, model: Some(ModelId(0x0391695c)) /* models/street_wall_stone_window.lod2 */, impostor: None }, 3.3770633), (LodLevel { distance: 37.367447, model: Some(ModelId(0x04916aef)) /* models/street_wall_stone_window.lod3 */, impostor: None }, 3.3770633)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.904571, model: Some(ModelId(0x06916e15)) /* models/street_wall_stone_window.lod1 */, impostor: None }, 3.3770633)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -19642,7 +19348,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation_corner-1",
+        name: "house-f/house-f/kit/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.68576], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 29.9284]],
@@ -19671,7 +19377,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.38328, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173988)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19684,7 +19390,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_stone-1",
+        name: "house-f/house-f/kit/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.68576], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 29.9284]],
@@ -19713,7 +19419,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.90332, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065865)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19726,7 +19432,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation_corner-2",
+        name: "house-f/house-f/kit/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.6672], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 34.39176]],
@@ -19755,7 +19461,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.38328, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173988)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19768,7 +19474,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_stone-2",
+        name: "house-f/house-f/kit/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.6672], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 34.39176]],
@@ -19797,7 +19503,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.90332, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065865)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19810,7 +19516,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation_corner-3",
+        name: "house-f/house-f/kit/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.362241], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 40.4196]],
@@ -19839,7 +19545,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.38328, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173988)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19852,7 +19558,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_stone-3",
+        name: "house-f/house-f/kit/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.362241], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 40.4196]],
@@ -19881,7 +19587,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.90332, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065865)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19894,7 +19600,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/foundation_corner-4",
+        name: "house-f/house-f/kit/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.3808], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 35.956238]],
@@ -19923,7 +19629,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.38328, model: Some(ModelId(0xf9b8ca6f)) /* models/street_foundation_corner.lod3 */, impostor: None }, 4.173988)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19936,7 +19642,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_stone-4",
+        name: "house-f/house-f/kit/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.3808], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 35.956238]],
@@ -19965,7 +19671,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.90332, model: Some(ModelId(0xa4a8c567)) /* models/street_corner_stone.lod3 */, impostor: None }, 3.1065865)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -19978,7 +19684,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/beams-1",
+        name: "house-f/house-f/kit/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -20007,7 +19713,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5861306, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724), (LodLevel { distance: 10.78968, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7066724), (LodLevel { distance: 37.235134, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7066724)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.78968, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20020,7 +19726,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_window-1",
+        name: "house-f/house-f/kit/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -20049,7 +19755,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7362616, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082), (LodLevel { distance: 11.037065, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.370082), (LodLevel { distance: 35.87523, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.370082)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.037065, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20062,7 +19768,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/beams-2",
+        name: "house-f/house-f/kit/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -20091,7 +19797,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5861306, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724), (LodLevel { distance: 10.78968, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7066724), (LodLevel { distance: 37.235134, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7066724)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.78968, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20104,7 +19810,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_c-1",
+        name: "house-f/house-f/kit/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -20133,7 +19839,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7361648, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.363573), (LodLevel { distance: 10.863731, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.363573), (LodLevel { distance: 35.837383, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.363573)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.863731, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.363573)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20146,7 +19852,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/beams-3",
+        name: "house-f/house-f/kit/beams-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -20175,7 +19881,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5861306, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724), (LodLevel { distance: 10.78968, model: Some(ModelId(0x1600ddd9)) /* models/street_beams.lod2 */, impostor: None }, 1.7066724), (LodLevel { distance: 37.235134, model: Some(ModelId(0x1500dc46)) /* models/street_beams.lod3 */, impostor: None }, 1.7066724)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.78968, model: Some(ModelId(0x1300d920)) /* models/street_beams.lod1 */, impostor: None }, 1.7066724)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20188,7 +19894,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_window-2",
+        name: "house-f/house-f/kit/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -20217,7 +19923,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7362616, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082), (LodLevel { distance: 11.037065, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.370082), (LodLevel { distance: 35.87523, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.370082)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.037065, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20230,7 +19936,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-1",
+        name: "house-f/house-f/kit/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.9490237], [0.0, 1.0, 0.0, 10.774], [0.7438934, 0.0, 0.66976, 30.746683]],
@@ -20259,7 +19965,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20272,7 +19978,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_a-1",
+        name: "house-f/house-f/kit/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.9490237], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 30.746683]],
@@ -20301,7 +20007,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7133994, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.360716), (LodLevel { distance: 11.222065, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.360716), (LodLevel { distance: 37.17334, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.360716)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.222065, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.360716)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20314,7 +20020,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-2",
+        name: "house-f/house-f/kit/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.939744], [0.0, 1.0, 0.0, 10.774], [0.7438934, 0.0, 0.66976, 32.978363]],
@@ -20343,7 +20049,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20356,7 +20062,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_window-3",
+        name: "house-f/house-f/kit/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.939744], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 32.978363]],
@@ -20385,7 +20091,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7362616, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082), (LodLevel { distance: 11.037065, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.370082), (LodLevel { distance: 35.87523, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.370082)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.037065, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20398,7 +20104,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-3",
+        name: "house-f/house-f/kit/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -20427,7 +20133,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20440,7 +20146,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_a-2",
+        name: "house-f/house-f/kit/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -20469,7 +20175,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7133994, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3607156), (LodLevel { distance: 11.222065, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3607156), (LodLevel { distance: 37.17334, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3607156)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.222065, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3607156)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20482,7 +20188,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-4",
+        name: "house-f/house-f/kit/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -20511,7 +20217,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20524,7 +20230,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_c-2",
+        name: "house-f/house-f/kit/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -20553,7 +20259,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7361648, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.363573), (LodLevel { distance: 10.863731, model: Some(ModelId(0x21d97aa3)) /* models/street_wall_c.lod2 */, impostor: None }, 3.363573), (LodLevel { distance: 35.837383, model: Some(ModelId(0x20d97910)) /* models/street_wall_c.lod3 */, impostor: None }, 3.363573)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.863731, model: Some(ModelId(0x22d97c36)) /* models/street_wall_c.lod1 */, impostor: None }, 3.363573)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20566,7 +20272,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-5",
+        name: "house-f/house-f/kit/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -20595,7 +20301,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20608,7 +20314,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_a-3",
+        name: "house-f/house-f/kit/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -20637,7 +20343,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7133994, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3607156), (LodLevel { distance: 11.222065, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.3607156), (LodLevel { distance: 37.17334, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.3607156)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.222065, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.3607156)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20650,7 +20356,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-6",
+        name: "house-f/house-f/kit/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.634785], [0.0, 1.0, 0.0, 10.774], [-0.7438934, 0.0, -0.66976, 39.006203]],
@@ -20679,7 +20385,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20692,7 +20398,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_window-4",
+        name: "house-f/house-f/kit/wall_window-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.634785], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 39.006203]],
@@ -20721,7 +20427,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7362616, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082), (LodLevel { distance: 11.037065, model: Some(ModelId(0xf62e1b9a)) /* models/street_wall_window.lod2 */, impostor: None }, 3.370082), (LodLevel { distance: 35.87523, model: Some(ModelId(0xf72e1d2d)) /* models/street_wall_window.lod3 */, impostor: None }, 3.370082)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.037065, model: Some(ModelId(0xf52e1a07)) /* models/street_wall_window.lod1 */, impostor: None }, 3.370082)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20734,7 +20440,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/band-7",
+        name: "house-f/house-f/kit/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.644064], [0.0, 1.0, 0.0, 10.774], [-0.7438934, 0.0, -0.66976, 36.77452]],
@@ -20763,7 +20469,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6658924, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655), (LodLevel { distance: 9.135685, model: Some(ModelId(0xa92497a0)) /* models/street_band.lod2 */, impostor: None }, 1.5421655)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.135685, model: Some(ModelId(0xac249c59)) /* models/street_band.lod1 */, impostor: None }, 1.5421655)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20776,7 +20482,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/wall_a-4",
+        name: "house-f/house-f/kit/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.644064], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 36.77452]],
@@ -20805,7 +20511,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7133994, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.360716), (LodLevel { distance: 11.222065, model: Some(ModelId(0x3aee0525)) /* models/street_wall_a.lod2 */, impostor: None }, 3.360716), (LodLevel { distance: 37.17334, model: Some(ModelId(0x39ee0392)) /* models/street_wall_a.lod3 */, impostor: None }, 3.360716)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.222065, model: Some(ModelId(0x37ee006c)) /* models/street_wall_a.lod1 */, impostor: None }, 3.360716)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20818,7 +20524,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_timber-1",
+        name: "house-f/house-f/kit/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.953664], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 29.630842]],
@@ -20847,7 +20553,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1836164, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559), (LodLevel { distance: 11.165005, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230559), (LodLevel { distance: 35.82698, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230559)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.165005, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20860,7 +20566,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_timber-2",
+        name: "house-f/house-f/kit/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.935104], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 34.094204]],
@@ -20889,7 +20595,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1836164, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559), (LodLevel { distance: 11.165005, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230559), (LodLevel { distance: 35.82698, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230559)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.165005, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20902,7 +20608,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_timber-3",
+        name: "house-f/house-f/kit/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.630144], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 40.122044]],
@@ -20931,7 +20637,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1836164, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559), (LodLevel { distance: 11.165005, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230559), (LodLevel { distance: 35.82698, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230559)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.165005, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20944,7 +20650,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/corner_timber-4",
+        name: "house-f/house-f/kit/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.648705], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 35.658684]],
@@ -20973,7 +20679,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 2.1836164, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559), (LodLevel { distance: 11.165005, model: Some(ModelId(0xb08e84da)) /* models/street_corner_timber.lod2 */, impostor: None }, 3.230559), (LodLevel { distance: 35.82698, model: Some(ModelId(0xb18e866d)) /* models/street_corner_timber.lod3 */, impostor: None }, 3.230559)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.165005, model: Some(ModelId(0xaf8e8347)) /* models/street_corner_timber.lod1 */, impostor: None }, 3.230559)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -20986,7 +20692,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_a-1",
+        name: "house-f/house-f/kit/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -21028,7 +20734,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-1",
+        name: "house-f/house-f/kit/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -21057,7 +20763,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21070,7 +20776,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_verge_b-1",
+        name: "house-f/house-f/kit/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -15.648705], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 35.658684]],
@@ -21099,7 +20805,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7095246, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7349663), (LodLevel { distance: 10.683841, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7349663), (LodLevel { distance: 28.754614, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7349663)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.683841, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7349663)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21112,7 +20818,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_b-1",
+        name: "house-f/house-f/kit/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -21154,7 +20860,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-2",
+        name: "house-f/house-f/kit/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -21183,7 +20889,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21196,7 +20902,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_a-2",
+        name: "house-f/house-f/kit/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -21238,7 +20944,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-3",
+        name: "house-f/house-f/kit/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -21267,7 +20973,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21280,7 +20986,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_verge_a-1",
+        name: "house-f/house-f/kit/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.953664], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 29.630842]],
@@ -21309,7 +21015,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7095246, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7349663), (LodLevel { distance: 10.1092415, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7349663), (LodLevel { distance: 28.58185, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7349663)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.1092415, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7349663)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21322,7 +21028,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_b-2",
+        name: "house-f/house-f/kit/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -21364,7 +21070,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-4",
+        name: "house-f/house-f/kit/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -21393,7 +21099,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21406,7 +21112,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_verge_b-2",
+        name: "house-f/house-f/kit/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -4.935104], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 34.094204]],
@@ -21435,7 +21141,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7095246, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7349663), (LodLevel { distance: 10.683841, model: Some(ModelId(0x16b952ca)) /* models/street_roof_verge_b.lod2 */, impostor: None }, 4.7349663), (LodLevel { distance: 28.754614, model: Some(ModelId(0x17b9545d)) /* models/street_roof_verge_b.lod3 */, impostor: None }, 4.7349663)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.683841, model: Some(ModelId(0x15b95137)) /* models/street_roof_verge_b.lod1 */, impostor: None }, 4.7349663)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21448,7 +21154,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_a-3",
+        name: "house-f/house-f/kit/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -21490,7 +21196,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-5",
+        name: "house-f/house-f/kit/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -21519,7 +21225,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21532,7 +21238,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_b-3",
+        name: "house-f/house-f/kit/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -21574,7 +21280,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_edge-6",
+        name: "house-f/house-f/kit/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -21603,7 +21309,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.178114, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637), (LodLevel { distance: 9.839355, model: Some(ModelId(0x2bffef63)) /* models/street_roof_edge.lod2 */, impostor: None }, 1.7501637), (LodLevel { distance: 27.2553, model: Some(ModelId(0x2affedd0)) /* models/street_roof_edge.lod3 */, impostor: None }, 1.7501637)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.839355, model: Some(ModelId(0x2cfff0f6)) /* models/street_roof_edge.lod1 */, impostor: None }, 1.7501637)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21616,7 +21322,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_verge_a-2",
+        name: "house-f/house-f/kit/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.630144], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 40.122044]],
@@ -21645,7 +21351,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.7095246, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7349663), (LodLevel { distance: 10.1092415, model: Some(ModelId(0x69b1cdad)) /* models/street_roof_verge_a.lod2 */, impostor: None }, 4.7349663), (LodLevel { distance: 28.58185, model: Some(ModelId(0x68b1cc1a)) /* models/street_roof_verge_a.lod3 */, impostor: None }, 4.7349663)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.1092415, model: Some(ModelId(0x66b1c8f4)) /* models/street_roof_verge_a.lod1 */, impostor: None }, 4.7349663)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21658,7 +21364,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/gable-1",
+        name: "house-f/house-f/kit/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -6.9443836], [0.0, 1.0, 0.0, 14.074], [0.7438934, 0.0, 0.66976, 31.862522]],
@@ -21687,7 +21393,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.707366, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.634017), (LodLevel { distance: 11.226571, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.634017), (LodLevel { distance: 36.95408, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.634017)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226571, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.634017)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21700,7 +21406,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/gable-2",
+        name: "house-f/house-f/kit/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -13.639424], [0.0, 1.0, 0.0, 14.074], [-0.7438934, 0.0, -0.66976, 37.89036]],
@@ -21729,7 +21435,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.707366, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.634017), (LodLevel { distance: 11.226571, model: Some(ModelId(0xf9b72ff6)) /* models/street_gable.lod2 */, impostor: None }, 4.634017), (LodLevel { distance: 36.95408, model: Some(ModelId(0xfab73189)) /* models/street_gable.lod3 */, impostor: None }, 4.634017)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.226571, model: Some(ModelId(0xf8b72e63)) /* models/street_gable.lod1 */, impostor: None }, 4.634017)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -21742,7 +21448,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_ridge-1",
+        name: "house-f/house-f/kit/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.523584], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 36.885723]],
@@ -21784,7 +21490,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_ridge-2",
+        name: "house-f/house-f/kit/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.291904], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 34.876442]],
@@ -21826,7 +21532,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/roof_ridge-3",
+        name: "house-f/house-f/kit/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.060225], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 32.86716]],
@@ -21868,7 +21574,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/ridge_end_b-1",
+        name: "house-f/house-f/kit/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -13.639424], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 37.89036]],
@@ -21910,7 +21616,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/ridge_end_a-1",
+        name: "house-f/house-f/kit/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -6.9443836], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 31.862522]],
@@ -21952,7 +21658,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/still/chimney-1",
+        name: "house-f/house-f/kit/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.2090025], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 33.001114]],
@@ -21981,7 +21687,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.671443, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.061001), (LodLevel { distance: 11.014328, model: Some(ModelId(0x7ee36db4)) /* models/street_chimney.lod2 */, impostor: None }, 2.061001), (LodLevel { distance: 35.443115, model: Some(ModelId(0x7fe36f47)) /* models/street_chimney.lod3 */, impostor: None }, 2.061001)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.014328, model: Some(ModelId(0x81e3726d)) /* models/street_chimney.lod1 */, impostor: None }, 2.061001)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -22023,7 +21729,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.5391, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.468297), (LodLevel { distance: 11.107011, model: Some(ModelId(0x499857de)) /* models/street_door_leaf.lod2 */, impostor: None }, 2.468297), (LodLevel { distance: 36.83518, model: Some(ModelId(0x4a985971)) /* models/street_door_leaf.lod3 */, impostor: None }, 2.468297)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.107011, model: Some(ModelId(0x4898564b)) /* models/street_door_leaf.lod1 */, impostor: None }, 2.468297)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -22563,7 +22269,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070217, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957416)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22605,7 +22311,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070644, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957537)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22647,7 +22353,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070213, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957468)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22689,7 +22395,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070267, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957474)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22731,7 +22437,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07022, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957407)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22773,7 +22479,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070263, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957463)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22815,7 +22521,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070244, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957409)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22857,7 +22563,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070225, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957408)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22899,7 +22605,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069942, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957346)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22941,7 +22647,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.06951, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79573137)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -22983,7 +22689,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069046, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957149)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23025,7 +22731,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07058, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957141)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23067,7 +22773,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069042, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.795719)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23109,7 +22815,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07122, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79573745)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23151,7 +22857,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069633, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79573864)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23193,7 +22899,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069878, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957419)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23235,7 +22941,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.071594, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79575366)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23277,7 +22983,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.110477, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79584265)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23319,7 +23025,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.13792, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7959205)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23361,7 +23067,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.14548, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7960502)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23403,7 +23109,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.139763, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7961452)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23445,7 +23151,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.13046, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79620725)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23487,7 +23193,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.119194, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7963341)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23529,7 +23235,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.11411, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79644525)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23571,7 +23277,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.110886, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79648435)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23613,7 +23319,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.109287, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7965453)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23655,7 +23361,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.109318, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79656106)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23697,7 +23403,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.108208, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7965507)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23739,7 +23445,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.106182, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.796517)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23781,7 +23487,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.104763, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79649097)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23823,7 +23529,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.102875, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964522)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23865,7 +23571,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.103184, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79645795)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23907,7 +23613,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.103348, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79646057)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23949,7 +23655,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101276, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964168)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -23991,7 +23697,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101627, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79642427)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24033,7 +23739,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101627, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79642445)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24075,7 +23781,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.102318, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964388)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24117,7 +23823,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10245, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964416)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24159,7 +23865,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.103436, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79646224)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24201,7 +23907,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07028, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79575145)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24243,7 +23949,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070255, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957401)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24285,7 +23991,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07105, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957544)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24327,7 +24033,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.0702, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79574496)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24369,7 +24075,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070248, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957406)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24411,7 +24117,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07021, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79574263)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24453,7 +24159,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.070255, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957407)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24495,7 +24201,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07021, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957426)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24537,7 +24243,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.06996, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79573274)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24579,7 +24285,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069233, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957242)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24621,7 +24327,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07073, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7957179)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24663,7 +24369,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.07141, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79571563)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24705,7 +24411,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.069656, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.795717)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24747,7 +24453,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.06937, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79572964)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24789,7 +24495,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.06961, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79572374)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24831,7 +24537,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.06978, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79572964)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24873,7 +24579,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.088226, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7958229)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24915,7 +24621,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.116783, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79593754)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24957,7 +24663,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.14267, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7960673)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -24999,7 +24705,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.1404, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7961724)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25041,7 +24747,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.12574, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7962843)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25083,7 +24789,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.118576, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7963522)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25125,7 +24831,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.11155, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964806)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25167,7 +24873,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.1091, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79651344)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25209,7 +24915,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.1091, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7965275)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25251,7 +24957,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10733, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7965041)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25293,7 +24999,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.105247, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79647213)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25335,7 +25041,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10293, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964314)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25377,7 +25083,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101585, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79640675)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25419,7 +25125,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.100643, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7963882)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25461,7 +25167,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101635, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964086)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25503,7 +25209,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10165, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79640883)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25545,7 +25251,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.101116, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.796398)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25587,7 +25293,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10156, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79640704)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25629,7 +25335,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10268, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.79642993)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25671,7 +25377,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.102337, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964229)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25713,7 +25419,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.10281, model: Some(ModelId(0x186b89e2)) /* models/street_kerb.lod3 */, impostor: None }, 0.7964327)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25768,7 +25474,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still",
+        name: "retaining/retaining",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -25810,49 +25516,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "retaining/still/retaining/end-1",
+        name: "retaining/retaining/end-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, -0.7], [1.0, 0.0, 0.0, -12.0]],
@@ -25881,7 +25545,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.223747, model: Some(ModelId(0x4d6fc5c5)) /* models/street_retaining_end.lod3 */, impostor: None }, 3.096489)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -25894,7 +25558,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1",
+        name: "retaining/retaining/wall-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -25936,7 +25600,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-0",
+        name: "retaining/retaining/wall-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25978,7 +25642,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-0/retaining_b",
+        name: "retaining/retaining/wall-1/segment-0/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -26020,7 +25684,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-0/retaining_b/piece",
+        name: "retaining/retaining/wall-1/segment-0/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -26049,7 +25713,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6638527, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.04885, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.406033, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.04885, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -26062,7 +25726,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-0",
+        name: "retaining/retaining/wall-1/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -26104,7 +25768,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-0/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -26146,7 +25810,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-0/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -26175,7 +25839,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130068)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -26188,7 +25852,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-1",
+        name: "retaining/retaining/wall-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26230,7 +25894,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-1/retaining_a",
+        name: "retaining/retaining/wall-1/segment-1/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26272,7 +25936,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-1/retaining_a/piece",
+        name: "retaining/retaining/wall-1/segment-1/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26301,7 +25965,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678374, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.741809), (LodLevel { distance: 11.187877, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.741809), (LodLevel { distance: 37.409172, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.741809)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187877, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.741809)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -26314,7 +25978,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-1",
+        name: "retaining/retaining/wall-1/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26356,7 +26020,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-1/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26398,7 +26062,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-1/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26427,7 +26091,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130072)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -26440,7 +26104,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-2",
+        name: "retaining/retaining/wall-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26482,7 +26146,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-2/retaining_b",
+        name: "retaining/retaining/wall-1/segment-2/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26524,7 +26188,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-2/retaining_b/piece",
+        name: "retaining/retaining/wall-1/segment-2/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26553,7 +26217,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.663852, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.048848, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.406025, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.048848, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -26566,7 +26230,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-2",
+        name: "retaining/retaining/wall-1/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26608,7 +26272,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-2/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26650,7 +26314,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-2/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26679,7 +26343,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91300654)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -26692,7 +26356,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-3",
+        name: "retaining/retaining/wall-1/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26734,7 +26398,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-3/retaining_a",
+        name: "retaining/retaining/wall-1/segment-3/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26776,7 +26440,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-3/retaining_a/piece",
+        name: "retaining/retaining/wall-1/segment-3/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26805,7 +26469,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678367, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.741809), (LodLevel { distance: 11.187874, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.741809), (LodLevel { distance: 37.409164, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.741809)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187874, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.741809)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -26818,7 +26482,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-3",
+        name: "retaining/retaining/wall-1/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26860,7 +26524,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-3/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26902,7 +26566,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-3/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26931,7 +26595,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91300696)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -26944,7 +26608,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-4",
+        name: "retaining/retaining/wall-1/segment-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26986,7 +26650,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-4/retaining_b",
+        name: "retaining/retaining/wall-1/segment-4/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -27028,7 +26692,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-4/retaining_b/piece",
+        name: "retaining/retaining/wall-1/segment-4/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -27057,7 +26721,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.663852, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.741809), (LodLevel { distance: 11.048848, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.741809), (LodLevel { distance: 37.406025, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.741809)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.048848, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.741809)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -27070,7 +26734,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-4",
+        name: "retaining/retaining/wall-1/cap-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -27112,7 +26776,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-4/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-4/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -27154,7 +26818,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-4/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-4/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -27183,7 +26847,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91300696)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -27196,7 +26860,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-5",
+        name: "retaining/retaining/wall-1/segment-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27238,7 +26902,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-5/retaining_a",
+        name: "retaining/retaining/wall-1/segment-5/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27280,7 +26944,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-5/retaining_a/piece",
+        name: "retaining/retaining/wall-1/segment-5/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27309,7 +26973,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678367, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.187874, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.409164, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187874, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -27322,7 +26986,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-5",
+        name: "retaining/retaining/wall-1/cap-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27364,7 +27028,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-5/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-5/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27406,7 +27070,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-5/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-5/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27435,7 +27099,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91300654)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -27448,7 +27112,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-6",
+        name: "retaining/retaining/wall-1/segment-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27490,7 +27154,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-6/retaining_b",
+        name: "retaining/retaining/wall-1/segment-6/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27532,7 +27196,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/segment-6/retaining_b/piece",
+        name: "retaining/retaining/wall-1/segment-6/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27561,7 +27225,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6638527, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.04885, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.406033, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.04885, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -27574,7 +27238,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-6",
+        name: "retaining/retaining/wall-1/cap-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27616,7 +27280,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-6/retaining_cap",
+        name: "retaining/retaining/wall-1/cap-6/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27658,7 +27322,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-1/cap-6/retaining_cap/piece",
+        name: "retaining/retaining/wall-1/cap-6/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27687,7 +27351,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130068)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -27700,7 +27364,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/end-2",
+        name: "retaining/retaining/end-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, 0.3], [1.0, 0.0, 0.0, -1.5]],
@@ -27729,7 +27393,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.223747, model: Some(ModelId(0x4d6fc5c5)) /* models/street_retaining_end.lod3 */, impostor: None }, 3.096489)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -27742,7 +27406,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2",
+        name: "retaining/retaining/wall-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -27784,7 +27448,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-0",
+        name: "retaining/retaining/wall-2/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27826,7 +27490,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-0/retaining_b",
+        name: "retaining/retaining/wall-2/segment-0/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27868,7 +27532,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-0/retaining_b/piece",
+        name: "retaining/retaining/wall-2/segment-0/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27897,7 +27561,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.663852, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.048848, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.406025, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.048848, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -27910,7 +27574,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-0",
+        name: "retaining/retaining/wall-2/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27952,7 +27616,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-0/retaining_cap",
+        name: "retaining/retaining/wall-2/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27994,7 +27658,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-0/retaining_cap/piece",
+        name: "retaining/retaining/wall-2/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -28023,7 +27687,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130068)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -28036,7 +27700,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-1",
+        name: "retaining/retaining/wall-2/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28078,7 +27742,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-1/retaining_a",
+        name: "retaining/retaining/wall-2/segment-1/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28120,7 +27784,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-1/retaining_a/piece",
+        name: "retaining/retaining/wall-2/segment-1/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28149,7 +27813,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678367, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.187874, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.409164, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187874, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -28162,7 +27826,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-1",
+        name: "retaining/retaining/wall-2/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28204,7 +27868,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-1/retaining_cap",
+        name: "retaining/retaining/wall-2/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28246,7 +27910,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-1/retaining_cap/piece",
+        name: "retaining/retaining/wall-2/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -28275,7 +27939,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130068)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -28288,7 +27952,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-2",
+        name: "retaining/retaining/wall-2/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28330,7 +27994,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-2/retaining_b",
+        name: "retaining/retaining/wall-2/segment-2/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28372,7 +28036,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-2/retaining_b/piece",
+        name: "retaining/retaining/wall-2/segment-2/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28401,7 +28065,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.663852, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.048848, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.406025, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.048848, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -28414,7 +28078,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-2",
+        name: "retaining/retaining/wall-2/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28456,7 +28120,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-2/retaining_cap",
+        name: "retaining/retaining/wall-2/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28498,7 +28162,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-2/retaining_cap/piece",
+        name: "retaining/retaining/wall-2/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28527,7 +28191,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184048, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91300684)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -28540,7 +28204,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-3",
+        name: "retaining/retaining/wall-2/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28582,7 +28246,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-3/retaining_a",
+        name: "retaining/retaining/wall-2/segment-3/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28624,7 +28288,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/segment-3/retaining_a/piece",
+        name: "retaining/retaining/wall-2/segment-3/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28653,7 +28317,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678374, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087), (LodLevel { distance: 11.187877, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.7418087), (LodLevel { distance: 37.409172, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.7418087)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187877, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7418087)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -28666,7 +28330,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-3",
+        name: "retaining/retaining/wall-2/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28708,7 +28372,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-3/retaining_cap",
+        name: "retaining/retaining/wall-2/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28750,7 +28414,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-2/cap-3/retaining_cap/piece",
+        name: "retaining/retaining/wall-2/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28779,7 +28443,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9130068)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -28792,7 +28456,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/end-3",
+        name: "retaining/retaining/end-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, 1.307], [1.0, 0.0, 0.0, 4.5]],
@@ -28821,7 +28485,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.223747, model: Some(ModelId(0x4d6fc5c5)) /* models/street_retaining_end.lod3 */, impostor: None }, 3.096489)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -28834,7 +28498,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3",
+        name: "retaining/retaining/wall-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -28876,7 +28540,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-0",
+        name: "retaining/retaining/wall-3/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28918,7 +28582,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-0/retaining_a",
+        name: "retaining/retaining/wall-3/segment-0/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28960,7 +28624,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-0/retaining_a/piece",
+        name: "retaining/retaining/wall-3/segment-0/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28989,7 +28653,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6678374, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7420704), (LodLevel { distance: 11.187877, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.7420704), (LodLevel { distance: 37.409172, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.7420704)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.187877, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7420704)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -29002,7 +28666,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-0",
+        name: "retaining/retaining/wall-3/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -29044,7 +28708,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-0/retaining_cap",
+        name: "retaining/retaining/wall-3/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -29086,7 +28750,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-0/retaining_cap/piece",
+        name: "retaining/retaining/wall-3/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 3.9070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -29115,7 +28779,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91373336)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29128,7 +28792,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-1",
+        name: "retaining/retaining/wall-3/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -29170,7 +28834,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-1/retaining_b",
+        name: "retaining/retaining/wall-3/segment-1/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -29212,7 +28876,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-1/retaining_b/piece",
+        name: "retaining/retaining/wall-3/segment-1/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -29241,7 +28905,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6638527, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.742576), (LodLevel { distance: 11.04885, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.742576), (LodLevel { distance: 37.406033, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.742576)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.04885, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.742576)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -29254,7 +28918,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-1",
+        name: "retaining/retaining/wall-3/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 1.3070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -29296,7 +28960,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-1/retaining_cap",
+        name: "retaining/retaining/wall-3/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 1.3070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -29338,7 +29002,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-1/retaining_cap/piece",
+        name: "retaining/retaining/wall-3/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 3.9070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -29367,7 +29031,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.184055, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9149331)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29380,7 +29044,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-2",
+        name: "retaining/retaining/wall-3/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29422,7 +29086,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-2/retaining_a",
+        name: "retaining/retaining/wall-3/segment-2/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29464,7 +29128,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-2/retaining_a/piece",
+        name: "retaining/retaining/wall-3/segment-2/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29493,7 +29157,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6738002, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7435045), (LodLevel { distance: 11.206064, model: Some(ModelId(0x7953abd8)) /* models/street_retaining_a.lod2 */, impostor: None }, 2.7435045), (LodLevel { distance: 37.46999, model: Some(ModelId(0x7a53ad6b)) /* models/street_retaining_a.lod3 */, impostor: None }, 2.7435045)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.206064, model: Some(ModelId(0x7c53b091)) /* models/street_retaining_a.lod1 */, impostor: None }, 2.7435045)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -29506,7 +29170,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-2",
+        name: "retaining/retaining/wall-3/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 1.3070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29548,7 +29212,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-2/retaining_cap",
+        name: "retaining/retaining/wall-3/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 1.3070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29590,7 +29254,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-2/retaining_cap/piece",
+        name: "retaining/retaining/wall-3/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 3.9070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29619,7 +29283,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.188026, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.9171339)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29632,7 +29296,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-3",
+        name: "retaining/retaining/wall-3/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29674,7 +29338,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-3/retaining_b",
+        name: "retaining/retaining/wall-3/segment-3/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29716,7 +29380,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/segment-3/retaining_b/piece",
+        name: "retaining/retaining/wall-3/segment-3/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29745,7 +29409,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6638525, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7429972), (LodLevel { distance: 11.048849, model: Some(ModelId(0x9b0d8b3f)) /* models/street_retaining_b.lod2 */, impostor: None }, 2.7429972), (LodLevel { distance: 37.406033, model: Some(ModelId(0x9a0d89ac)) /* models/street_retaining_b.lod3 */, impostor: None }, 2.7429972)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.048849, model: Some(ModelId(0x9c0d8cd2)) /* models/street_retaining_b.lod1 */, impostor: None }, 2.7429972)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -29758,7 +29422,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-3",
+        name: "retaining/retaining/wall-3/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 1.3070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29800,7 +29464,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-3/retaining_cap",
+        name: "retaining/retaining/wall-3/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 1.3070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29842,7 +29506,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/wall-3/cap-3/retaining_cap/piece",
+        name: "retaining/retaining/wall-3/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 3.9070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29871,7 +29535,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 36.18405, model: Some(ModelId(0x535a7b66)) /* models/street_retaining_cap.lod3 */, impostor: None }, 0.91593224)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29884,7 +29548,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/end-4",
+        name: "retaining/retaining/end-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -3.2], [0.0, 1.0, 0.0, 1.307], [0.9947113, 0.0, -0.10217528, 10.104]],
@@ -29913,7 +29577,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.223747, model: Some(ModelId(0x4d6fc5c5)) /* models/street_retaining_end.lod3 */, impostor: None }, 3.0964785)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29926,7 +29590,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/end-5",
+        name: "retaining/retaining/end-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -3.376], [0.0, 1.0, 0.0, 1.407], [0.9947113, 0.0, -0.10217528, 11.781]],
@@ -29955,7 +29619,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 37.223747, model: Some(ModelId(0x4d6fc5c5)) /* models/street_retaining_end.lod3 */, impostor: None }, 3.0964785)]),
+        lod: Lods::NONE,
         sound: None,
         cell: 0,
         vis: None,
@@ -29968,7 +29632,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/stair",
+        name: "retaining/retaining/stair",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -2.923], [0.0, 1.0, 0.0, 2.467], [0.9947113, 0.0, -0.10217528, 10.961]],
@@ -30010,7 +29674,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/garden-1",
+        name: "retaining/retaining/garden-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -30052,7 +29716,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/garden-1/segment-0",
+        name: "retaining/retaining/garden-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -30094,7 +29758,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/garden-1/segment-0/garden_wall",
+        name: "retaining/retaining/garden-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -30136,7 +29800,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/still/retaining/garden-1/segment-0/garden_wall/piece",
+        name: "retaining/retaining/garden-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -30165,7 +29829,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.8172727, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 2.2433186), (LodLevel { distance: 11.127981, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 2.2433186), (LodLevel { distance: 38.91735, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 2.2433186)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.127981, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 2.2433186)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -30220,7 +29884,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still",
+        name: "garden/garden",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -30262,7 +29926,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden",
+        name: "garden/garden/wall-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -30304,49 +29968,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "garden/still/garden/wall-1/segment-0",
+        name: "garden/garden/wall-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30388,7 +30010,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-0/garden_wall",
+        name: "garden/garden/wall-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30430,7 +30052,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-0/garden_wall/piece",
+        name: "garden/garden/wall-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30459,7 +30081,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.668838, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9896524), (LodLevel { distance: 10.69527, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9896524), (LodLevel { distance: 37.404053, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9896524)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.69527, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9896524)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -30472,7 +30094,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-1",
+        name: "garden/garden/wall-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30514,7 +30136,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-1/garden_wall",
+        name: "garden/garden/wall-1/segment-1/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30556,7 +30178,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-1/garden_wall/piece",
+        name: "garden/garden/wall-1/segment-1/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30585,7 +30207,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6688378, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9899483), (LodLevel { distance: 10.695269, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9899483), (LodLevel { distance: 37.40405, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9899483)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.695269, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9899483)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -30598,7 +30220,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-2",
+        name: "garden/garden/wall-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30640,7 +30262,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-2/garden_wall",
+        name: "garden/garden/wall-1/segment-2/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30682,7 +30304,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-2/garden_wall/piece",
+        name: "garden/garden/wall-1/segment-2/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30711,7 +30333,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.668838, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9899492), (LodLevel { distance: 10.69527, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9899492), (LodLevel { distance: 37.404053, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9899492)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.69527, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9899492)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -30724,7 +30346,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-3",
+        name: "garden/garden/wall-1/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30766,7 +30388,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-3/garden_wall",
+        name: "garden/garden/wall-1/segment-3/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30808,7 +30430,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/wall-1/segment-3/garden_wall/piece",
+        name: "garden/garden/wall-1/segment-3/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30837,7 +30459,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.668838, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.993498), (LodLevel { distance: 10.69527, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.993498), (LodLevel { distance: 37.404053, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.993498)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.69527, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.993498)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -30850,7 +30472,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/corner-1",
+        name: "garden/garden/corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 3.1], [0.0, 1.0, 0.0, -0.661], [1.0, 0.0, 0.0, -12.1]],
@@ -30892,7 +30514,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1",
+        name: "garden/garden/back-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -30934,7 +30556,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-0",
+        name: "garden/garden/back-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -30976,7 +30598,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-0/garden_wall",
+        name: "garden/garden/back-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -31018,7 +30640,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-0/garden_wall/piece",
+        name: "garden/garden/back-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -31047,7 +30669,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6709344, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9581285), (LodLevel { distance: 10.701381, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9581285), (LodLevel { distance: 37.425423, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9581285)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.701381, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9581285)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -31060,7 +30682,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-1",
+        name: "garden/garden/back-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -31102,7 +30724,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-1/garden_wall",
+        name: "garden/garden/back-1/segment-1/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -31144,7 +30766,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-1/garden_wall/piece",
+        name: "garden/garden/back-1/segment-1/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -31173,7 +30795,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.670933, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9490528), (LodLevel { distance: 10.701377, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9490528), (LodLevel { distance: 37.425407, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9490528)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.701377, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9490528)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -31186,7 +30808,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-2",
+        name: "garden/garden/back-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -31228,7 +30850,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-2/garden_wall",
+        name: "garden/garden/back-1/segment-2/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -31270,7 +30892,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/still/garden/back-1/segment-2/garden_wall/piece",
+        name: "garden/garden/back-1/segment-2/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -31299,7 +30921,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.6709344, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9755646), (LodLevel { distance: 10.701381, model: Some(ModelId(0xf0ca2757)) /* models/street_garden_wall.lod2 */, impostor: None }, 1.9755646), (LodLevel { distance: 37.425423, model: Some(ModelId(0xefca25c4)) /* models/street_garden_wall.lod3 */, impostor: None }, 1.9755646)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.701381, model: Some(ModelId(0xf1ca28ea)) /* models/street_garden_wall.lod1 */, impostor: None }, 1.9755646)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40455,7 +40077,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 10.105293, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 6.174012), (LodLevel { distance: 34.99497, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 6.174012)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.105293, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 6.174012)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40497,7 +40119,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 11.696684, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.1480236), (LodLevel { distance: 40.50601, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.1480236)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.696684, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.1480236)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40539,7 +40161,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.043412, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 5.5244613), (LodLevel { distance: 31.317636, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 5.5244613)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.043412, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 5.5244613)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40581,7 +40203,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 11.175279, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 6.825035), (LodLevel { distance: 38.700363, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 6.825035)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.175279, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 6.825035)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40623,7 +40245,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 11.70825, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.1501956), (LodLevel { distance: 40.54606, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.1501956)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 11.70825, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.1501956)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40665,7 +40287,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 12.759993, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.797763), (LodLevel { distance: 44.18828, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.797763)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 12.759993, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.797763)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40707,7 +40329,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 13.304714, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.125197), (LodLevel { distance: 46.07467, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.125197)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 13.304714, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.125197)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40749,7 +40371,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 12.228345, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.4728646), (LodLevel { distance: 42.347164, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.4728646)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 12.228345, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.4728646)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40791,7 +40413,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 12.765104, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.7988424), (LodLevel { distance: 44.20598, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.7988424)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 12.765104, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.7988424)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40833,7 +40455,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 12.772282, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 7.800122), (LodLevel { distance: 44.230835, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 7.800122)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 12.772282, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 7.800122)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40875,7 +40497,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 13.823303, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.447615), (LodLevel { distance: 47.87056, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.447615)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 13.823303, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.447615)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40917,7 +40539,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 13.836583, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.450163), (LodLevel { distance: 47.916546, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.450163)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 13.836583, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.450163)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -40959,7 +40581,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 13.3022995, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.124767), (LodLevel { distance: 46.066303, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.124767)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 13.3022995, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.124767)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -42933,7 +42555,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.005514, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.164834), (LodLevel { distance: 51.964592, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.164834)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.005514, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.164834)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -42975,7 +42597,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 18.502008, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.30684), (LodLevel { distance: 64.07307, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.30684)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 18.502008, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.30684)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43017,7 +42639,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 18.119186, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.073101), (LodLevel { distance: 62.747345, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.073101)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 18.119186, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.073101)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43059,7 +42681,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.180575, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.663373), (LodLevel { distance: 49.107807, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.663373)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.180575, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.663373)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43101,7 +42723,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.30038, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.572611), (LodLevel { distance: 59.911793, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.572611)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.30038, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.572611)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43143,7 +42765,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.049759, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.58482), (LodLevel { distance: 48.654785, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.58482)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.049759, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.58482)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43185,7 +42807,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 21.4872, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.123323), (LodLevel { distance: 74.41089, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.123323)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 21.4872, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.123323)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43227,7 +42849,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.845894, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.071942), (LodLevel { distance: 51.411823, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.071942)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.845894, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.071942)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43269,7 +42891,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.236582, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.53353), (LodLevel { distance: 59.690857, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.53353)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.236582, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.53353)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43311,7 +42933,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.524676, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.487446), (LodLevel { distance: 53.76247, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.487446)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.524676, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.487446)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43353,7 +42975,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 22.202429, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.568253), (LodLevel { distance: 76.88775, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.568253)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 22.202429, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.568253)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43395,7 +43017,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.081437, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.599672), (LodLevel { distance: 48.764484, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.599672)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.081437, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.599672)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43437,7 +43059,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.065594, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.651313), (LodLevel { distance: 66.02479, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.651313)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.065594, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.651313)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43479,7 +43101,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.582438, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.516218), (LodLevel { distance: 53.962505, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.516218)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.582438, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.516218)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43521,7 +43143,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 21.564392, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.178422), (LodLevel { distance: 74.67821, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.178422)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 21.564392, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.178422)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43563,7 +43185,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.98468, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.373739), (LodLevel { distance: 58.818516, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.373739)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.98468, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.373739)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43605,7 +43227,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.76564, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.8535795), (LodLevel { distance: 61.523006, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.8535795)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.76564, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.8535795)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43647,7 +43269,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.519184, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.699172), (LodLevel { distance: 60.669514, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.699172)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.519184, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.699172)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43689,7 +43311,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.011307, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.170467), (LodLevel { distance: 51.984653, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.170467)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.011307, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.170467)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43731,7 +43353,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 21.70889, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.264103), (LodLevel { distance: 75.17861, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.264103)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 21.70889, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.264103)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43773,7 +43395,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.450699, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.831192), (LodLevel { distance: 50.04325, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.831192)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.450699, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.831192)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43815,7 +43437,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.906141, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.327519), (LodLevel { distance: 58.546528, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.327519)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.906141, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.327519)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43857,7 +43479,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.141382, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.864262), (LodLevel { distance: 55.898144, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.864262)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.141382, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.864262)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43899,7 +43521,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.269923, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.720554), (LodLevel { distance: 49.41722, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.720554)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.269923, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.720554)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43941,7 +43563,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.262383, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.769376), (LodLevel { distance: 66.706276, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.769376)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.262383, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.769376)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -43983,7 +43605,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 18.523277, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.319978), (LodLevel { distance: 64.14673, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.319978)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 18.523277, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.319978)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44025,7 +43647,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.184412, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.723261), (LodLevel { distance: 66.43626, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.723261)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.184412, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.723261)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44067,7 +43689,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.421103, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.0293255), (LodLevel { distance: 56.86682, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.0293255)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.421103, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.0293255)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44109,7 +43731,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.194046, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.507709), (LodLevel { distance: 59.543556, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.507709)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.194046, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.507709)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44151,7 +43773,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.854784, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.078009), (LodLevel { distance: 51.44261, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.078009)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.854784, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.078009)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44193,7 +43815,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.303602, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.7951355), (LodLevel { distance: 66.849014, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.7951355)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.303602, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.7951355)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44235,7 +43857,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.481153, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.683176), (LodLevel { distance: 60.537815, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.683176)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.481153, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.683176)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44277,7 +43899,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.439613, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.435291), (LodLevel { distance: 53.467896, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.435291)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.439613, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.435291)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44319,7 +43941,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 20.925432, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.779237), (LodLevel { distance: 72.46547, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.779237)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 20.925432, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.779237)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44361,7 +43983,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.225842, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.749056), (LodLevel { distance: 66.579735, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.749056)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.225842, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.749056)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44403,7 +44025,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.94436, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.348141), (LodLevel { distance: 58.678886, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.348141)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.94436, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.348141)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44445,7 +44067,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.963629, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.976329), (LodLevel { distance: 62.20864, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.976329)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.963629, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.976329)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44487,7 +44109,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.00781, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.165242), (LodLevel { distance: 51.97254, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.165242)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.00781, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.165242)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44529,7 +44151,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.10427, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.834767), (LodLevel { distance: 55.769627, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.834767)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.10427, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.834767)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44571,7 +44193,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.944967, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.181009), (LodLevel { distance: 69.07008, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.181009)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.944967, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.181009)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44613,7 +44235,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.69383, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.813078), (LodLevel { distance: 61.274323, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.813078)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.69383, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.813078)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44655,7 +44277,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.130245, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.468725), (LodLevel { distance: 59.32261, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.468725)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.130245, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.468725)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44697,7 +44319,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 21.000774, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.83387), (LodLevel { distance: 72.72638, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.83387)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 21.000774, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.83387)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44739,7 +44361,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.998068, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.380729), (LodLevel { distance: 58.864876, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.380729)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.998068, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.380729)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44781,7 +44403,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.08307, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.432706), (LodLevel { distance: 59.159245, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.432706)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.08307, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.432706)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44823,7 +44445,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.612551, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.535393), (LodLevel { distance: 54.066784, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.535393)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.612551, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.535393)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44865,7 +44487,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.007284, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.776052), (LodLevel { distance: 55.43376, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.776052)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.007284, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.776052)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44907,7 +44529,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 13.972632, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.534249), (LodLevel { distance: 48.38769, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.534249)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 13.972632, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.534249)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44949,7 +44571,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.704966, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.036973), (LodLevel { distance: 68.23895, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.036973)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.704966, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.036973)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -44991,7 +44613,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.513527, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.091573), (LodLevel { distance: 57.186893, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.091573)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.513527, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.091573)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45033,7 +44655,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.130245, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.468659), (LodLevel { distance: 59.32261, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.468659)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.130245, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.468659)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45075,7 +44697,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 19.001913, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.607882), (LodLevel { distance: 65.80426, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.607882)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 19.001913, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.607882)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45117,7 +44739,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 22.064192, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.48389), (LodLevel { distance: 76.40903, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.48389)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 22.064192, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.48389)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45159,7 +44781,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 22.24496, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.594164), (LodLevel { distance: 77.035034, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.594164)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 22.24496, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.594164)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45201,7 +44823,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.472474, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.45059), (LodLevel { distance: 53.58169, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.45059)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.472474, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.45059)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45243,7 +44865,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 18.14683, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 11.082635), (LodLevel { distance: 62.843075, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 11.082635)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 18.14683, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 11.082635)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45285,7 +44907,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 20.11945, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.290356), (LodLevel { distance: 69.674324, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.290356)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 20.11945, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.290356)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45327,7 +44949,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.193336, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 8.67025), (LodLevel { distance: 49.151993, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 8.67025)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.193336, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 8.67025)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45369,7 +44991,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 22.255592, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.600677), (LodLevel { distance: 77.07185, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.600677)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 22.255592, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.600677)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45411,7 +45033,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 22.255592, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 13.600875), (LodLevel { distance: 77.07185, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 13.600875)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 22.255592, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 13.600875)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45453,7 +45075,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.769714, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.026129), (LodLevel { distance: 51.148014, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.026129)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.769714, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.026129)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45495,7 +45117,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.982506, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.15613), (LodLevel { distance: 51.884914, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.15613)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.982506, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.15613)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45537,7 +45159,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 14.854784, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.078062), (LodLevel { distance: 51.44261, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.078062)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 14.854784, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.078062)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45579,7 +45201,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 21.096476, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 12.892491), (LodLevel { distance: 73.05779, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 12.892491)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 21.096476, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 12.892491)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45621,7 +45243,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 17.917141, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.949363), (LodLevel { distance: 62.047657, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.949363)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 17.917141, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.949363)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45663,7 +45285,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 16.855215, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 10.300029), (LodLevel { distance: 58.370174, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 10.300029)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 16.855215, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 10.300029)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45705,7 +45327,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 15.833032, model: Some(ModelId(0xacda15b5)) /* models/street_tree.lod2 */, impostor: None }, 9.675715), (LodLevel { distance: 54.830315, model: Some(ModelId(0xabda1422)) /* models/street_tree.lod3 */, impostor: None }, 9.675715)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 15.833032, model: Some(ModelId(0xa9da10fc)) /* models/street_tree.lod1 */, impostor: None }, 9.675715)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45831,7 +45453,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.019073, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0413502), (LodLevel { distance: 16.460638, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0413502)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.019073, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0413502)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45873,7 +45495,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 8.117199, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 0.93721694), (LodLevel { distance: 14.814637, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 0.93721694)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 8.117199, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 0.93721694)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45915,7 +45537,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0415844), (LodLevel { distance: 16.476137, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0415844)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0415844)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -45957,7 +45579,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 3.732267, model: Some(ModelId(0x501eaa16)) /* models/street_cart.lod1 */, impostor: None }, 2.3563397), (LodLevel { distance: 10.999403, model: Some(ModelId(0x4f1ea883)) /* models/street_cart.lod2 */, impostor: None }, 2.3563397), (LodLevel { distance: 37.072212, model: Some(ModelId(0x4e1ea6f0)) /* models/street_cart.lod3 */, impostor: None }, 2.3563397)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 10.999403, model: Some(ModelId(0x501eaa16)) /* models/street_cart.lod1 */, impostor: None }, 2.3563397)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -46167,7 +45789,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.019073, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0413494), (LodLevel { distance: 16.460638, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0413494)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.019073, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0413494)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -46209,7 +45831,7 @@ pub static NODES: &[SceneNode] = &[
         },
         anim: None,
         collider: None,
-        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x5014e811)) /* models/street_barrel.lod2 */, impostor: None }, 1.0415844), (LodLevel { distance: 16.476137, model: Some(ModelId(0x4f14e67e)) /* models/street_barrel.lod3 */, impostor: None }, 1.0415844)]),
+        lod: Lods::Auto(&[(LodLevel { distance: 9.027565, model: Some(ModelId(0x4d14e358)) /* models/street_barrel.lod1 */, impostor: None }, 1.0415844)]),
         sound: None,
         cell: 0,
         vis: None,
@@ -46310,48 +45932,6 @@ pub static NODES: &[SceneNode] = &[
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 3.0], [0.18233076, 0.98314923, 0.0, 0.854], [0.98314923, -0.18233076, 0.0, 3.65]],
-        },
-        model: None,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::None,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: None,
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
-        name: "marks/damp-a3",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.0, 0.0, -1.0, 3.0], [0.24160945, 0.970309, 0.0, 2.02], [0.970309, -0.24160945, 0.0, 8.72]],
         },
         model: None,
         params: ModelParams {
@@ -46688,6 +46268,90 @@ pub static NODES: &[SceneNode] = &[
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0000001, 0.0, 0.0, 4.05], [0.0, 1.0000002, 0.0, 5.814], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leak-eave-1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 11.25], [0.0, 1.0000002, 0.0, 7.164], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leak-eave-2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 9.85], [0.0, 1.0000002, 0.0, 7.239], [0.0, 0.0, -1.0000001, 3.0]],
         },
         model: None,
         params: ModelParams {
@@ -47734,12 +47398,12 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "scenes/old-street/gen/decal-6c382443",
+        name: "scenes/old-street/gen/decal-6b3822b0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
-            m: [[1.0, 0.0, 0.0, 2.8125], [0.0, 1.0, 0.0, 3.0625], [0.0, 0.0, 1.0, -0.625]],
+            m: [[1.0, 0.0, 0.0, 4.1875], [0.0, 1.0, 0.0, 3.5625], [0.0, 0.0, 1.0, -0.6875]],
         },
-        model: Some(ModelId(0xc094ab4b)) /* scenes/old-street/gen/decal-6c382443 */,
+        model: Some(ModelId(0xfffa0f7d)) /* scenes/old-street/gen/decal-6b3822b0 */,
         params: ModelParams {
             tint: Color::rgba(255, 255, 255, 255),
             emissive: Color::rgba(0, 0, 0, 255),
@@ -47758,7 +47422,7 @@ pub static NODES: &[SceneNode] = &[
             submesh: 0,
             emissive_strength: EmissiveStrength(16),
             metal: 0,
-            flags: DrawFlags(11),
+            flags: DrawFlags(27),
             uv_scroll: UvScroll([0, 0]),
         },
         anim: None,
@@ -47781,23 +47445,23 @@ pub static NODES: &[SceneNode] = &[
 // its node's index in `NODES`. Read a node's first with `PROPS.props(node)` and
 // all of them with `PROPS.blocks(node)`; entity fields are node indices into
 // `NODES`.
-// node 613 "retaining/still/retaining/wall-1" kind "line": points: [8 x vec3]
-// node 657 "retaining/still/retaining/wall-2" kind "line": points: [5 x vec3]
-// node 683 "retaining/still/retaining/wall-3" kind "line": points: [5 x vec3]
-// node 711 "retaining/still/retaining/garden-1" kind "line": points: [2 x vec3]
-// node 718 "garden/still/garden/wall-1" kind "line": points: [5 x vec3]
-// node 732 "garden/still/garden/back-1" kind "line": points: [4 x vec3]
+// node 605 "retaining/retaining/wall-1" kind "line": points: [8 x vec3]
+// node 649 "retaining/retaining/wall-2" kind "line": points: [5 x vec3]
+// node 675 "retaining/retaining/wall-3" kind "line": points: [5 x vec3]
+// node 703 "retaining/retaining/garden-1" kind "line": points: [2 x vec3]
+// node 709 "garden/garden/wall-1" kind "line": points: [5 x vec3]
+// node 723 "garden/garden/back-1" kind "line": points: [4 x vec3]
 #[allow(unused_imports)]
 use trino_core::PropsSection;
 pub static PROPS_BYTES: [u8; 614] = [
     0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x57, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00,
-    0x65, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x91, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xab, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xc7, 0x02, 0x00, 0x00,
+    0x5d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x89, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xa3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x02, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-    0xce, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0xdc, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0xd3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x06, 0x00, 0x85, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x06, 0x00, 0x85, 0x00, 0x18, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -47831,7 +47495,7 @@ pub static PROPS_BYTES: [u8; 614] = [
     0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(1134);
+    PropsSection::new(&PROPS_BYTES).for_nodes(1126);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
 pub static SURFACE_SETS: [u8; 1040] = [
@@ -47853,7 +47517,7 @@ pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
 // The nodes' lights: offer them to a `LightPicker` every frame.
 pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
     trino_core::SceneLight {
-        node: 103,
+        node: 101,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -47864,7 +47528,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 125,
+        node: 123,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -47875,7 +47539,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 126,
+        node: 124,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -47886,7 +47550,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 132,
+        node: 130,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -47900,10 +47564,10 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
 
 // The nodes' cameras: `CAMERAS.of(node)`, then `at` the node's matrix.
 pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&[
-    trino_core::SceneCamera { node: 1126, fov_y: 0.9075712, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1127, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1128, fov_y: 0.80285144, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1129, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1130, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1131, fov_y: 0.7679449, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1118, fov_y: 0.9075712, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1119, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1120, fov_y: 0.80285144, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1121, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1122, fov_y: 1.0821041, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1123, fov_y: 0.7679449, near: 0.1, far: 500.0 },
 ]);

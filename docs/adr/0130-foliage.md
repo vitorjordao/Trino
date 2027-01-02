@@ -1,8 +1,9 @@
 # ADR 0130: Foliage — rules, a scatter that does not move, `TFOL` patches and wind
 
 Status: accepted (January 2027). Issue #374. Formats: `assets/foliage/<name>.foliage.ron` v1,
-`TFOL` v1, the scene's `foliage` field (scene v18, prefab v15), the `FOLI` chunk (TSCN v26).
-The editor's brush, impostors far away and the overdraw view (issue #362) are open.
+`TFOL` v1, the scene's `foliage` field (scene v18, prefab v15), `<paint>.plants.ron` v1, the
+`FOLI` chunk (TSCN v26), the scene's `environment.wind` (TSCN v29). Impostors far away were
+measured and left out (§13); the overdraw view (issue #362) is open.
 
 ## Context
 
@@ -73,9 +74,7 @@ by `Caps::wind_sway` (PC native and Web).
   have a swell), flat-shaded draws (their face normals are the rest pose's, and the GPU can't
   recompute them per vertex) and toon draws with a hull outline.
 
-The flutter's mask is the height above the root. The issue asks for a vertex mask: the `SURF`
-section (lane `palette`, not landed) keeps bits for it, and reading them is a change of one
-factor on both paths.
+The flutter's mask is the height above the root, unless the model says (§12).
 
 ### 5. The engine's plants are a script
 
@@ -162,15 +161,113 @@ painted mask set, a blob drawn under a matrix, and what the upload budget holds 
 
 A scene with plants on the PC or the Web is a v26 blob: v22's chunk directory (ADR 0133), the
 8 bytes of v23 at the environment's end (zero) and the chunk `FOLI`, a `u32` count and the
-blob ids (`trino_scene::foliage::foli_chunk`, `trino_core::foliage::foli_ids`). A game reads
-the chunk and draws each blob with `Foliage::draw`; no engine host does it for a game yet. A
-scene without plants keeps its bytes; a console's patches are ordinary nodes. Exported Rust
-code (`scene export`) has no chunks, so no plants on the PC.
+blob ids (`trino_scene::foliage::foli_chunk`, `trino_core::foliage::foli_ids`). A game draws
+them with one call, which allocates nothing:
 
-### 10. No wind in the scene file
+```rust
+let view = FoliageView::new(camera.eye);
+baked.draw_plants(renderer, &view, visible, |id| platform.group_blob(id));
+```
 
-A game sets the wind. The scene player and the editor draw the plants still: a scene has no
-`environment.wind` yet.
+`visible` is the cell mask the scene's nodes are drawn with (`u64::MAX` without rooms): the
+plants are the exterior cell's. A scene in an asset group has its blobs in the group:
+`group_blob` answers those and boot's, while `blob` answers boot's alone and such a scene would
+draw nothing. `render` has no platform, so a game takes the blobs in `update` once the group is
+loaded (the showcase's `play.rs`, for the scene the editor has it play). On a console the
+call does nothing and costs nothing: its plants are nodes. A scene without plants keeps its
+bytes.
+
+Exported Rust code has no chunks: `scene export` writes the same blob names and the exterior
+cell as `pub static PLANTS: PlantList`, for a scene with plants alone (a scene without them
+exports the same bytes). A game draws it after its nodes with
+`trino_core::foliage::draw_plants(renderer, &view, &PLANTS, visible, blob)`, the function
+`BakedScene::draw_plants` shares. The blobs come from the bake of the scene's `[scenes.*]`
+entry (`blob = false` for a game that ships the code). The editor's export writes no
+`PLANTS` (it runs no stage) and says so.
+
+### 10. The wind is in the scene file (TSCN v29)
+
+`environment.wind: Some((direction: (1, 0), strength: 0.25, gust: 0.6))`: where it blows on
+the XZ plane, how far plants lean (0 to 4) and how much it gusts (0 to 1). The size and speed
+of the gusts and the shake of the leaves are `Wind::BREEZE`'s: three numbers say what a level
+designer sees, and twelve bytes hold them. The scene player, the editor's views and Play here,
+`scene shot` and exported code (`WIND`) set it with `Renderer::set_wind`; a baked scene is a v29
+blob whose environment is v23's with the wind after it (`BakedScene::wind`), and it holds all
+that an earlier version may (the sun's `CASC` chunk of v28 too). Without `wind` nothing changes by a byte:
+no field, no version, no exported constant, no call that draws otherwise. The consoles draw
+their plants still. Which draws move is still the draw's own (`set_sway`; plants say theirs).
+
+### 11. A person's paint survives a new scatter
+
+A lawn's `paint: Some("paint/<scene>/<entity>")` names `<that>.plants.ron`, beside the scene
+like ADR 0128's masks:
+
+```ron
+(version: 1, cell: 0.25, density: [(x: -4, z: 2, v: "0000ff80")],
+ out: [(at: (1.5, 0.0, -2.0), r: 0.12)])
+```
+
+- `density` is a grid over the entity's own XZ, `cell` metres a side: each row is a run of
+  cells from `(x, z)`, two hex digits a cell, the share of the rules' density that grows there
+  (`00` bare, `ff` all; cells not named are all). It is read with bilinear blending.
+- `out` is single plants taken out: nothing grows within `r` of the point (and within a metre
+  above or below it). A click's radius is 0.6 of the way to the nearest neighbour, 15 cm at
+  most, so it takes one plant.
+- The scatter asks `ScatterWorld::painted(point)` and compares its share with the dice that
+  already decide the density: painting only takes plants away and moves none. Since both are
+  positions, another seed, another rule or a moved wall leave a bare patch bare.
+- The file is in the entity's units, so a lawn that is moved, turned or scaled keeps its paint.
+  Text, sorted and diffable; `scene check` names what is wrong in it, and a `paint:` line
+  whose file is missing; fuzzed by the `ron` target.
+- The editor's paint brush (ADR 0128) is the brush: with a lawn selected its panel has Density,
+  Erase, Smooth and Take out, the same size, strength, falloff, Esc and one step of undo a
+  stroke. The painted cells and the holes are drawn over the ground. `cargo xtask foliage
+  paint|take|info` make the same strokes without the editor, in world x and z.
+- Only a lawn written in the scene is painted: a prefab part's has no line to write.
+
+### 12. A model may say what shakes (`FLUT`)
+
+A glTF attribute `_FLUTTER` (a float, 0 stiff to 1 shaking fully, like `_SLOT`) bakes into the
+TMDL section `FLUT`, one byte a vertex (0..=254). `WindFrame::sway_leaf` takes it in place of
+the height's mask for the shake; the lean keeps the height's, so a mask says what shakes and
+not what bends. A model without it is the same bytes and the same picture.
+
+- **No new vertex stream.** Locations 0..14 are taken and 15 is the palette's. A mesh that
+  sways never skins (§4), so its second-skin bytes are zero: the first of them holds the mask
+  plus one, zero meaning none. The CPU paths and the shadow casters read the section itself.
+- The consoles don't sway and don't read the section (no code, no RAM but the blob's bytes).
+- The engine's four plants have no mask: theirs is the height's, as before.
+
+### 13. No impostors for the far plants
+
+Measured on the engine's lawn (60 x 60 m, 1920 x 1080, 11 205 plants drawn after thinning,
+plants kept on the GPU, `xtask/tests/foliage_street.rs::the_cost_of_the_far_lawn`, three
+rounds alone on the machine):
+
+| Drawn | Triangles | Frame, median |
+|---|---|---|
+| The plants | 299 880 | 2.9–3.0 ms |
+| The same copies as two triangles each | 22 410 | 2.2–2.6 ms |
+| No plants | 0 | 1.3–1.4 ms |
+
+The two-triangle copies are the least an impostor could cost: they have no atlas, no alpha
+test and no overdraw of a square card. Thirteen times fewer triangles save 0.3 to 0.7 ms of
+the plants' 1.6. An impostor would add textures, a second handover distance and an atlas per
+species for that, so there are none. (Before plants were kept, each one cost its matrix, tint
+and instance on the CPU: 6.9 ms, and the cards saved 1 ms of the 5.5.)
+
+The same bench with the sun's map on: 4.0–4.6 ms with one post casting, 3.9–4.0 ms with
+the lawn's bushes (`shadow: true`, 0.08 per m²) casting as well. The cost is the shadow
+pass's; the casting bushes add nothing these timings can tell apart.
+
+### 14. The walk back
+
+`walking_back_from_a_lawn_changes_it_without_a_step` walks a camera from 8 to 65 m, zooming so
+the lawn keeps its size: between neighbouring metres its coverage changes by at most 0.079 of
+the full lawn's and its mean colour by 0.5/255 (limits 0.15 and 8/255). A metre before the
+lawn's end 5 % of its cover is left (limit 10 %). With the fade by shrinking taken out of
+`FoliageView::plant` that becomes 34 %, which pops at once, and the test fails. The step limit
+alone did not see it (worst step 0.114 without the fade).
 
 ## Limits
 
@@ -180,7 +277,8 @@ A game sets the wind. The scene player and the editor draw the plants still: a s
   a road laid 1 cm over it unless that is tagged.
 - A casting species (`shadow: true`) is sent plant by plant, out of view too, up to `far`.
 - A patch is culled whole: a patch partly in view sends all its plants.
-- A game host draws no baked scene's plants yet (the `FOLI` chunk names the blobs).
+- The paint is a column over x and z: a lawn on a wall is painted by the metre across, not
+  up, and a mesh area with two floors shares one map.
 - The PC and Web rows of `scene budget` do not count the plants' triangles.
 
 ## The 3 ms budget is not met

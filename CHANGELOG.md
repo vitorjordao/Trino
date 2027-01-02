@@ -361,12 +361,20 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A material says when its draws are drawn** (PC and Web, ADR 0090 §6, GitHub #381):
+  `order: -8..7` in `*.material.ron` (0 unless set) is `ModelParams::with_order` for the models
+  that wear it. Give `order: 1` to what surrounds the camera and is mostly hidden (a sky, a far
+  ring, the ground): the same picture, shaded only where nothing covers it. The consoles ignore
+  it. No format change: exported and baked scenes already carried a draw's order.
+
 - **Surface palettes: one material for a district** ([ADR 0123](docs/adr/0123-surface-palettes.md), GitHub
   #367). `assets/surfaces/<name>.palette.ron` names up to 16 surfaces; each vertex picks one (`_ENTRY`, `_SURF`
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
   list|inspect|check`. A model without a palette bakes byte for byte as before.
+  `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
+  masks of a glTF that names no palette.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.
@@ -396,7 +404,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
   bytes. Its material may have a `parallax` for the
   middle: on the PC and the Web the bake leaves the march only what the strip did not move
-  (TMDL's new `RLFW` section; not on skinned models), and `SurfaceVert` gained a `march` field.
+  (TMDL's new `RLFW` section; not on skinned models; merged clusters and burned decals keep it),
+  and `SurfaceVert` gained a `march` field.
   Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
@@ -499,6 +508,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   thin them with distance (the quality presets have a new `foliage_density`), the consoles
   get merged patches. `Caps` also has `max_foliage_tris`. The PC and the Web keep the plants on
   the GPU (`Renderer::draw_plant_runs`, with a default that keeps nothing).
+- **Painted plants, wind in the scene, a game's plants** (issue #374, ADR 0130). A lawn's
+  `paint` names a `.plants.ron` of painted density and single plants taken out, painted with
+  the editor's brush or `cargo xtask foliage paint|take`; it survives a new scatter.
+  `environment.wind` moves the plants (TSCN v29, written only when set). A game draws a
+  baked scene's plants with `BakedScene::draw_plants`, and an exported scene's (`scene
+  export` writes `PLANTS`) with `trino_core::foliage::draw_plants`. `FoliageDef` has a new field,
+  `paint`, and `Environment` a new field, `wind`: Rust code that builds either in full sets
+  them. A model's `_FLUTTER` vertex attribute says which of its leaves shake (TMDL `FLUT`,
+  PC and Web). A `paint:` line, a lawn's or a mask's, with `..` or a backslash is refused as the
+  scene is read.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
+use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 use trino_asset_pipeline::profile::{Profile, select};
 use trino_asset_pipeline::{Manifest, Platform, bake_all};
 use trino_core::{
@@ -36,8 +37,9 @@ use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
 const CAMERAS: [&str; 6] = ["street", "wall", "roof", "threshold", "inside", "birdseye"];
-/// The street's asset groups: its own and house A's room (issue #377).
-const GROUPS: [&str; 2] = ["old_street", "old_street_room"];
+/// The street's asset groups: its own, house A's room (issue #377) and the marks on
+/// the walls (issue #373; without them the decals draw as white patches).
+const GROUPS: [&str; 3] = ["old_street", "old_street_room", "decal_marks"];
 /// The cameras that look through house A's doorway, drawn with its door open.
 const DOOR_OPEN: [&str; 2] = ["threshold", "inside"];
 /// How far an open leaf stands swung into the room, as a game swings it: the
@@ -107,6 +109,9 @@ struct Street {
     scene: Scene,
     lib: Library,
     target: Target,
+    /// The scene's products (issue #381), and the mask each item draws with.
+    made: Option<Products>,
+    masks: Vec<Option<u32>>,
     /// Milliseconds the bake took, and the upload.
     bake_ms: u128,
     upload_ms: u128,
@@ -151,19 +156,51 @@ impl Street {
         let scene = Scene::load(&root.join(SCENE)).unwrap_or_else(|e| panic!("{e}"));
         let mut lib = Library::load(&root);
         trino_asset_pipeline::manifest_model_facts(&root.join("assets")).fill(&mut lib);
+        // The scene's products (the marks on the walls), as the scene player makes
+        // them: without them the pictures and the draws are not the game's.
+        let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, look.target);
+        let made = products::wanted(&resolved).then(|| {
+            let manifest = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+            let meshes = DirMeshes::read(&baked, &root).unwrap_or_else(|e| panic!("{e}"));
+            let made = products::generate(
+                &resolved,
+                &Request {
+                    scene: products::scene_name(&manifest, SCENE),
+                    target: look.target,
+                    lib: &lib,
+                    manifest: &manifest,
+                    meshes: &meshes,
+                    stages: Stages::ALL,
+                    cancel: None,
+                },
+            );
+            assert!(made.problems.is_empty(), "{:?}", made.problems);
+            for m in &made.models {
+                r.upload_mesh(m.id, m.tmdl.clone());
+            }
+            for b in made.blobs.iter().filter(|b| b.format == "TPNM") {
+                r.upload_mask(b.id, &b.bytes);
+            }
+            made
+        });
         Some(Street {
             r,
             scene,
             lib,
             target: look.target,
+            made,
+            masks: Vec::new(),
             bake_ms,
             upload_ms: t.elapsed().as_millis(),
         })
     }
 
-    fn resolved(&self) -> trino_scene::Resolved {
-        let r = trino_scene::resolve_for(&self.scene, &self.lib, 0.0, self.target);
+    fn resolved(&mut self) -> trino_scene::Resolved {
+        let mut r = trino_scene::resolve_for(&self.scene, &self.lib, 0.0, self.target);
         assert!(r.warnings.is_empty(), "{}", r.warnings.join("\n"));
+        if let Some(made) = &self.made {
+            self.masks = products::apply_with_masks(&mut r, made);
+        }
         r
     }
 
@@ -215,7 +252,7 @@ impl Street {
         );
         lamps.apply(r);
         let access = NodeAccess::NONE;
-        for item in &resolved.items {
+        for (i, item) in resolved.items.iter().enumerate() {
             // A doorway's stand-in is drawn while its room loads, which never is here.
             if !trino_core::vis::in_view(item.cell, visible)
                 || item.stand_in()
@@ -235,6 +272,7 @@ impl Street {
                 }
                 matrix = matrix.mul(&swing(id));
             }
+            r.set_draw_mask(self.masks.get(i).copied().flatten());
             item.draw_with(r, id, &matrix, &item.params, &access);
         }
         r.end_frame();

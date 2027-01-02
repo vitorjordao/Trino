@@ -189,8 +189,8 @@ pub(super) struct Source {
 /// a toon surface is taken. A list of what is allowed, so that a section a
 /// later format adds (palette surfaces, leaf flutter) keeps its model as it is
 /// until merge learns to carry it.
-pub(super) const MERGEABLE: [&[u8]; 7] = [
-    b"BNDS", b"SUBM", b"TXUV", b"TXID", b"SLOT", b"MRKR", b"TOON",
+pub(super) const MERGEABLE: [&[u8]; 8] = [
+    b"BNDS", b"SUBM", b"TXUV", b"TXID", b"SLOT", b"MRKR", b"TOON", b"RLFW",
 ];
 
 #[derive(Default)]
@@ -436,6 +436,8 @@ pub(super) struct Baked {
     pub(super) colors: Vec<[u8; 4]>,
     pub(super) uvs: Vec<[f32; 2]>,
     pub(super) slots: Vec<u8>,
+    /// The march's weights, 255 for a part that has none.
+    pub(super) relief: Vec<u8>,
     pub(super) indices: Vec<u32>,
 }
 
@@ -448,6 +450,7 @@ impl Baked {
         self.colors.extend(o.colors);
         self.uvs.extend(o.uvs);
         self.slots.extend(o.slots);
+        self.relief.extend(o.relief);
     }
 
     fn empty() -> Baked {
@@ -457,6 +460,7 @@ impl Baked {
             colors: Vec::new(),
             uvs: Vec::new(),
             slots: Vec::new(),
+            relief: Vec::new(),
             indices: Vec::new(),
         }
     }
@@ -512,6 +516,7 @@ pub(super) fn baked(
                 };
                 out.normals.push([n.x, n.y, n.z]);
                 out.colors.push(data.colors[v]);
+                out.relief.push(data.relief.get(v).copied().unwrap_or(255));
                 if textured {
                     out.uvs.push(data.uvs.get(v).copied().unwrap_or_default());
                 }
@@ -1087,6 +1092,11 @@ fn build(
             // (The maps need the coordinates without a texture too.)
             keep_uvs: first.surface.is_some(),
             slots: all.slots,
+            // (Written only where some part's strip takes a share.)
+            relief: match all.relief.iter().any(|&w| w != 255) {
+                true => all.relief,
+                false => Vec::new(),
+            },
             ..MeshData::default()
         };
         let tmdl = data

@@ -305,6 +305,13 @@ pub struct PlaySession {
     pub masks: Vec<(u32, Vec<u8>)>,
     /// The `TFOL` blobs of its plants, which no entity draws.
     foliage: Vec<Vec<u8>>,
+    /// The scene's wind, by the game's clock.
+    pub wind: Option<trino_core::wind::Wind>,
+    /// The Game view's preset: the plants' density and reach.
+    pub quality: trino_core::quality::QualitySettings,
+    /// The plants sent in the last frame.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub plants_drawn: u32,
 }
 
 impl PlaySession {
@@ -381,6 +388,9 @@ impl PlaySession {
         Ok(PlaySession {
             effects: Effects::new(&baked, &game, particles, target),
             particle_scale: 1.0,
+            quality: trino_core::quality::QualitySettings::HIGH,
+            wind: scene.environment.core_wind(),
+            plants_drawn: 0,
             game,
             last: Instant::now(),
             frames: 0,
@@ -486,15 +496,19 @@ impl PlaySession {
     /// Draw the frame.
     pub fn render(&mut self, r: &mut dyn trino_core::Renderer) {
         let (effects, foliage) = (&self.effects.playback, &self.foliage);
-        let view = FoliageView::new(self.game.camera().eye);
+        let view = FoliageView::with_quality(self.game.camera().eye, &self.quality);
+        let (time, wind) = (self.game.time(), self.wind);
+        let mut sent = 0;
         self.game.render_with(r, &mut |r| {
+            r.set_wind(time, wind.as_ref());
             for blob in foliage {
                 if let Ok(plants) = Foliage::parse(blob) {
-                    plants.draw_under(r, &view, None);
+                    sent += plants.draw_under(r, &view, None);
                 }
             }
             effects.draw(r);
         });
+        self.plants_drawn = sent;
     }
 
     /// Particles alive, for tests.

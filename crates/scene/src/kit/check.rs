@@ -8,7 +8,7 @@ use trino_core::math3d::sqrt;
 use trino_core::texel_density;
 use trino_core::{ModelId, Vec3};
 
-use super::geom::{Meshes, PartFace, PartGeom, Socket, Tri, part_geom};
+use super::geom::{Meshes, PartFace, PartGeom, Socket, Tri, models_of, part_geom};
 use super::place::{Placement, is_side, mate, placed};
 use super::{Kit, Part, TOL};
 use crate::trim::{TrimLayout, TrimTriangle, check_faces};
@@ -92,6 +92,10 @@ pub struct Art<'a> {
     pub layout_errors: &'a [String],
     /// `[art] tolerance`.
     pub tolerance: f32,
+    /// The palette a model's manifest entry declares, by the model's path.
+    pub model_palette: &'a dyn Fn(&str) -> Option<String>,
+    /// Why the project has no palette of the kit's `palette` name.
+    pub palette_error: Option<&'a str>,
     /// A platform's baked model without its relief strip (`relief_edges`),
     /// where it has one: the strip moves points and keeps their UVs, so the
     /// sheets are held to the mesh as authored.
@@ -113,6 +117,15 @@ pub fn check<'m>(
     art: &Art,
 ) -> Report {
     let mut report = Report::default();
+    let asked = kit.targets(targets);
+    palette(
+        kit,
+        lib,
+        &asked,
+        art.model_palette,
+        art.palette_error,
+        &mut report,
+    );
     let layout = layout_of(kit, art, &mut report);
     if kit.texel_density.is_some() && !targets.contains(&Target::Pc) {
         report.say(
@@ -256,6 +269,61 @@ fn layout_of<'a>(
         );
     }
     found.map(|(n, l)| (n.as_str(), l))
+}
+
+/// `palette`: the project has it, a model of a part or a run that declares a
+/// palette declares the kit's, and some model draws its surfaces. A model
+/// without one is a material of its own (glass, a trim sheet).
+fn palette(
+    kit: &Kit,
+    lib: &Library,
+    targets: &[Target],
+    model_palette: &dyn Fn(&str) -> Option<String>,
+    error: Option<&str>,
+    report: &mut Report,
+) {
+    let Some(want) = kit.palette.as_deref() else {
+        return;
+    };
+    if let Some(e) = error {
+        report.say(Level::Error, "kit", format!("`palette`: {e}"));
+        return;
+    }
+    let parts = kit
+        .parts
+        .iter()
+        .flat_map(|p| p.prefabs.iter().map(move |f| (&p.name, f)));
+    let runs = kit
+        .runs
+        .iter()
+        .flat_map(|r| (r.segments.iter().chain(&r.cap).chain(&r.ends)).map(move |f| (&r.name, f)));
+    let mut said = BTreeSet::new();
+    let mut drawn = false;
+    for (owner, prefab) in parts.chain(runs) {
+        for &target in targets {
+            for (_, model) in models_of(lib, prefab, target) {
+                match model_palette(&model) {
+                    Some(own) if own == want => drawn = true,
+                    Some(own) if said.insert((owner.clone(), model.clone())) => report.say(
+                        Level::Error,
+                        owner,
+                        format!(
+                            "part `{owner}` ({prefab}): {model} is a model of the palette \
+                             `{own}`, and the kit's is `{want}`"
+                        ),
+                    ),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if !drawn {
+        report.say(
+            Level::Warning,
+            "kit",
+            format!("`palette`: no part of the kit draws the surfaces of `{want}`"),
+        );
+    }
 }
 
 /// `texel_density`: each textured submesh of a part gets the kit's pixels per
@@ -1278,5 +1346,50 @@ mod tests {
         assert!(difference(&square(1.0), &square(1.0)).0 < 1e-6);
         let (gap, at) = difference(&square(1.0), &square(1.25));
         assert!((gap - 0.25).abs() < 1e-5 && at[0] >= 1.0, "{gap} {at:?}");
+    }
+
+    #[test]
+    fn a_kits_palette_is_the_one_its_palette_models_declare() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("prefabs")).unwrap();
+        for (prefab, model) in [("town", "town"), ("glass", "glass"), ("farm", "farm")] {
+            std::fs::write(
+                dir.path().join(format!("prefabs/{prefab}.prefab.ron")),
+                format!(
+                    r#"(version: 13, root: (name: "{prefab}", model: Some((path: "models/{model}"))))"#
+                ),
+            )
+            .unwrap();
+        }
+        let lib = Library::load(dir.path());
+        let of = |model: &str| match model {
+            "models/town" => Some("surfaces/town".to_string()),
+            "models/farm" => Some("surfaces/farm".to_string()),
+            _ => None,
+        };
+        let say = |prefabs: &str, error: Option<&str>| {
+            let kit = Kit::from_ron(&format!(
+                r#"(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 4.0,
+                    palette: "surfaces/town",
+                    parts: [(name: "wall", kind: "wall", prefabs: [{prefabs}])])"#
+            ))
+            .unwrap();
+            let mut report = Report::default();
+            palette(&kit, &lib, &Target::ALL, &of, error, &mut report);
+            (report.problems.iter())
+                .map(|p| (p.level, p.message.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(say(r#""prefabs/town", "prefabs/glass""#, None), []);
+        // Once for a model, whatever the platforms.
+        let other = say(r#""prefabs/town", "prefabs/farm""#, None);
+        assert_eq!(other.len(), 1, "{other:?}");
+        assert!(other[0].0 == Level::Error && other[0].1.contains("surfaces/farm"));
+        let unused = say(r#""prefabs/glass""#, None);
+        assert_eq!(unused.len(), 1, "{unused:?}");
+        assert!(unused[0].0 == Level::Warning && unused[0].1.contains("no part"));
+        let missing = say(r#""prefabs/town""#, Some("no such palette"));
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(missing[0].0 == Level::Error && missing[0].1.contains("no such palette"));
     }
 }

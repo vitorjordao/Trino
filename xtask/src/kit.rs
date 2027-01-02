@@ -183,6 +183,15 @@ fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String>
     let manifest = Manifest::load(&path)?;
     let textures = Textures::load(&root.join("assets"), &manifest, Platform::Pc);
     let (layouts, layout_errors) = load_layouts(root);
+    let assets = root.join("assets");
+    let palette_error = kit
+        .palette
+        .as_deref()
+        .and_then(|name| trino_asset_pipeline::palette::load_def(&assets, &manifest, name).err());
+    let model_palette = |path: &str| {
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        manifest.models.get(name)?.palette.clone()
+    };
     let picture = |id: u32| {
         let (name, size) = textures.get(SpriteId(id))?;
         Some((name.to_string(), size))
@@ -196,6 +205,8 @@ fn checked(root: &Path, kit: &Kit, targets: &[Target]) -> Result<Report, String>
             .as_ref()
             .map_or(DEFAULT_TOLERANCE, ArtDecl::tolerance),
         uncut: &|t, id| baked.uncut(t, id),
+        model_palette: &model_palette,
+        palette_error: palette_error.as_deref(),
     };
     Ok(check(kit, &lib, targets, &|t, id| baked.get(t, id), &art))
 }

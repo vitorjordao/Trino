@@ -28,6 +28,13 @@ impl Sway {
         [w.x, w.y, w.z]
     }
 
+    /// [`Self::moved`] for a vertex with a flutter mask.
+    pub fn moved_leaf(&self, root: Vec3, p: [f32; 3], leaf: Option<u8>) -> [f32; 3] {
+        let w = Vec3::new(p[0], p[1], p[2]);
+        let w = w + self.frame.sway_leaf(root, w, self.steps, leaf);
+        [w.x, w.y, w.z]
+    }
+
     /// All that moves a caster, for a shadow map kept from frame to frame.
     pub fn state(&self, out: &mut Vec<u32>) {
         out.extend(self.frame.rows().iter().flatten().map(|v| v.to_bits()));
@@ -66,7 +73,8 @@ impl Sway {
         let mut reach = 0.0f32;
         out.extend((0..mesh.vertex_count).map(|i| {
             let p = mesh.position(i);
-            let d = self.frame.sway(root, matrix.transform_point(p), self.steps);
+            let w = matrix.transform_point(p);
+            let d = self.frame.sway_leaf(root, w, self.steps, mesh.flutter(i));
             let d = back.transform_dir(d);
             reach = reach.max(d.dot(d).sqrt());
             let p = p + d;

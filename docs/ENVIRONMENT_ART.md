@@ -166,7 +166,8 @@ These work today, each with its limits:
   [ADR 0134](adr/0134-static-merging-and-proxies.md)). Merging earns little on the PC.
 - Rooms behind doors that open and shut ([ADR 0133](adr/0133-house-interiors.md)).
 - Plants scattered by rules, moved by the wind ([ADR 0130](adr/0130-foliage.md)). The base N64
-  grows none. A scene has no wind of its own: the game sets it.
+  grows none. The wind is written in the scene and moves them on the PC and the Web. A lawn can
+  also be painted by hand.
 
 **Not there:** terrain. The ground is a mesh made in Blender, and whether the engine gets a terrain
 of its own is still undecided ([ADR 0131](adr/0131-ground-in-blender.md)).

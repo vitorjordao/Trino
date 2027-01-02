@@ -13,7 +13,7 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
 |---|---|---|
 | `scenes/<name>.scene.ron` | — | entity tree + environment |
 | `prefabs/<name>.prefab.ron` | `prefabs/<name>` | reusable linked entity tree |
-| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides, scroll, decal, wrap) |
+| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides, scroll, decal, wrap, order) |
 | `assets/shared/models/proxies/<name>.prim.ron` + manifest | `models/<name>` | fake object (see `add-asset`) |
 
 ## Scene (v3)
@@ -396,6 +396,13 @@ rules in mind:
   it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
+- **A big mesh around the camera is drawn first and painted over** (a sky dome, a far ring,
+  the ground): give its material `order: 1` (-8 to 7, 0 unless set; lower first). The picture
+  is the same, and it is shaded only where nothing covers it. Not for an occluder (a house the
+  camera stands in): drawn late, what it hides is shaded first. Opaque draws: cost only (but
+  for two surfaces at one depth). Translucent ones: it decides who is over whom, before the
+  distance. A whole model's (the entity's `material`, ignored in `materials`), ignored on water;
+  PC and Web only. A decal's own `order` wins over its material's. View › Overdraw shows it.
 - **Portal visibility:** without an exterior cell, a camera outside every cell sees
   everything and nodes outside all cells (`NO_CELL`: walls, sky) always draw. With one, it
   sees what open portals show (below).
@@ -770,6 +777,8 @@ Which plants grow, how many per m² and what they keep off. Validate with
 - `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
   (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
   lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+  No species of the engine's rule files casts. A casting one is drawn plant by plant into the
+  sun map, out of view too, and a swaying one makes the map be drawn again every frame.
 - The same rules and seed give the same plants on every host. A painted density map or a
   changed wall moves only what it touches.
 
@@ -792,6 +801,40 @@ An entity scatters them (scene v18; the editor's Inspector › Add component ›
   `platforms`) in a console game's rules.
 - `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
   `scene check` fails past the ceiling.
+
+**Painting by hand** (ADR 0130 §11): a lawn with `paint: Some("paint/<scene>/<entity>")`
+reads `<that>.plants.ron` beside the scene: `density` rows (two hex digits a cell, in the
+entity's own x and z, `00` bare to `ff` full) and `out` holes (single plants). It survives a
+new seed, rule or wall. Don't hand-write the numbers; use the strokes (world x and z, and
+`--json`):
+
+```
+cargo xtask foliage info <scene> <entity>                            # the lawn and its file
+cargo xtask foliage paint <scene> <entity> --at "0,2; 3,2" --radius 1.5 --value 0   # bare a path
+cargo xtask foliage paint <scene> <entity> --at "0,2" --tool erase   # or --tool smooth
+cargo xtask foliage take <scene> <entity> --at "1.4,2.1"             # the one plant there
+```
+
+`paint` writes the file and the scene's `paint:` line (comments kept).
+
+**Wind** (TSCN v29): `environment: (wind: Some((direction: (1, 0), strength: 0.25,
+gust: 0.6)))`, strength 0..=4, gust 0..=1. Plants move on the PC and the Web; without it they
+stand still. A game on a baked scene:
+
+```rust
+// update: the blobs (render has no platform); then each frame in render
+r.set_wind(time, scene.wind().as_ref());
+let view = trino_core::foliage::FoliageView::new(camera.eye);
+scene.draw_plants(r, &view, visible, |id| self.blob(id));   // after draw_nodes
+// self.blob: what update copied from platform.group_blob(id) (boot's and a loaded group's;
+// platform.blob answers boot's alone, so a grouped scene would show no plant)
+```
+
+Exported code names its plants instead (`pub static PLANTS: PlantList`, only for a scene
+with plants): `trino_core::foliage::draw_plants(r, &view, &PLANTS, visible, |id| self.blob(id))`.
+A lawn painted bare, and a console, leave the list empty, not out.
+The scene stays declared in `[scenes.*]` (`blob = false`): its bake writes the plant blobs.
+The editor's export has no `PLANTS`; use `cargo xtask scene export`.
 
 ## Prefab
 

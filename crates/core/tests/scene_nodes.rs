@@ -432,7 +432,7 @@ fn baked_scene_rejects_bad_blobs() {
     // directory (`chunks.rs` there), v23 the surface sets
     // (`surface_sets.rs` there), v27 the levels of detail made by the bake
     // (`lods.rs`) and v28 the sun's cascades (`export.rs` there).
-    let future = scene::TSCN_CASCADES_VERSION as u8 + 1;
+    let future = scene::TSCN_WIND_VERSION as u8 + 1;
     for v in [1u8, 2, 3, 4, 5, 6, 7, future] {
         let mut other = good.to_vec();
         other[4] = v;

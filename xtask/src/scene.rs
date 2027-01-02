@@ -358,7 +358,7 @@ fn export_code(
     let painted = (made.edits.iter())
         .filter(|(_, e)| matches!(e, products::Edit::Mask { .. }))
         .count();
-    let (code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
+    let (mut code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
     if painted > 0 {
         warnings.push(format!(
             "{painted} painted instance(s) draw unpainted from exported code on {}: only a \
@@ -366,13 +366,20 @@ fn export_code(
             target.key()
         ));
     }
-    // (The PC's and the Web's plants are blobs, which code does not hold.)
-    let areas = made.blobs.iter().filter(|b| b.format == "TFOL").count();
-    if areas > 0 {
-        warnings.push(format!(
-            "{areas} area(s) of plants left out: exported code has none. A game that draws \
-             them loads the scene's bake (TSCN) and its `FOLI` chunk"
-        ));
+    // (The PC's and the Web's plants are blobs: the code names them, and the
+    // scene's bake holds them. A console's are patches among the nodes.)
+    let plants: Vec<&str> = (made.blobs.iter())
+        .filter(|b| b.format == "TFOL")
+        .map(|b| b.name.as_str())
+        .collect();
+    // (A lawn painted bare, or a console, lists none: the constant a game
+    // names stays.)
+    let lawns = resolve_for(&scene, lib, 0.0, Target::Pc)
+        .items
+        .iter()
+        .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()));
+    if lawns {
+        code.push_str(&codegen::plants_rust(&plants, resolved.exterior_cell()));
     }
     Ok((code, warnings))
 }

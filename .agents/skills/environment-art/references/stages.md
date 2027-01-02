@@ -454,14 +454,17 @@ What makes parts one place is what goes over the joins.
    0128). Each painted copy is its own draw.
 
    ```sh
-   cargo xtask paint fill scenes/hill.scene.ron step-1 --channel dirt --value 0.5 --where "y < 1.5"
+   cargo xtask paint fill scenes/hill.scene.ron cottage/cottage/shell --channel dirt --value 0.5 --where "y < 1.5"
    cargo xtask paint info scenes/hill.scene.ron
    ```
 
-   Paint what is written in the scene. On a part inside a prefab, `paint fill` writes an override
-   that `scene check` then refuses (a bug): there, write `auto_masks` on the prefab's part.
+   A part of a prefab is named by its path: instance, prefab root, part. The paint is an override
+   on the instance. A part of a prefab nested inside that one is refused: write `paint:` in the
+   prefab that writes the part.
 4. **Plants at the foot of walls and in corners:** a foliage rules file and a `foliage` on an
    entity (ADR 0130; `scene-authoring`). The engine's plants grow on the PC and the Web only.
+   Paint a lawn's paths bare (`foliage paint`, or the brush), and give the scene a wind
+   (`environment.wind`, PC and Web).
 5. **Cover the seam** between wall and ground: stones, a plank, a tuft as a small model. This
    is what stops a house from looking like a toy on a table.
 6. **Small things with a reason:** the barrel under the gutter, the broom by the door. Three
@@ -548,6 +551,8 @@ scene player doesn't have it. Consoles: `cargo xtask test n64`, and the `n64-per
 **Spend less, in this order:** hide (a cell, a last `lod` level with `path: None`) · repeat one mesh · fewer
 materials per model (or a palette) · a light version for distance (`lods`, `proxy: Auto`) · fewer
 triangles. `static: true` merges, which pays only for many small different pieces (ADR 0134).
+On the PC and the Web, what surrounds the camera and is mostly hidden (sky, far ring, ground)
+takes `order: 1` in its material, so it is shaded only where nothing covers it.
 
 In the engine's folder: where the draws and the overdraw are, and what merging did
 (`--no-products` is the count without it).

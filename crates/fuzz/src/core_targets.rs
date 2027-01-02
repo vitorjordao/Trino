@@ -49,7 +49,8 @@ fn keep<T>(v: T) {
 // ------------------------------------------------------------------ TMDL
 
 /// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`, `SKW4`,
-/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`): parse, read every
+/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`,
+/// `RLFW`): parse, read every
 /// vertex and index, pose each clip, and run one draw through the CPU T&L.
 pub fn tmdl(data: &[u8]) {
     let Ok(mesh) = Mesh::from_tmdl(data) else {
@@ -67,6 +68,7 @@ pub fn tmdl(data: &[u8]) {
         keep(mesh.normal(i));
         keep(mesh.color(i));
         keep(mesh.slot(i));
+        keep(mesh.march_weight(i));
         keep(mesh.surf(i));
         keep(mesh.joint_of_vertex(i));
         keep(mesh.blend_of(i));
@@ -581,6 +583,8 @@ pub fn tscn(data: &[u8]) {
                     s.cascade_split,
                 ));
             }
+            // v29's wind, as a frame reads it.
+            keep(scene.wind().map(|w| w.at_time(1.0)));
             for r in scene.receivers() {
                 keep(r);
             }

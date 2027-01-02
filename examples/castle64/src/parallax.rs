@@ -93,8 +93,47 @@ fn corners(card: usize) -> [(Vec3, Vec2); 4] {
     })
 }
 
+/// The marched card as a baked mesh whose march shares are all none (`RLFW`,
+/// what a `relief_edges` strip takes, issue #368), for a host that can upload
+/// a model: the bytes of [`SHARE_MODEL`]. A console's image has none of it.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const SHARE_MODEL: trino_core::ModelId =
+    trino_core::ModelId::from_path("runtime/selftest-parallax-share");
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn share_model() -> Vec<u8> {
+    let (_, _, out) = axes();
+    let vertices = corners(0).map(|(p, uv)| DynVertex {
+        uv,
+        ..DynVertex::new(p, out, Color::WHITE)
+    });
+    let mesh = DynamicMesh::new(&vertices, &[0, 1, 2, 0, 2, 3]).textured(COLOR);
+    let mut blob = vec![0; mesh.tmdl_len().unwrap_or(0)];
+    // (Four vertices always fit.)
+    let _ = mesh.write_tmdl(&mut blob);
+    blob.extend_from_slice(b"RLFW");
+    blob.extend_from_slice(&4u32.to_le_bytes());
+    blob.extend_from_slice(&[0; 4]);
+    blob
+}
+
 /// One frame of the step, for a caller that reads it back itself.
 pub fn parallax_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    frame(renderer, false)
+}
+
+/// [`parallax_frame`] with the marched card drawn from [`SHARE_MODEL`]: it
+/// is read flat ([`check_share`]).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn share_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    frame(renderer, true)
+}
+
+#[cfg_attr(
+    any(target_os = "none", target_os = "horizon"),
+    allow(unused_variables)
+)]
+fn frame(renderer: &mut dyn Renderer, share: bool) -> Result<(), &'static str> {
     if !renderer.caps().surface_maps {
         return Ok(());
     }
@@ -137,6 +176,12 @@ pub fn parallax_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
             renderer.end_frame();
             return Err("parallax: no id where the caps have them");
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if share && card == 0 {
+            let lit = trino_core::Material::VertexLit;
+            renderer.draw_model_matrix(SHARE_MODEL, &Mat34::IDENTITY, lit, &params);
+            continue;
+        }
         renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
     }
     renderer.end_frame();
@@ -165,6 +210,27 @@ fn inside(uv: Vec2) -> f32 {
 pub fn check_parallax(
     caps: &Caps,
     size: (u32, u32),
+    read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<u32>, &'static str> {
+    check(caps, size, false, read)
+}
+
+/// The pixels of a [`share_frame`]: the card with no march share shows its
+/// flat cells; the count is of probes a whole march would have shown another
+/// cell at.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_share(
+    caps: &Caps,
+    size: (u32, u32),
+    read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<u32>, &'static str> {
+    check(caps, size, true, read)
+}
+
+fn check(
+    caps: &Caps,
+    size: (u32, u32),
+    share: bool,
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<Option<u32>, &'static str> {
     if !caps.surface_maps {
@@ -173,7 +239,8 @@ pub fn check_parallax(
     let screen = Vec2::new(size.0 as f32, size.1 as f32);
     let (right, up, out) = axes();
     let mut moved = 0;
-    for (card, middle) in CARDS.into_iter().enumerate() {
+    let cards = if share { 1 } else { CARDS.len() };
+    for (card, middle) in CARDS.into_iter().enumerate().take(cards) {
         let mut probed = 0;
         // Points of the card's face.
         for i in 0..12 * 12 {
@@ -219,15 +286,16 @@ pub fn check_parallax(
                 dist,
                 SurfaceSetting::Medium,
             );
+            let shown = if share { uv } else { hit.uv };
             // Where the read is near a cell's edge, filtering decides.
-            if inside(hit.uv) < 0.2 {
+            if inside(shown) < 0.2 {
                 continue;
             }
             let cells = |t: Vec2| {
                 let k = |v: f32| (v * CELLS as f32) as i32;
                 (k(t.x), k(t.y))
             };
-            let (x, y) = cells(hit.uv);
+            let (x, y) = cells(shown);
             if !(0..CELLS as i32).contains(&x) || !(0..CELLS as i32).contains(&y) {
                 continue;
             }
@@ -240,12 +308,13 @@ pub fn check_parallax(
                 .max(got.b.abs_diff(b));
             if off > 3 {
                 return Err(match card {
+                    0 if share => "parallax: a mesh with no march share was marched",
                     0 => "parallax: wrong cell where the ray meets the height",
                     _ => "parallax: wrong cell past the fade",
                 });
             }
             probed += 1;
-            if cells(uv) != (x, y) {
+            if cells(uv) != cells(hit.uv) {
                 moved += 1;
             }
         }

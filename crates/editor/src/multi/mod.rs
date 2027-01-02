@@ -662,6 +662,7 @@ fn defaults(e: &Entity) -> [Entity; 2] {
         area: FoliageArea::Box(FOLIAGE_BOX),
         density: 1.0,
         seed: None,
+        paint: None,
     });
     new.vis = e.vis.as_ref().map(|v| match v {
         VisComponent::Cell { .. } => cell(),

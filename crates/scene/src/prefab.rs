@@ -368,7 +368,11 @@ pub struct Override {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal: Option<Swap<crate::art::DecalDef>>,
     /// The part's paint in this instance.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::art::paint_path"
+    )]
     pub paint: Option<String>,
     /// The model's `palette_tint` in this instance, the whole list in place of
     /// the prefab's (issue #367). `model` goes under it, as under `tint`.

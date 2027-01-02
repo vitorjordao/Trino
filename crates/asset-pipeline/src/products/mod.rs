@@ -44,6 +44,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
 pub use decals::{Cut, MOST_TRIS, MOST_TRIS_N64, cut, cut_one};
+pub use foliage::identity as foliage_identity;
 pub use merge::{Limits, limits as merge_limits};
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
@@ -443,6 +444,9 @@ fn side_files(art: &ArtItem) -> Vec<String> {
         files.push(format!("assets/{}.foliage.ron", f.rules));
         if let FoliageArea::Map { file, .. } = &f.area {
             files.push(format!("assets/foliage/{file}"));
+        }
+        if let Some(paint) = &f.paint {
+            files.push(format!("{paint}{}", crate::plant_paint::PLANTS_SUFFIX));
         }
     }
     files

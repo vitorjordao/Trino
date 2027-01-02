@@ -904,6 +904,7 @@ type ManifestKept = ((u64, u64), Option<std::sync::Arc<pipeline::Manifest>>);
 /// any more, or the line has no place in the scene.
 fn named_by(
     scene: &trino_scene::Scene,
+    lib: &trino_scene::Library,
     f: &crate::tools::brush::PaintedFile,
 ) -> Result<(Vec<usize>, Option<trino_scene::Entity>), String> {
     let gone = || format!("`{}` is not in the scene (renamed or deleted?)", f.item);
@@ -912,7 +913,15 @@ fn named_by(
         return Ok((owner, None));
     }
     let mut entity = scene.get(&owner).ok_or_else(gone)?.clone();
-    entity.set_paint(&f.owner_name, &f.item, &f.path)?;
+    match f.kind {
+        crate::tools::brush::PaintKind::Mask => {
+            entity.set_paint(&f.owner_name, &f.item, &f.path, lib)?
+        }
+        crate::tools::brush::PaintKind::Plants => match &mut entity.foliage {
+            Some(foliage) => foliage.paint = Some(f.path.clone()),
+            None => return Err(format!("`{}` has no `foliage`", f.item)),
+        },
+    }
     Ok((owner, Some(entity)))
 }
 
@@ -2195,8 +2204,15 @@ impl App {
         if self.painted_of != Some(content) {
             self.painted_of = Some(content);
             let paints: Vec<PathBuf> = (self.resolved.items.iter())
-                .filter_map(|i| i.art.as_ref()?.paint.as_ref())
-                .map(|p| PathBuf::from(format!("{p}.tpnt")))
+                .filter_map(|i| i.art.as_ref())
+                .flat_map(|art| {
+                    use crate::tools::brush::PaintKind;
+                    let masks = art.paint.as_ref().map(|p| PaintKind::Mask.file(p));
+                    let plants = art.foliage.as_ref().and_then(|f| f.paint.as_ref());
+                    [masks, plants.map(|p| PaintKind::Plants.file(p))]
+                })
+                .flatten()
+                .map(PathBuf::from)
                 .collect();
             for file in paints {
                 self.follow_folder(&file);
@@ -2599,18 +2615,18 @@ impl App {
             f.owner_name = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
             // Someone else (an agent, `paint fill`) may have written the file
             // since the press: what they wrote is not painted over.
-            let file = self.project.root.join(format!("{}.tpnt", f.path));
-            if std::fs::read(file).ok() != f.was {
+            let file = f.kind.file(&f.path);
+            if std::fs::read(self.project.root.join(&file)).ok() != f.was {
                 let why = format!(
-                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                    "{file} changed while you painted: your stroke on `{}` is not written; \
                      paint it again",
-                    f.path, f.item
+                    f.item
                 );
                 self.log.toast(Level::Warn, why);
                 refused = true;
                 continue;
             }
-            let (owner, named) = match named_by(&self.doc.scene, &f) {
+            let (owner, named) = match named_by(&self.doc.scene, &self.lib, &f) {
                 Ok(found) => found,
                 Err(e) => {
                     self.log.toast(Level::Error, e);
@@ -2618,7 +2634,7 @@ impl App {
                     continue;
                 }
             };
-            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+            if let Err(e) = self.write_paint(&file, Some(&f.now)) {
                 let why = format!(
                     "{e}: your stroke on `{}` is not saved. It is kept, and Save tries again",
                     f.item
@@ -2637,9 +2653,9 @@ impl App {
             {
                 *slot = entity;
             }
-            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
+            self.note_paint(&file, f.was.clone(), Some(f.now.clone()));
             written.push(crate::doc::PaintBeside {
-                path: f.path,
+                path: file,
                 was: f.was,
                 now: Some(f.now),
             });
@@ -2666,19 +2682,20 @@ impl App {
         let kept = std::mem::take(&mut doc.unwritten);
         let (mut written, mut left, mut failed) = (Vec::new(), Vec::new(), None);
         for f in kept {
-            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let file = f.kind.file(&f.path);
+            let there = std::fs::read(self.project.root.join(&file)).ok();
             // (Undone, or written by someone else since.)
             if there != f.was {
                 let why = format!(
-                    "{}.tpnt changed since: the stroke on `{}` that wasn't saved is dropped",
-                    f.path, f.item
+                    "{file} changed since: the stroke on `{}` that wasn't saved is dropped",
+                    f.item
                 );
                 self.log.toast(Level::Warn, why);
                 continue;
             }
             // (From the scene with the names given so far: parts of one
             // instance are named on one entity.)
-            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &f) {
+            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &self.lib, &f) {
                 Ok(found) => found,
                 Err(e) => {
                     failed.get_or_insert(format!(
@@ -2689,19 +2706,19 @@ impl App {
                     continue;
                 }
             };
-            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+            if let Err(e) = self.write_paint(&file, Some(&f.now)) {
                 failed.get_or_insert(e);
                 left.push(f);
                 continue;
             }
-            self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
+            self.note_paint_of(path, &file, f.was.clone(), Some(f.now.clone()));
             if let Some(entity) = entity
                 && let Some(slot) = self.open_doc(path)?.scene.get_mut(&owner)
             {
                 *slot = entity;
             }
             written.push(crate::doc::PaintBeside {
-                path: f.path,
+                path: file,
                 was: f.was,
                 now: Some(f.now),
             });
@@ -2725,9 +2742,9 @@ impl App {
     fn turn_paint(&mut self, files: Vec<crate::doc::PaintBeside>) {
         self.scene_view.brush.forget();
         for f in files {
-            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let there = std::fs::read(self.project.root.join(&f.path)).ok();
             if there != f.now {
-                let why = format!("{}.tpnt changed since: it stays", f.path);
+                let why = format!("{} changed since: it stays", f.path);
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2771,9 +2788,9 @@ impl App {
             if saved == ours {
                 continue;
             }
-            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            let there = std::fs::read(self.project.root.join(&path)).ok();
             if there != ours {
-                let why = format!("{path}.tpnt changed since: it stays");
+                let why = format!("{path} changed since: it stays");
                 self.log.toast(Level::Warn, why);
                 continue;
             }
@@ -2794,11 +2811,11 @@ impl App {
 
     /// Write (or take away) a paint file of the editor's own: the products
     /// follow it, and its watcher says nothing of it.
-    fn write_paint(&mut self, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
-        crate::tools::brush::write(&self.project.root, path, bytes)?;
-        let file = format!("{path}.tpnt");
-        self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
-        self.follow_folder(Path::new(&file));
+    fn write_paint(&mut self, file: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        crate::tools::brush::write(&self.project.root, file, bytes)?;
+        self.painted
+            .insert(file.to_string(), bytes.map(<[u8]>::to_vec));
+        self.follow_folder(Path::new(file));
         self.products_rev += 1;
         Ok(())
     }
@@ -4640,7 +4657,19 @@ impl App {
                 }
             }
             Cmd::Export(out) => {
-                let (code, warnings) = trino_scene::codegen::to_rust(&self.doc.flat()?, &self.lib);
+                let flat = self.doc.flat()?;
+                let (code, mut warnings) = trino_scene::codegen::to_rust(&flat, &self.lib);
+                // (Only `scene export` runs the stages that make them.)
+                let resolved = trino_scene::resolve(&flat, &self.lib, 0.0);
+                if resolved
+                    .items
+                    .iter()
+                    .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()))
+                {
+                    warnings.push(
+                        "plants left out: export this scene with `cargo xtask scene export`".into(),
+                    );
+                }
                 for w in warnings {
                     self.log.warn(w);
                 }
@@ -8185,7 +8214,12 @@ impl eframe::App for App {
         };
         // (A console may show what the PC does not.)
         let of_console = !self.game_is_pc && !self.game_behind;
-        let has_anim = moves(&self.index, &self.kept, &self.resolved)
+        // (Plants move in the scene's wind.)
+        let blows = self.doc.scene.environment.wind.is_some()
+            && (self.resolved.items.iter())
+                .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()));
+        let has_anim = blows
+            || moves(&self.index, &self.kept, &self.resolved)
             || (of_console && moves(&self.index_game, &self.kept_game, &self.resolved_game))
             || !self.ripples.is_empty();
         if self.animate && has_anim {

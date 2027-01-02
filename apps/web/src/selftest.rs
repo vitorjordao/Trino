@@ -95,6 +95,9 @@ const SURFACE_MAPS: &str = "surface maps";
 const SURFACE_PALETTE: &str = "surface palette";
 /// And cards read by their height (ADR 0122): a golden too.
 const PARALLAX: &str = "parallax";
+/// Probed here: the same cards, the marched one from a mesh whose
+/// `relief_edges` strip takes all of the march (`RLFW`).
+const PARALLAX_SHARE: &str = "parallax share";
 /// And one debug view (ADR 0119), `density`: its shader reads the bound
 /// texture's size and the screen's derivatives.
 const DENSITY_VIEW: &str = "density view";
@@ -1124,6 +1127,14 @@ impl Run {
                             self.failed = Some(e.into());
                         }
                         reads.push((PARALLAX, Some(host.renderer.start_read_offscreen())));
+                        host.renderer.upload_mesh(
+                            castle64::parallax::SHARE_MODEL,
+                            castle64::parallax::share_model(),
+                        );
+                        if let Err(e) = castle64::parallax::share_frame(&mut host.renderer) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((PARALLAX_SHARE, Some(host.renderer.start_read_offscreen())));
                         let began = host.platform.now_micros();
                         match density_view_frame(&mut host.renderer) {
                             Ok(true) => reads
@@ -1206,6 +1217,7 @@ impl Run {
                             SURFACE_MAPS,
                             SURFACE_PALETTE,
                             PARALLAX,
+                            PARALLAX_SHARE,
                             DENSITY_VIEW,
                         ]
                         .contains(name)
@@ -1246,6 +1258,9 @@ impl Run {
                                 js::trino_frame("parallax", w, h, &px);
                                 castle64::parallax::check_parallax(caps, (w, h), pixel)
                                     .map(|moved| moved.is_some())
+                            } else if *name == PARALLAX_SHARE {
+                                castle64::parallax::check_share(caps, (w, h), pixel)
+                                    .map(|spared| spared.is_some())
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

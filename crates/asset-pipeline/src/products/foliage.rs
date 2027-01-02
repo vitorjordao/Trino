@@ -21,6 +21,7 @@ use trino_scene::{DrawItem, Library, Resolved, Target};
 
 use super::{GenBlob, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, World};
 use crate::model::MeshData;
+use crate::plant_paint::{Holes, Local, PLANTS_SUFFIX, PlantPaint};
 
 /// Side of a lookup cell of the triangles under the plants, metres.
 const BIN: f32 = 1.0;
@@ -37,20 +38,27 @@ struct Asked<'a> {
     identity: String,
 }
 
+/// What the products of the area `items[at]` are named by, `<name>|<which of
+/// that name>`: with [`gen_name`](super::gen_name), the area's own `TFOL`.
+pub fn identity(items: &[DrawItem], at: usize) -> String {
+    let grows = |i: &&DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    let name = &items[at].name;
+    let before = (items[..at].iter())
+        .filter(grows)
+        .filter(|i| i.name == *name);
+    format!("{name}|{}", before.count())
+}
+
 pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
-    let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
     let mut areas = Vec::new();
     for (i, item) in input.resolved.items.iter().enumerate() {
         let Some(def) = item.art.as_ref().and_then(|a| a.foliage.as_ref()) else {
             continue;
         };
-        let nth = seen.entry(&item.name).or_default();
-        let identity = format!("{}|{nth}", item.name);
-        *nth += 1;
         areas.push(Asked {
             item: i,
             def,
-            identity,
+            identity: identity(&input.resolved.items, i),
         });
     }
     if areas.is_empty() {
@@ -340,7 +348,10 @@ fn plant(
     let margin = rules.margin;
     min = Vec3::new(min.x - margin, min.y - reach - margin, min.z - margin);
     max = Vec3::new(max.x + margin, max.y + reach + margin, max.z + margin);
-    let under = Under::new(input, rules, &Aabb { min, max }, rooms);
+    let mut under = Under::new(input, rules, &Aabb { min, max }, rooms);
+    if let Some(path) = &def.paint {
+        under.hand = Some(hand(input, path, &item.matrix)?);
+    }
     let planted = scatter(rules, &area, def.density, def.seed, &under, usize::MAX)?;
     Ok(planted.plants)
 }
@@ -357,6 +368,29 @@ fn density_map(input: &Input<'_, '_>, file: &str) -> Result<DensityMap, String> 
         width,
         height,
         data: rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect(),
+    })
+}
+
+/// What a person painted on an area, and where that is in the world.
+struct Hand {
+    paint: PlantPaint,
+    holes: Holes,
+    local: Local,
+}
+
+fn hand(input: &Input<'_, '_>, path: &str, matrix: &Mat34) -> Result<Hand, String> {
+    let file = format!("{path}{PLANTS_SUFFIX}");
+    let bytes = input
+        .req
+        .meshes
+        .side(&file)
+        .ok_or_else(|| format!("no painted file `{file}`"))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{file}: not UTF-8"))?;
+    let paint = PlantPaint::parse(text).map_err(|e| format!("{file}: {e}"))?;
+    Ok(Hand {
+        holes: Holes::new(&paint),
+        local: Local::new(matrix),
+        paint,
     })
 }
 
@@ -547,6 +581,7 @@ struct Under<'a> {
     /// Colliders with no model that plants keep off.
     off_boxes: Vec<Aabb>,
     rooms: &'a [Aabb],
+    hand: Option<Hand>,
 }
 
 impl<'a> Under<'a> {
@@ -562,6 +597,7 @@ impl<'a> Under<'a> {
             off: Bins::default(),
             off_boxes: Vec::new(),
             rooms,
+            hand: None,
         };
         let touches = |min: Vec3, max: Vec3| {
             min.x <= area.max.x && max.x >= area.min.x && min.z <= area.max.z && max.z >= area.min.z
@@ -660,6 +696,17 @@ impl ScatterWorld for Under<'_> {
                     && p.z >= b.min.z - margin
                     && p.z <= b.max.z + margin
             })
+    }
+
+    fn painted(&self, p: Vec3) -> f32 {
+        self.hand.as_ref().map_or(1.0, |h| {
+            let at = h.local.point(p);
+            if h.holes.takes(at) {
+                0.0
+            } else {
+                h.paint.share(at.x, at.z)
+            }
+        })
     }
 
     fn indoors(&self, p: Vec3) -> bool {

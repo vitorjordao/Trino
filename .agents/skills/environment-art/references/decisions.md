@@ -27,10 +27,11 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 |---|---|---|
 | Normal map, with or without ORM | A wall filling 1080p, 4x MSAA: +0.15 ms, +0.43 ms with linear light | Every near surface |
 | Parallax | A surface over 57 % of a 1080p frame: High +1.2 to 1.5 ms, Medium +0.2 to 0.5, Ultra +1.6 to 1.9 | A near wall seen at a slant. The old street dropped it on the cobbles: 0.55 ms and nothing to see |
-| `relief_edges` | A 1.4 m box: 7,728 triangles at `divisions = 4`, 14,208 at 6. In a trial the old street's corner stones went from 440 to 88,348 at 3. Over 200,000 the bake fails (a whole small house does) | A few hero pieces seen from about 2 m. Never a kit's every wall. At 20 m it is a pixel or two |
+| `relief_edges` | A 1.4 m box: 7,728 triangles at `divisions = 4`, 14,208 at 6. The old street's corner stone goes from 440 to 88,348 at 3; house A's front corners use 2. Over 200,000 the bake fails (a whole small house does) | A few hero pieces seen from about 2 m. Never a kit's every wall. At 20 m it is a pixel or two |
 | Palette | One texture 3.29 ms for a wall filling the frame; a palette 4.02 with one surface on it, 4.73 with three | It saves draws: ten houses with ten tints are one draw, not ten |
 | Cascades | Three maps over one: about the same work walking, 1.5 to 2 times with big movers, and +1.4 to 2.2 ms in the scene pass; up to 4 times the memory | A street or larger, where one map leaks light under the eaves |
-| Foliage | A 60 x 60 m lawn at High, 1080p: 6 to 7 ms | Plant the edges and the corners, not the whole ground |
+| Foliage | A 60 x 60 m lawn at 1080p: about 1.6 ms with 11,205 plants drawn (ADR 0130 §13). Twice the plants and 4x MSAA: 5.7 to 7 ms, over the 3 ms asked | Plant the edges and the corners, not the whole ground |
+| `order: 1` in a material | Nothing to pay. In a trial on the old street's `threshold` camera, 18.5 to 14.2 ms | What surrounds the camera and is mostly hidden (sky, far ring, ground), PC and Web. Not a house the camera stands in |
 | Levels of detail | The old street's camera: 424,332 triangles to 281,394, and more draws (each part takes its own level) | Dense models seen from far too |
 
 Relief edges also have no strip on a console, and the parallax gives way to the strip near the

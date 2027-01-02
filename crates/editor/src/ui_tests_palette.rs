@@ -152,8 +152,7 @@ fn a_surface_palette_edit_is_written_over_the_file_and_undone() {
     wait_for(&mut h, "the picked sprite", |_| {
         file().by_index()[1].color == "sprites/test_stone"
     });
-    // Each bake is waited for: its toast, arriving later, would cover the
-    // drop for the one frame egui takes to size it.
+    // Each bake is waited for, so that no toast of one comes during the drag.
     wait_for(&mut h, "the bake of the pick", |a| {
         a.project.palette_blobs["surfaces/town/color/3"].1 != brick
     });
@@ -164,6 +163,9 @@ fn a_surface_palette_edit_is_written_over_the_file_and_undone() {
     });
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Assets));
     h.state_mut().assets_tab = AssetTab::Sprites;
+    // A toast that goes gives those after it new areas, and the frame in
+    // which egui sizes one loses a drop released in the next.
+    h.state_mut().log.dismiss_toasts();
     crate::layout_audit::settle(&mut h);
     let field = h.get_by_label("Color of surface 0").rect().center();
     drag_tile(&mut h, "test_stone", field, Modifiers::NONE);

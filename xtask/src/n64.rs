@@ -596,11 +596,18 @@ fn env_on(name: &str) -> bool {
     std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty())
 }
 
+/// The ROM is the walk into house A, not castle64 (`TRINO_N64_GAME=old-street`).
+fn walk_rom(p: &Project) -> bool {
+    p.is_engine && std::env::var("TRINO_N64_GAME").is_ok_and(|v| v == "old-street")
+}
+
 /// `TRINO_N64_ENTITY_LAYOUT=1`: the engine's ROM links castle64's `entity
 /// layout` step (report only; ~26 KB of code the base console's self-test
 /// heap can't spare, so measure it with the Expansion Pak).
 /// `TRINO_N64_SCENE_LIGHTS=1`: its `scene lights` step (14 KB, the same).
 /// `TRINO_N64_STORY=1`: its `story` step and that golden (~20 KB, the same).
+/// `TRINO_N64_GAME=old-street`: the walk into house A instead of castle64
+/// (issue #361).
 fn optional_steps(p: &Project) -> Vec<String> {
     let steps = [
         ("TRINO_N64_ENTITY_LAYOUT", "trino-app-n64/entity-layout"),
@@ -611,11 +618,27 @@ fn optional_steps(p: &Project) -> Vec<String> {
     steps
         .into_iter()
         .filter(|(name, _)| p.is_engine && env_on(name))
-        .flat_map(|(_, feature)| ["--features".into(), feature.into()])
+        .map(|(_, feature)| feature)
+        .chain(walk_rom(p).then_some("trino-app-n64/old-street"))
+        .flat_map(|feature| ["--features".into(), feature.into()])
         .collect()
 }
 
+/// A game of the engine's console images (`TRINO_N64_GAME`, `TRINO_3DS_GAME`):
+/// a misspelled one would silently build castle64.
+pub fn check_console_game(var: &str) -> Result<(), String> {
+    match std::env::var(var) {
+        Ok(v) if !["", "castle64", "old-street"].contains(&v.as_str()) => Err(format!(
+            "{var}={v}: the engine's image plays castle64 or old-street"
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn cargo_build(p: &Project) -> Result<(), String> {
+    if p.is_engine {
+        check_console_game("TRINO_N64_GAME")?;
+    }
     println!("[n64] building Rust ({}, build-std)...", p.nightly);
     let target = p.engine.join(TARGET_JSON);
     let status = Command::new("cargo")
@@ -799,7 +822,11 @@ fn pack_rom(p: &Project, test_mode: bool) -> Result<(), String> {
     let syms =
         std::fs::read_to_string(&syms_path).map_err(|e| format!("{}: {e}", syms_path.display()))?;
     println!("[n64] {}", check_hot_symbols(&syms, p.trace)?);
-    println!("[n64] {}", check_hot_block(&syms, p.is_engine)?);
+    // The walk's ROM has no animation graph, so not the whole hot block.
+    println!(
+        "[n64] {}",
+        check_hot_block(&syms, p.is_engine && !walk_rom(p))?
+    );
     println!("[n64] ROM: {}", p.rom().display());
     Ok(())
 }

@@ -16,6 +16,7 @@ castle64 = { workspace = true }
 # Scene-driven demo (collision from scenes + EntityStore), played by the
 # self-test.
 showcase = { workspace = true }
+old-street = { workspace = true, optional = true }
 
 [features]
 # castle64's `entity layout` self-test step (~26 KB of code: the base N64's
@@ -30,3 +31,6 @@ springs-check = ["castle64/springs-check"]
 # base console's self-test can spare, so measure it with the Expansion Pak:
 # `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on`.
 story-check = []
+# The walk into house A (issue #361) instead of castle64:
+# `TRINO_N64_GAME=old-street cargo xtask build n64`.
+old-street = ["dep:old-street"]

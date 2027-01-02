@@ -12,6 +12,9 @@
 //! then keeps rendering until the harness kills the emulator.
 
 #![cfg_attr(target_os = "horizon", no_std)]
+// `--features old-street` boots the walk instead: castle64's self-test is
+// not in that app.
+#![cfg_attr(feature = "old-street", allow(dead_code))]
 #![cfg_attr(target_os = "horizon", no_main)]
 
 #[cfg(not(target_os = "horizon"))]
@@ -41,6 +44,32 @@ mod n3ds {
         let mut platform = N3dsPlatform::new();
         N3dsAssets::load_all(&mut renderer, &mut audio, &mut platform);
 
+        // `TRINO_3DS_GAME=old-street`: the walk into house A
+        // (`examples/old-street`, issue #361), replaying `/replay.trec` when
+        // the app has one.
+        #[cfg(feature = "old-street")]
+        {
+            let mut walk = old_street::OldStreetGame::new(Vec2::new(400.0, 240.0));
+            let mut host = trino_platform_3ds::N3dsHost {
+                renderer,
+                audio,
+                input,
+                platform,
+            };
+            host.run_named(&mut walk, "3ds-old-street");
+        }
+
+        #[cfg(not(feature = "old-street"))]
+        castle64_app(renderer, audio, input, platform);
+    }
+
+    #[cfg(not(feature = "old-street"))]
+    fn castle64_app(
+        mut renderer: N3dsRenderer,
+        mut audio: N3dsAudio,
+        input: N3dsInput,
+        mut platform: N3dsPlatform,
+    ) {
         // Top screen: 400x240.
         let mut game = castle64::Castle64Game::new(Vec2::new(400.0, 240.0));
 

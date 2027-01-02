@@ -1,5 +1,5 @@
 //! Generated masters for the showcase's river (issue #49, ADR 0015), all
-//! built from `showcase::river` (the course the game walks on, so meshes
+//! built from the showcase's `river` module (the course the game walks on, so meshes
 //! and collision agree):
 //!
 //! - `models/showcase/terrain.glb`: the ground carved by the channel (the
@@ -19,7 +19,13 @@
 use std::f32::consts::TAU;
 use std::path::Path;
 
-use showcase::river::{
+/// The showcase's course, by path: depending on the showcase would compile its
+/// scene exports into this binary.
+#[path = "../../examples/showcase/src/river.rs"]
+#[allow(dead_code)]
+mod river;
+
+use river::{
     BANK_RUN, BED_IN, BED_Y, BRIDGE_DECK, BRIDGE_HALF_W, BRIDGE_RISE, BRIDGE_X, BRIDGE_Z0,
     BRIDGE_Z1, COURSE, RIBBON_OVER, SPRING_RUN, WATER_Y,
 };
@@ -1066,13 +1072,13 @@ mod tests {
     #[test]
     fn terrain_matches_the_course_the_game_walks_on() {
         let t = terrain();
-        // Every vertex sits where `showcase::river::terrain_height` says the
+        // Every vertex sits where `river::terrain_height` says the
         // ground is (the corridor's, the spring's and the square's).
         for p in &t.positions {
             if p.x.abs() >= 19.9 || p.z.abs() >= 19.9 {
                 continue; // the square's corners (and the east edge)
             }
-            let h = showcase::river::terrain_height(p.x, p.z);
+            let h = river::terrain_height(p.x, p.z);
             assert!((h - p.y).abs() < 0.06, "{p:?}: mesh {} vs walk {h}", p.y);
         }
         // Every triangle faces up (the ground is seen from above).

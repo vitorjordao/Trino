@@ -15,11 +15,12 @@ trino-scene = { workspace = true }
 trino-scaffold = { workspace = true }
 # `install|update|uninstall`: the managed editor install (shared with the editor).
 trino-install = { workspace = true }
-# The showcase's river course: `gen-assets` builds its meshes from it.
-showcase = { workspace = true }
 # `replay run --platform pc` replays the engine's games headless (#67).
 castle64 = { workspace = true }
 solid-eleven = { workspace = true }
+# Without its drawing, and not the showcase at all: both compile scene exports
+# in, and this binary must build while one is stale, to write it again.
+old-street = { path = "../examples/old-street", default-features = false }
 # `net lobby`: the rooms online players meet in (UDP for the PC, a
 # WebSocket for the Web's WebRTC signalling; issue #67).
 trino-net = { workspace = true }
@@ -63,6 +64,7 @@ platformer = { workspace = true }
 castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
+old-street = { workspace = true }
 trino-platform-pc = { workspace = true }
 trino-runner-pc = { workspace = true, features = ["golden"] }
 gif = { workspace = true }

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use common::*;
 use trino_asset_pipeline::palette;
-use trino_asset_pipeline::products::{MeshSource, SourceMeshes};
+use trino_asset_pipeline::products::{self, MapMeshes, MeshSource, Request, SourceMeshes, Stages};
 use trino_asset_pipeline::record::BakeMode;
 use trino_asset_pipeline::texture::bc::{BcFormat, BlockSprite};
 use trino_asset_pipeline::texture::ktx2;
@@ -18,6 +18,7 @@ use trino_asset_pipeline::{
 };
 use trino_core::palette::{PaletteId, SurfacePalette};
 use trino_core::{Color, Mesh, asset_id};
+use trino_scene::{Library, Scene, Target, resolve_for};
 
 const SIDE: u32 = 16;
 
@@ -295,7 +296,7 @@ fn a_products_source_mesh_keeps_its_surfaces() {
     let root = project(dir.path());
     let manifest = trino_asset_pipeline::Manifest::load(&root.join("manifest.toml")).unwrap();
     let manifest = std::sync::Arc::new(manifest);
-    let pc = SourceMeshes::new(&root, trino_scene::Target::Pc, manifest);
+    let pc = SourceMeshes::new(&root, Target::Pc, manifest);
     for (name, surfaced) in [("wall", true), ("witcher", true), ("plain", false)] {
         let tmdl = pc.tmdl(&format!("models/{name}")).expect("baked");
         assert_eq!(
@@ -303,6 +304,52 @@ fn a_products_source_mesh_keeps_its_surfaces() {
             surfaced,
             "{name}"
         );
+    }
+}
+
+/// Static merging leaves a palette model as it is: a joined mesh would lose
+/// its surfaces. A model without them is merged.
+#[test]
+fn a_palette_model_is_not_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let manifest = trino_asset_pipeline::Manifest::load(&root.join("manifest.toml")).unwrap();
+    let models: std::collections::BTreeMap<_, _> = ["wall", "plain"]
+        .map(|n| (format!("models/{n}"), model(&loaded, n).tmdl.clone()))
+        .into_iter()
+        .collect();
+    let lib = Library::default();
+    for (name, merged) in [("wall", false), ("plain", true)] {
+        let entities: String = (0..4)
+            .map(|i| {
+                format!(
+                    r#"(name: "p{i}", static: true, merge: Always,
+                        transform: (pos: ({i}.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        model: Some((path: "models/{name}"))),"#
+                )
+            })
+            .collect();
+        let text = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
+        let scene = Scene::from_ron(&text).unwrap();
+        let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+        let meshes = MapMeshes {
+            models: &models,
+            project: dir.path(),
+        };
+        let made = products::generate(
+            &resolved,
+            &Request {
+                scene: "s",
+                target: Target::Pc,
+                lib: &lib,
+                manifest: &manifest,
+                meshes: &meshes,
+                stages: Stages(Stages::MERGE.0),
+                cancel: None,
+            },
+        );
+        assert_eq!(!made.models.is_empty(), merged, "{name}: {:?}", made.report);
     }
 }
 

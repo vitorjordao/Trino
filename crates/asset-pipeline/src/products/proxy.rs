@@ -9,6 +9,7 @@
 //! Everything is measured from the entity's origin, so the clusters under it
 //! (merge bakes them about that origin) and the proxy switch on one frame.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use trino_core::math3d::{cos, sin, sqrt};
@@ -18,15 +19,15 @@ use trino_scene::art::ProxyDef;
 use trino_scene::{DrawItem, LodDraw};
 
 use super::merge::{
-    Sources, baked, drawn_subs, farther, limits, merge_kb, origin, range, root_name, surface_of,
-    texture_source, translation,
+    MERGEABLE, Sources, baked, drawn_subs, farther, limits, merge_kb, origin, range, root_name,
+    surface_of, texture_source, translation,
 };
 use super::{
     Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, cull_at, gen_name,
     groups_for, key,
 };
 use crate::ao::{Bvh, V3};
-use crate::model::MeshData;
+use crate::model::{MeshData, lost_section};
 use crate::simplify::{LockMode, SimplifyOptions, simplify};
 
 /// A triangle of the proxy before the faces are chosen.
@@ -142,37 +143,62 @@ fn texture_colors(picture: &Picture, uvs: &[[f32; 2]], indices: &[u32], n: usize
         .collect()
 }
 
+/// The sections of a posed model: a proxy takes the bind pose.
+const SKELETON: [&[u8]; 11] = [
+    b"SKEL", b"ANIM", b"ANMC", b"SKW2", b"SKW4", b"IKCH", b"HLPR", b"SPRG", b"ROOT", b"AEVT",
+    b"JBND",
+];
+
 /// Whether a proxy can show all that `item` draws, and so stand for it.
-fn holds(input: &Input<'_, '_>, item: &DrawItem, sources: &mut Sources) -> bool {
+fn holds(
+    input: &Input<'_, '_>,
+    item: &DrawItem,
+    sources: &mut Sources,
+) -> Result<(), Cow<'static, str>> {
     // (A doorway's stand_in is the game's to draw, not the scene's; what is
     // not static moves, or may.)
     let fixed = item.art.as_ref().is_some_and(|a| a.fixed);
     let liquid = item.params.water.is_some() || item.liquid.is_some();
     let Some((_, model)) = item.model.as_ref() else {
-        return false;
+        return Err("has no model".into());
     };
     // A cutout's holes are its texture's, which a proxy has not; what is
     // culled by hand is not there from afar.
     let culled = (item.lod.iter()).any(|l| matches!(l.draw, LodDraw::Cull) && l.reach <= 0.0);
-    if !fixed || liquid || item.stand_in() || item.alpha_cutoff.is_some() || culled {
-        return false;
+    let why = [
+        (!fixed, "is not static"),
+        (liquid, "is water or a liquid"),
+        (item.stand_in(), "is a doorway's stand_in"),
+        (item.alpha_cutoff.is_some(), "is a cutout"),
+        (culled, "is culled by hand"),
+    ];
+    if let Some((_, why)) = why.iter().find(|(is, _)| *is) {
+        return Err((*why).into());
     }
-    // (Nor would a proxy carry what a merged mesh would lose.)
+    // (Nor would a proxy carry what a merged mesh would lose. A skeleton's
+    // sections are no loss: from afar the model is its bind pose.)
     let levels = item.lod.iter().filter_map(|l| match &l.draw {
         LodDraw::Model(_, name) => Some(name),
         _ => None,
     });
+    let kept: Vec<&[u8]> = MERGEABLE.into_iter().chain(SKELETON).collect();
     for name in levels.chain([model]) {
         sources.load(input.req, name);
-        if sources.get(name).is_some_and(|source| source.extra) {
-            return false;
+        let lost = sources
+            .get(name)
+            .and_then(|s| lost_section(&s.bytes, &kept));
+        if let Some(tag) = lost {
+            let tag = String::from_utf8_lossy(&tag);
+            return Err(format!("has a `{tag}` section a proxy would lose").into());
         }
     }
-    sources.get(model).is_some_and(|source| {
-        drawn_subs(item, &source.data)
-            .iter()
-            .all(|(_, params)| params.blend == Blend::Alpha)
-    })
+    let Some(source) = sources.get(model) else {
+        return Err("has a model that does not bake".into());
+    };
+    let opaque = drawn_subs(item, &source.data)
+        .iter()
+        .all(|(_, params)| params.blend == Blend::Alpha);
+    opaque.then_some(()).ok_or_else(|| "blends".into())
 }
 
 /// Add what a held item shows from afar to the soup.
@@ -625,6 +651,8 @@ pub(super) struct Prepared {
     held: Vec<u32>,
     /// The others under the root that draw.
     kept: u32,
+    /// Why, and how many of each.
+    why_kept: BTreeMap<Cow<'static, str>, u32>,
     said: String,
     /// The node that draws it, its mesh (none: an authored model) and where
     /// it takes over. `None`: the building keeps its pieces.
@@ -666,12 +694,14 @@ pub(super) fn prepare(input: &Input<'_, '_>) -> Vec<Prepared> {
         };
         let mut drawing = 0u32;
         let mut held = Vec::new();
+        let mut why_kept: BTreeMap<Cow<'static, str>, u32> = BTreeMap::new();
         for (i, member) in resolved.items.iter().enumerate() {
             let under = member.art.as_ref().and_then(|a| a.proxy_root) == Some(root);
             if under && member.model.is_some() {
                 drawing += 1;
-                if holds(input, member, &mut sources) {
-                    held.push(i as u32);
+                match holds(input, member, &mut sources) {
+                    Ok(()) => held.push(i as u32),
+                    Err(why) => *why_kept.entry(why).or_default() += 1,
                 }
             }
         }
@@ -680,6 +710,7 @@ pub(super) fn prepare(input: &Input<'_, '_>) -> Vec<Prepared> {
             root,
             held,
             kept,
+            why_kept,
             said: String::new(),
             made: None,
             problem: None,
@@ -786,7 +817,12 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 nodes.push(node);
                 leave_at(input, out, p.root, &p.held, *switch);
                 if p.kept > 0 {
-                    said += &format!("; {} under it stay drawn past it", p.kept);
+                    let why = p.why_kept.iter().map(|(why, n)| format!("{n} {why}"));
+                    said += &format!(
+                        "; {} under it stay drawn past it ({})",
+                        p.kept,
+                        why.collect::<Vec<_>>().join(", ")
+                    );
                 }
             }
         }

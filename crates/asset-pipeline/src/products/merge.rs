@@ -7,6 +7,7 @@
 //! the vertices, and the normals and windings follow the target's own rules
 //! ([`baked`]), so the picture is the same merged or not.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use trino_core::math3d::sqrt;
@@ -179,8 +180,8 @@ fn texture_blends(req: &Request<'_>, id: u32, seen: &mut BTreeMap<u32, bool>) ->
 pub(super) struct Source {
     pub(super) bytes: Vec<u8>,
     pub(super) data: MeshData,
-    /// It has a section a joined mesh would lose ([`MERGEABLE`]).
-    pub(super) extra: bool,
+    /// A section it has that a joined mesh would lose ([`MERGEABLE`]).
+    pub(super) extra: Option<[u8; 4]>,
 }
 
 /// The TMDL sections a joined mesh keeps or can do without: the bounds are
@@ -188,7 +189,7 @@ pub(super) struct Source {
 /// a toon surface is taken. A list of what is allowed, so that a section a
 /// later format adds (palette surfaces, leaf flutter) keeps its model as it is
 /// until merge learns to carry it.
-const MERGEABLE: [&[u8]; 7] = [
+pub(super) const MERGEABLE: [&[u8]; 7] = [
     b"BNDS", b"SUBM", b"TXUV", b"TXID", b"SLOT", b"MRKR", b"TOON",
 ];
 
@@ -200,7 +201,7 @@ impl Sources {
         self.0.entry(name.to_string()).or_insert_with(|| {
             let bytes = req.meshes.tmdl(name)?.into_owned();
             let data = MeshData::from_tmdl(&bytes).ok()?;
-            let extra = lost_section(&bytes, &MERGEABLE).is_some();
+            let extra = lost_section(&bytes, &MERGEABLE);
             Some(Source { bytes, data, extra })
         });
     }
@@ -300,14 +301,19 @@ fn meshes_of(p: &Part) -> isize {
     1 + p.levels.iter().filter(|l| l.mesh.is_some()).count() as isize
 }
 
-/// The calls of what the scene draws besides the items in `merging`.
+/// The calls of what the scene draws besides the items in `merging`: those
+/// items may share, and how many are one item's alone. An item an earlier
+/// stage edits draws its first mesh by itself (a mask, a copy of its own), so
+/// that keeps no shared call alive; its other levels may.
 fn calls_of_others(
     items: &[DrawItem],
     req: &Request<'_>,
     sources: &mut Sources,
     merging: &BTreeSet<u32>,
-) -> BTreeSet<Call> {
+    edits: &[(u32, Edit)],
+) -> (BTreeSet<Call>, u32) {
     let mut out = BTreeSet::new();
+    let mut alone = 0u32;
     for (i, item) in items.iter().enumerate() {
         let Some((_, model)) = &item.model else {
             continue;
@@ -315,11 +321,27 @@ fn calls_of_others(
         if item.stand_in() || merging.contains(&(i as u32)) {
             continue;
         }
-        let levels = item.lod.iter().filter_map(|l| match &l.draw {
+        // (The levels a copy of its own draws, if it has one: a level no
+        // source knows is a generated copy, which nothing shares.)
+        let mut lod = &item.lod;
+        let mut own = false;
+        for (_, edit) in edits.iter().filter(|(e, _)| *e == i as u32) {
+            match edit {
+                Edit::Model { lod: copied, .. } => (lod, own) = (copied, true),
+                Edit::Mask { .. } => own = true,
+                _ => {}
+            }
+        }
+        if own {
+            sources.load(req, model);
+            let draws = sources.get(model).map(|s| drawn_subs(item, &s.data).len());
+            alone += draws.unwrap_or(1) as u32;
+        }
+        let levels = lod.iter().filter_map(|l| match &l.draw {
             LodDraw::Model(_, name) => Some(name),
             _ => None,
         });
-        for name in std::iter::once(model).chain(levels) {
+        for name in (!own).then_some(model).into_iter().chain(levels) {
             sources.load(req, name);
             let Some(source) = sources.get(name) else {
                 continue;
@@ -330,7 +352,7 @@ fn calls_of_others(
             }
         }
     }
-    out
+    (out, alone)
 }
 
 /// Whether `lamp` reaches the sphere around the box `lo`..`hi`.
@@ -561,6 +583,12 @@ pub(super) fn drawn_subs(item: &DrawItem, data: &MeshData) -> Vec<(Option<usize>
     }
 }
 
+/// Why a mesh with the section `tag` stays as it is.
+fn lost(has: &str, tag: [u8; 4]) -> Cow<'static, str> {
+    let tag = String::from_utf8_lossy(&tag);
+    format!("{has} mesh data a merged mesh would lose (a `{tag}` section)").into()
+}
+
 /// The parts of a static item, or why it stays as it is.
 fn parts_of(
     item: &DrawItem,
@@ -569,10 +597,10 @@ fn parts_of(
     sources: &mut Sources,
     textures: &mut BTreeMap<u32, bool>,
     lamps: &[Lamp],
-) -> Result<Vec<Part>, &'static str> {
+) -> Result<Vec<Part>, Cow<'static, str>> {
     let art = item.art.as_ref().ok_or("is not static")?;
     let Some((_, model)) = &item.model else {
-        return Err("has no model");
+        return Err("has no model".into());
     };
     let moving =
         item.params.anim.is_some() || item.anim_graph.is_some() || item.character.is_some();
@@ -598,7 +626,7 @@ fn parts_of(
         ),
     ];
     if let Some((_, why)) = why.iter().find(|(is, _)| *is) {
-        return Err(why);
+        return Err((*why).into());
     }
     // (The PC bake adds a graded twin of such a model for its console
     // looks; a joined mesh would have none.)
@@ -606,47 +634,47 @@ fn parts_of(
         .strip_prefix("models/")
         .and_then(|name| req.manifest.models.get(name));
     if req.target == Target::Pc && graded.is_some_and(|d| d.grading.is_some()) {
-        return Err("is graded for the consoles, whose looks on the PC draw it apart");
+        return Err("is graded for the consoles, whose looks on the PC draw it apart".into());
     }
     sources.load(req, model);
     let Some(source) = sources.get(model) else {
-        return Err("has a model that does not bake");
+        return Err("has a model that does not bake".into());
     };
     if Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.joint_count() > 0) {
-        return Err("has a skeleton");
+        return Err("has a skeleton".into());
     }
-    if source.extra {
-        return Err("has mesh data a merged mesh would lose");
+    if let Some(tag) = source.extra {
+        return Err(lost("has", tag));
     }
     // (A caster casts its whole model, whatever submesh it draws.)
     let one_of_many =
         item.surfaces.is_empty() && item.params.submesh != 0 && source.data.submeshes.len() >= 2;
     if one_of_many && item.params.shadow != ShadowCast::None {
-        return Err("casts the shadow of submeshes it does not draw");
+        return Err("casts the shadow of submeshes it does not draw".into());
     }
     // (A kit's sockets say where two parts meet while a scene is authored; any
     // other marker a game asks for by the node's model.)
     let asked = |m: Mesh| m.markers().any(|k| !k.name.starts_with(SOCKET));
     if Mesh::from_tmdl(&source.bytes).is_ok_and(asked) {
-        return Err("has markers, which a game asks for by the node's model");
+        return Err("has markers, which a game asks for by the node's model".into());
     }
     let drawn = drawn_subs(item, &source.data);
     if drawn.is_empty() {
-        return Err("draws no submesh");
+        return Err("draws no submesh".into());
     }
     // The levels past the first: which model, what kind.
     let mut levels: Vec<PastFirst> = Vec::new();
     for l in &item.lod {
         let draw = match &l.draw {
             LodDraw::Cull => None,
-            LodDraw::Impostor(..) => return Err("has an impostor level"),
+            LodDraw::Impostor(..) => return Err("has an impostor level".into()),
             LodDraw::Model(id, name) => Some((name.clone(), item.is_own(*id))),
         };
         if let Some((_, own)) = &draw
             && !item.surfaces.is_empty()
             && !*own
         {
-            return Err("has materials per submesh and a level of another model");
+            return Err("has materials per submesh and a level of another model".into());
         }
         levels.push((l.reach > 0.0, l.distance, l.reach, draw));
     }
@@ -656,17 +684,17 @@ fn parts_of(
     for (sub, params) in drawn {
         let mut params = params;
         if params.blend != Blend::Alpha || params.flags.blend() {
-            return Err("blends");
+            return Err("blends".into());
         }
         if params.flags.decal() {
-            return Err("is a decal");
+            return Err("is a decal".into());
         }
         if params.layers != LayersId::NONE {
-            return Err("has texture layers");
+            return Err("has texture layers".into());
         }
         let source = sources.get(model).ok_or("has a model that does not bake")?;
         if params.tint.a < 255 || !opaque(&source.data, sub) {
-            return Err("is translucent");
+            return Err("is translucent".into());
         }
         // A mesh without texture coordinates ignores its maps.
         let maps = surface_of(item, sub).filter(|_| !source.data.uvs.is_empty());
@@ -684,7 +712,7 @@ fn parts_of(
         if let Some(t) = texture
             && texture_blends(req, t, textures)
         {
-            return Err("samples a texture that blends");
+            return Err("samples a texture that blends".into());
         }
         // A caster that may not join another still moves to its proxy's pivot,
         // alone, to leave on the proxy's frame.
@@ -696,18 +724,18 @@ fn parts_of(
         if let Some(why) = caster
             && (art.proxy_root.is_none() || drawn_parts > 1)
         {
-            return Err(why);
+            return Err((*why).into());
         }
         let Some((lo, hi, vertices)) = extent(&source.data, sub, &item.matrix) else {
-            return Err("draws no triangles");
+            return Err("draws no triangles".into());
         };
         let half = (hi - lo) * 0.5;
         let size = sqrt(half.dot(half));
         if size > limit.radius || vertices > limit.vertices {
-            return Err("is too big to merge");
+            return Err("is too big to merge".into());
         }
         if size > limit.piece && art.merge != MergeDef::Always {
-            return Err("is too big to gain: its draw costs less than its overdraw would");
+            return Err("is too big to gain: its draw costs less than its overdraw would".into());
         }
         let draw_texture = params.texture;
         let mut most = vertices;
@@ -718,10 +746,10 @@ fn parts_of(
                 Some((name, own)) => {
                     sources.load(req, name);
                     let Some(level) = sources.get(name) else {
-                        return Err("has a level that does not bake");
+                        return Err("has a level that does not bake".into());
                     };
-                    if level.extra {
-                        return Err("has a level with mesh data a merged mesh would lose");
+                    if let Some(tag) = level.extra {
+                        return Err(lost("has a level with", tag));
                     }
                     // A level of the bake keeps the model's submeshes; a level
                     // of another model draws whole, with the entity's params.
@@ -733,19 +761,19 @@ fn parts_of(
                         None
                     };
                     if !*own && sub.is_some() && lsub.is_none() {
-                        return Err("has a level with other submeshes");
+                        return Err("has a level with other submeshes".into());
                     }
                     if surface.is_some() && level.data.uvs.is_empty() {
-                        return Err("has a level without texture coordinates");
+                        return Err("has a level without texture coordinates".into());
                     }
                     if !opaque(&level.data, lsub) {
-                        return Err("has a translucent level");
+                        return Err("has a translucent level".into());
                     }
                     let t = effective_texture(&level.data, lsub, draw_texture);
                     if let Some(t) = t
                         && texture_blends(req, t, textures)
                     {
-                        return Err("samples a texture that blends");
+                        return Err("samples a texture that blends".into());
                     }
                     most = most.max(extent(&level.data, lsub, &item.matrix).map_or(0, |e| e.2));
                     (Some((name.clone(), lsub)), t)
@@ -760,7 +788,7 @@ fn parts_of(
             });
         }
         if most > limit.vertices {
-            return Err("is too big to merge");
+            return Err("is too big to merge".into());
         }
         // The N64 draws a long edge in a textured or fogged draw on the CPU,
         // split, and the whole draw with it. The bake knows neither the fog
@@ -775,7 +803,9 @@ fn parts_of(
                 })
             });
             if long {
-                return Err("has an edge long enough to be split, which takes a draw off the RSP");
+                return Err(
+                    "has an edge long enough to be split, which takes a draw off the RSP".into(),
+                );
             }
         }
         // Likewise a local light: what it reaches is the CPU's, on the N64's
@@ -1451,7 +1481,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         false => 0,
     };
     let mut parts: Vec<Part> = Vec::new();
-    let mut alone: BTreeMap<&'static str, u32> = BTreeMap::new();
+    let mut alone: BTreeMap<Cow<'static, str>, u32> = BTreeMap::new();
     let mut candidates = 0u32;
     // Draws the candidates make as they are.
     let mut before = 0u32;
@@ -1467,7 +1497,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         // itself: merging would lose it.
         if edited.contains(&(i as u32)) {
             *alone
-                .entry("has a burned decal or a painted mask of its own")
+                .entry("has a burned decal or a painted mask of its own".into())
                 .or_default() += 1;
             before += 1;
             continue;
@@ -1505,7 +1535,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             .collect();
         if !out_of.is_empty() {
             *alone
-                .entry("is one of many copies of a mesh, which instance as they are")
+                .entry("is one of many copies of a mesh, which instance as they are".into())
                 .or_default() += out_of.len() as u32;
             repeated = parts.iter().filter(|p| out_of.contains(&p.item)).count() as u32
                 - out_of.len() as u32;
@@ -1514,11 +1544,11 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     }
     // What the PC and the Web draw whatever merges.
     let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
-    let elsewhere = match console {
-        true => BTreeSet::new(),
+    let (elsewhere, by_itself) = match console {
+        true => (BTreeSet::new(), 0),
         false => {
             let merging = parts.iter().map(|p| p.item).collect();
-            calls_of_others(&resolved.items, req, &mut sources, &merging)
+            calls_of_others(&resolved.items, req, &mut sources, &merging, &out.edits)
         }
     };
     let limit = limits(req.target);
@@ -1641,7 +1671,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         let calls = |left: &dyn Fn(&Part) -> bool| {
             let mut all: BTreeSet<Call> = elsewhere.clone();
             all.extend(parts.iter().filter(|p| left(p)).flat_map(calls_of));
-            all.len() as u32
+            all.len() as u32 + by_itself
         };
         let before = calls(&|_| true);
         let added = (out.models.len() - models_before) as u32;

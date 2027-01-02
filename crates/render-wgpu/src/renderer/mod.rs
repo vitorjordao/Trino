@@ -2506,24 +2506,11 @@ fn batch_keys(
     alpha_texture: impl Fn(u32) -> bool,
     under: impl Fn(u16) -> bool,
 ) -> Vec<(u64, u64)> {
-    let of = |i: usize| {
-        let t = tex.get(i).copied().flatten();
-        let s = surf.get(i).copied().flatten();
-        (t, s, mix.get(i).copied().unwrap_or(Mix::PLAIN))
-    };
-    let sorted = |tri: &ScreenTri, t, s: Option<SurfTri>, mix: Mix| {
-        // (A cut draw's texture alpha is a cut, no opacity. Additive
-        // triangles sort among the blended ones: adding commutes, blending
-        // over them doesn't. So do the multiplying ones.)
-        !s.is_some_and(|s| s.water)
-            && mix.cut.is_none()
-            && (mix.add || mix.multiply || mix.blend || blends(tri, t, &alpha_texture))
-    };
     let mut keys: Vec<(u64, u64)> = tris
         .iter()
         .enumerate()
         .map(|(i, tri)| {
-            let (t, s, mix) = of(i);
+            let t = tex.get(i).copied().flatten();
             let group = match t {
                 Some(t) => (((t.id as u64) << 2) | t.wrap as u64) + 1,
                 None => 0,
@@ -2531,12 +2518,20 @@ fn batch_keys(
             // Per-pixel lit triangles group apart too (another pipeline):
             // interleaved with plain ones in depth order they cut the batch
             // into a draw call per switch.
+            let s = surf.get(i).copied().flatten();
             let lit = s.is_some() as u64;
             let painter = trino_core::render3d::painter_key(tri.depth, i);
+            let mix = mix.get(i).copied().unwrap_or(Mix::PLAIN);
             let kind = group << 2 | lit << 1 | mix.cut.is_some() as u64;
             if s.is_some_and(|s| s.water) {
                 (1 << 63 | kind, painter)
-            } else if sorted(tri, t, s, mix) {
+            } else if mix.cut.is_some() {
+                // (Its texture's alpha is a cut, no opacity.)
+                (kind, painter)
+            } else if mix.add || mix.multiply || mix.blend || blends(tri, t, &alpha_texture) {
+                // Additive triangles (`Blend::Add`) sort among the blended
+                // ones: adding commutes, blending over them doesn't. So do
+                // the multiplying ones.
                 let within = match t.filter(|t| under(t.layers)) {
                     Some(t) => (t.layers as u64) << 32 | t.id as u64,
                     None => BY_DEPTH,

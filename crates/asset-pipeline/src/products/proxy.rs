@@ -150,7 +150,10 @@ fn holds(input: &Input<'_, '_>, item: &DrawItem, sources: &mut Sources) -> bool 
     let Some((_, model)) = item.model.as_ref() else {
         return false;
     };
-    if !fixed || liquid || item.stand_in() {
+    // A cutout's holes are its texture's, which a proxy has not; what is
+    // culled by hand is not there from afar.
+    let culled = (item.lod.iter()).any(|l| matches!(l.draw, LodDraw::Cull) && l.reach <= 0.0);
+    if !fixed || liquid || item.stand_in() || item.alpha_cutoff.is_some() || culled {
         return false;
     }
     sources.load(input.req, model);
@@ -468,7 +471,18 @@ fn generate_one(
         if made.mesh.positions.len() <= most {
             break made;
         }
-        if error >= 16.0 {
+        // (A distance placed by hand does not move with the error, so what a
+        // coarser mesh drops would be seen to go.)
+        if let Some(d) = wanted {
+            return Ok(Err(format!(
+                "proxy {name}: {} vertices at {error:.2} m of error, past the {most} one mesh holds: \
+                 coarser would drop what can be seen from {d:.1} m, so the building keeps its pieces \
+                 (`proxy: Auto` or a farther `At` takes over where it can't be seen)",
+                made.mesh.positions.len()
+            )));
+        }
+        // (An error that is no number must end the loop too.)
+        if error.is_nan() || error >= 16.0 {
             return Ok(Err(format!(
                 "proxy {name}: {} vertices at {error:.1} m of error, past the {most} one mesh holds, so the building keeps its pieces",
                 made.mesh.positions.len()
@@ -639,6 +653,14 @@ pub(super) fn prepare(input: &Input<'_, '_>) -> Vec<Prepared> {
             made: None,
             problem: None,
         };
+        if let ProxyDef::At(d) | ProxyDef::Model(_, d) = proxy
+            && !d.is_finite()
+        {
+            let message = format!("{}: `proxy` distance {d} is not a number", item.name);
+            prepared.problem = Some(problem(message));
+            out.push(prepared);
+            continue;
+        }
         if let ProxyDef::Model(path, distance) = proxy {
             if input.req.meshes.tmdl(path).is_none() {
                 let message = format!("{}: `proxy` names no model `{path}`", item.name);
@@ -681,7 +703,7 @@ pub(super) fn prepare(input: &Input<'_, '_>) -> Vec<Prepared> {
         ) {
             Ok(Ok((model, node, switch, said))) => {
                 let bytes = model.tmdl.len() as u64;
-                if used + bytes > budget * 1024 {
+                if used + bytes > budget.saturating_mul(1024) {
                     prepared.said = format!(
                         "proxy {}: {:.1} KB is over the {budget} KB merge budget, so the building keeps its pieces",
                         item.name,

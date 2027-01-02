@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use trino_asset_pipeline::memory;
 use trino_asset_pipeline::model::{MeshData, SubmeshData};
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
-use trino_asset_pipeline::{Manifest, Platform};
+use trino_asset_pipeline::{BakeMode, Manifest, Platform};
 use trino_core::BakedScene;
 use trino_core::HwTier;
 use trino_core::scene::{lod_start, lod_view};
@@ -329,9 +329,19 @@ fn the_decision_follows_the_platform() {
 /// A house on a ground: a roof, four walls, a cellar under the ground, a
 /// table inside its room and a door that moves.
 fn house(proxy: &str) -> Scene {
+    house_with(proxy, "")
+}
+
+/// The house, its table and stool with `small`.
+fn house_with(proxy: &str, small: &str) -> Scene {
     let part = |name: &str, model: &str, at: &str, extra: &str| {
         format!(
             r#"(name: "{name}", transform: (pos: {at}, {extra}), model: Some((path: "models/{model}"))),"#
+        )
+    };
+    let light = |name: &str, model: &str, at: &str| {
+        format!(
+            r#"(name: "{name}", transform: (pos: {at}, rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/{model}")), {small}),"#
         )
     };
     let parts = [
@@ -371,19 +381,9 @@ fn house(proxy: &str) -> Scene {
             "(0.0, -1.0, 0.0)",
             "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
         ),
-        part(
-            "table",
-            "a",
-            "(0.0, 1.0, 0.0)",
-            "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
-        ),
-        // (Small pieces of two meshes: the PC merges these.)
-        part(
-            "stool",
-            "b",
-            "(0.9, 0.9, 0.0)",
-            "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
-        ),
+        light("table", "a", "(0.0, 1.0, 0.0)"),
+        // (Small pieces of two meshes.)
+        light("stool", "b", "(0.9, 0.9, 0.0)"),
     ]
     .concat();
     let ground = part(
@@ -406,7 +406,8 @@ fn house(proxy: &str) -> Scene {
 
 #[test]
 fn a_proxy_replaces_a_building_without_a_jump() {
-    let scene = house("At(30.0)");
+    // (The walls draw these meshes on, so the PC would not merge the two.)
+    let scene = house_with("At(30.0)", "merge: Always");
     let models = models();
     for target in Target::EVERY {
         let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
@@ -599,7 +600,7 @@ fn a_proxy_leaves_no_hole_on_a_small_picture() {
     // (A level placed by hand is the model's.)
     let far = |name: &str, model: &str, pos: [f32; 3]| {
         let rest = format!(
-            r#"model: Some((path: "models/{model}", lod: [(distance: 12.0, path: Some("models/a"))]))"#
+            r#"merge: Always, model: Some((path: "models/{model}", lod: [(distance: 12.0, path: Some("models/a"))]))"#
         );
         entity(name, pos, [0.0; 3], [1.0; 3], &rest)
     };
@@ -824,8 +825,8 @@ fn a_tall_house_casts_a_blob_as_wide_as_it_stands() {
 fn two_houses_may_share_a_name() {
     let house = |x: f32| {
         let parts = [
-            upright("w0", "a", [-1.0, 1.0, 0.0], ""),
-            upright("w1", "b", [1.0, 1.0, 0.0], ""),
+            upright("w0", "a", [-1.0, 1.0, 0.0], "merge: Always"),
+            upright("w1", "b", [1.0, 1.0, 0.0], "merge: Always"),
         ]
         .concat();
         let rest = format!("static: true, proxy: At(30.0), children: [{parts}]");
@@ -982,7 +983,12 @@ fn a_merged_piece_before_a_door_leaves_the_door_on_its_node() {
             vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
         (name: "hall", transform: (pos: (0.0, 1.5, -6.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             vis: Some(Cell(size: (4.0, 3.0, 4.0)))),"#;
-    let pieces = [piece("p0", "a", 1.0, ""), piece("p1", "b", 2.1, "")].concat();
+    // (The door draws these meshes on, so the PC would not merge them.)
+    let pieces = [
+        piece("p0", "a", 1.0, "merge: Always"),
+        piece("p1", "b", 2.1, "merge: Always"),
+    ]
+    .concat();
     let apart = scene(&format!("{pieces}{rooms}{door}"));
     let proxied = scene(&format!(
         r#"{rooms}
@@ -1321,4 +1327,250 @@ fn the_memory_report_counts_the_generated_meshes() {
         .map(|a| a.bytes)
         .sum();
     assert!(merged > 0, "{:?}", plan.assets);
+}
+
+#[test]
+fn the_pc_merges_only_where_the_calls_go_down() {
+    // Slabs of different sizes: different meshes.
+    let models: BTreeMap<String, Vec<u8>> = (["a", "b", "c", "d"].iter().zip(2..))
+        .map(|(name, n)| (format!("models/{name}"), slab(n)))
+        .collect();
+    // `squares` squares of the ground, one of each of `names` in each.
+    let row = |names: &[&str], squares: usize, rest: &str| {
+        let mut text = String::new();
+        for q in 0..squares {
+            for (i, name) in names.iter().enumerate() {
+                let x = q as f32 * 16.0 + i as f32 * 1.1 + 1.0;
+                text += &piece(&format!("{name}{q}"), name, x, "");
+            }
+        }
+        text += rest;
+        resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc)
+    };
+    let report = |r: &Resolved| {
+        let made = run(r, Target::Pc, &models, &repo());
+        let stage = made.report.stages[0].clone();
+        (made.models.len(), stage.decisions.join("\n"))
+    };
+
+    // Four meshes in one square: one call where there were four.
+    let (made, said) = report(&row(&["a", "b", "c", "d"], 1, ""));
+    assert_eq!(made, 1, "{said}");
+    assert!(said.contains("calls 4 into 1"), "{said}");
+
+    // Four meshes in each of five squares: five meshes where four calls were.
+    let (made, said) = report(&row(&["a", "b", "c", "d"], 5, ""));
+    assert_eq!(made, 0, "{said}");
+    assert!(said.contains("would not lower the scene's calls"), "{said}");
+    assert!(said.contains("calls 4 into 4"), "{said}");
+
+    // Drawn elsewhere by what is not static: nothing leaves, so no call goes.
+    let others: String = (["a", "b"].iter())
+        .map(|m| piece(&format!("far-{m}"), m, 90.0, "").replace("static: true,", "static: false,"))
+        .collect();
+    let (made, said) = report(&row(&["a", "b"], 1, &others));
+    assert_eq!(made, 0, "{said}");
+    // One of them drawn elsewhere: three calls into two.
+    let one = piece("far-a", "a", 90.0, "").replace("static: true,", "static: false,");
+    let (made, said) = report(&row(&["a", "b", "c"], 1, &one));
+    assert_eq!(made, 1, "{said}");
+    assert!(said.contains("calls 3 into 2"), "{said}");
+
+    // A level of detail is a mesh of its own, before the merge and after.
+    let far = |name: &str, x: f32| {
+        piece(name, name, x, "").replace(
+            &format!(r#"path: "models/{name}""#),
+            &format!(r#"path: "models/{name}", lod: [(distance: 12.0, path: Some("models/c"))]"#),
+        )
+    };
+    let two = format!("{}{}", far("a", 1.0), far("b", 2.1));
+    let (made, said) = report(&row(&[], 0, &two));
+    assert_eq!(made, 2, "{said}");
+    assert!(said.contains("calls 3 into 2"), "{said}");
+    // With the level drawn elsewhere, two calls would become two.
+    let other = piece("far-c", "c", 90.0, "").replace("static: true,", "static: false,");
+    let (made, said) = report(&row(&[], 0, &format!("{two}{other}")));
+    assert_eq!(made, 0, "{said}");
+}
+
+#[test]
+fn the_3ds_keeps_what_a_light_reaches_apart() {
+    let lamp = r#"(name: "lamp", transform: (pos: (1.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+        light: Some((color: (255, 200, 150), intensity: 1.0, radius: 2.0))),"#;
+    // Two under the lamp and two out of its reach.
+    let text: String = [0.6, 1.8, 5.0, 6.2]
+        .iter()
+        .enumerate()
+        .map(|(i, &x)| piece(&format!("p{i}"), ["a", "b"][i % 2], x, ""))
+        .collect();
+    let draws = |text: &str| {
+        let resolved = resolve_for(&scene(text), &Library::default(), 0.0, Target::N3ds);
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        let made = run(&resolved, Target::N3ds, &models(), &repo());
+        made.report.stages[0].draws_after
+    };
+    let unlit = draws(&text);
+    let lit = draws(&format!("{text}{lamp}"));
+    assert!(lit > unlit, "{lit} lit, {unlit} without the lamp");
+}
+
+#[test]
+fn a_proxy_placed_by_hand_drops_nothing_to_fit() {
+    let models = BTreeMap::from([("models/w".to_string(), wavy(96))]);
+    let roof = entity(
+        "roof",
+        [0.0, 2.0, 0.0],
+        [0.0; 3],
+        [4.0, 1.0, 4.0],
+        r#"model: Some((path: "models/w"))"#,
+    );
+    let generate = |fields: &str| {
+        let scene = a_house(0.0, fields, &roof);
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+        run(&resolved, Target::N64, &models, &repo())
+    };
+    // At one metre the N64's mesh can't hold it: the house keeps its pieces.
+    let made = generate("proxy: At(1.0)");
+    assert!(
+        made.models.iter().all(|m| m.kind != Kind::Proxy),
+        "{:?}",
+        made.report
+    );
+    let said = format!("{:?}", made.report);
+    assert!(said.contains("coarser would drop"), "{said}");
+    // `Auto` moves out with its error.
+    let made = generate("proxy: Auto");
+    assert!(
+        made.models.iter().any(|m| m.kind == Kind::Proxy),
+        "{:?}",
+        made.report
+    );
+
+    // A distance that is no number is an error, and ends.
+    let scene = a_house(0.0, "proxy: At(NaN)", &roof);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let manifest = Manifest::load(&repo().join("assets/manifest.toml")).unwrap();
+    let project = repo();
+    let meshes = MapMeshes {
+        models: &models,
+        project: &project,
+    };
+    let lib = Library::default();
+    let made = products::generate(
+        &resolved,
+        &Request {
+            scene: "s",
+            target: Target::N64,
+            lib: &lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages(Stages::MERGE.0 | Stages::PROXIES.0),
+            cancel: None,
+        },
+    );
+    let said = format!("{:?}", made.problems);
+    assert!(said.contains("is not a number"), "{said}");
+}
+
+#[test]
+fn a_proxy_leaves_what_is_cut_out_or_culled_by_hand() {
+    let walls: String = (0..2)
+        .map(|i| {
+            entity(
+                &format!("wall{i}"),
+                [i as f32 * 2.0, 1.0, 0.0],
+                [0.0; 3],
+                [2.0, 2.0, 0.5],
+                r#"model: Some((path: "models/a"))"#,
+            )
+        })
+        .collect();
+    let pot = entity(
+        "pot",
+        [0.0, 1.0, 1.0],
+        [0.0; 3],
+        [0.3, 0.3, 0.3],
+        r#"model: Some((path: "models/b", lod: [(distance: 10.0)]))"#,
+    );
+    let scene = a_house(0.0, "proxy: At(30.0)", &format!("{walls}{pot}"));
+    let mut resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+    let said = |r: &Resolved| format!("{:?}", run(r, Target::Pc, &models(), &repo()).report);
+    let first = said(&resolved);
+    assert!(first.contains("2 entities"), "{first}");
+    assert!(first.contains("1 under it stay drawn past it"), "{first}");
+    // A material's cutout: its holes would be filled.
+    let wall = resolved
+        .items
+        .iter_mut()
+        .find(|i| i.name.ends_with("wall1"));
+    wall.expect("the wall").alpha_cutoff = Some(128);
+    let cut = said(&resolved);
+    assert!(cut.contains("2 under it stay drawn past it"), "{cut}");
+}
+
+#[test]
+fn the_pc_bake_sees_its_budget_and_grading_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |file: &str, bytes: &[u8]| {
+        let at = dir.path().join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, bytes).unwrap();
+    };
+    let prim = std::fs::read(repo().join("assets/shared/models/proxies/crate.prim.ron"));
+    let prim = prim.unwrap();
+    put("assets/shared/a.prim.ron", &prim);
+    put("assets/shared/b.prim.ron", &prim);
+    let mut cube = "LUT_3D_SIZE 2\n".to_string();
+    for i in 0..8 {
+        cube += &format!("{} {} {}\n", i & 1, (i >> 1) & 1, (i >> 2) & 1);
+    }
+    put("assets/shared/x.cube", cube.as_bytes());
+    let manifest = |graded: &str| {
+        format!(
+            "version = 1\n\n[luts.x]\nfile = \"x.cube\"\n\n[models.a]\nfile = \"a.prim.ron\"\n{graded}\n[models.b]\nfile = \"b.prim.ron\"\n\n[scenes.s]\nfile = \"scenes/s.scene.ron\"\n"
+        )
+    };
+    put("assets/manifest.toml", manifest("").as_bytes());
+    let piece = |name: &str, model: &str, x: f32| {
+        format!(
+            r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/{model}"))),"#
+        )
+    };
+    let scene = format!(
+        r#"(version: 18, name: "s", entities: [{}{}])"#,
+        piece("one", "a", 0.0),
+        piece("two", "b", 1.5)
+    );
+    put("scenes/s.scene.ron", scene.as_bytes());
+
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("target/assets/pc");
+    let bake = || {
+        trino_asset_pipeline::bake::bake_recorded(&assets, Platform::Pc, &out, 1, BakeMode::Changed)
+    };
+    let merged = || {
+        let report = bake();
+        assert!(report.is_ok(), "{:?}", report.err());
+        let index = std::fs::read_to_string(out.join("index.toml")).unwrap();
+        index.contains("/gen/cluster-")
+    };
+    assert!(merged());
+    // The budget.
+    put("trino.toml", b"[products]\nmerge_kb = { pc = 0 }\n");
+    assert!(!merged(), "the old clusters stayed");
+    put("trino.toml", b"[products]\nmerge_kb = { pc = 64 }\n");
+    assert!(merged());
+    // A grading: the PC leaves the graded model apart.
+    put(
+        "assets/manifest.toml",
+        manifest("grading = \"luts/x\"\n").as_bytes(),
+    );
+    assert!(!merged(), "the old clusters stayed");
+    put("assets/manifest.toml", manifest("").as_bytes());
+    assert!(merged());
+    // A key nobody reads is an error, though the record has this scene.
+    put("trino.toml", b"[products]\nmerge_kb = { pcc = 0 }\n");
+    let said = format!("{:?}", bake().err());
+    assert!(said.contains("no target `pcc`"), "{said}");
 }

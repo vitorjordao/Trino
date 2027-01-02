@@ -43,14 +43,15 @@ pub struct Limits {
 }
 
 /// On the consoles a draw is CPU time whatever its size, and what they merge
-/// is decided by their memory budget. On the PC and the Web a draw is cheap
-/// and its place in the front-to-back order is not: a big piece in a cluster
-/// is shaded behind what is nearer, which costs more than its draw (ADR 0134,
-/// "Measured"). So only small pieces merge there, into small clusters.
+/// is decided by their memory budget; a cluster is kept small, since a draw
+/// the camera or a lamp reaches is the CPU's whole. On the PC and the Web a
+/// draw is cheap and its place in the front-to-back order is not: a big piece
+/// in a cluster is shaded behind what is nearer, which costs more than its
+/// draw (ADR 0134, "Measured"). So only small pieces merge there.
 pub fn limits(target: Target) -> Limits {
     let (square, radius, vertices, piece) = match target.base() {
         Target::N64 => (8.0, 8.0, 1_536, 8.0),
-        Target::N3ds => (16.0, 16.0, 8_192, 16.0),
+        Target::N3ds => (8.0, 8.0, 8_192, 8.0),
         _ => (8.0, 6.0, u16::MAX as usize, 2.0),
     };
     Limits {
@@ -65,7 +66,7 @@ pub fn limits(target: Target) -> Limits {
 /// merged: past it they are better left to draw as instanced calls.
 const MOST_COPIES: u32 = 8;
 
-/// What a draw costs the CPU, microseconds, measured on the reference street
+/// What a call costs the CPU, microseconds, measured on the reference street
 /// (ADR 0134, "Measured"): the PC's from the draw zone of a trace, WebGL2's
 /// in Chromium from the frame. The N64's is the cost model's.
 const PC_US_PER_DRAW: f32 = 0.6;
@@ -253,13 +254,71 @@ struct Part {
     /// A caster that joins no other: a cluster of its own, about the pivot of
     /// its proxy.
     alone: bool,
-    /// On the N64, the scene's lights that reach the part: a lit draw is the
-    /// CPU's.
+    /// On the consoles, the scene's lights that reach the part: a lit draw
+    /// is the CPU's.
     lit: Vec<usize>,
 }
 
 /// A local light of the scene: where it is and how far it reaches.
 pub(super) type Lamp = (Vec3, f32);
+
+/// Whether a local light takes a draw it reaches off the target's fast path.
+pub(super) fn lights_matter(target: Target) -> bool {
+    matches!(target.base(), Target::N64 | Target::N3ds)
+}
+
+/// What the PC and the Web draw as one instanced call, wherever the copies
+/// stand: a mesh, its submesh and the texture it samples, as `scene budget`
+/// counts calls.
+type Call = (String, Option<usize>, Option<u32>);
+
+/// The calls a part takes, at each of its levels of detail (which copy is at
+/// which is the camera's, which the bake does not know).
+fn calls_of(p: &Part) -> impl Iterator<Item = Call> + '_ {
+    let levels = p.levels.iter().filter_map(|l| {
+        let (mesh, sub) = l.mesh.as_ref()?;
+        Some((mesh.clone(), *sub, l.texture))
+    });
+    std::iter::once((p.mesh.clone(), p.sub, p.texture)).chain(levels)
+}
+
+/// The meshes a cluster of `p` and its like is baked into: a call each.
+fn meshes_of(p: &Part) -> isize {
+    1 + p.levels.iter().filter(|l| l.mesh.is_some()).count() as isize
+}
+
+/// The calls of what the scene draws besides the items in `merging`.
+fn calls_of_others(
+    items: &[DrawItem],
+    req: &Request<'_>,
+    sources: &mut Sources,
+    merging: &BTreeSet<u32>,
+) -> BTreeSet<Call> {
+    let mut out = BTreeSet::new();
+    for (i, item) in items.iter().enumerate() {
+        let Some((_, model)) = &item.model else {
+            continue;
+        };
+        if item.stand_in() || merging.contains(&(i as u32)) {
+            continue;
+        }
+        let levels = item.lod.iter().filter_map(|l| match &l.draw {
+            LodDraw::Model(_, name) => Some(name),
+            _ => None,
+        });
+        for name in std::iter::once(model).chain(levels) {
+            sources.load(req, name);
+            let Some(source) = sources.get(name) else {
+                continue;
+            };
+            for (sub, params) in drawn_subs(item, &source.data) {
+                let texture = effective_texture(&source.data, sub, params.texture);
+                out.insert((name.clone(), sub, texture));
+            }
+        }
+    }
+    out
+}
 
 /// Whether `lamp` reaches the sphere around the box `lo`..`hi`.
 fn reaches(lamp: &Lamp, lo: Vec3, hi: Vec3) -> bool {
@@ -700,9 +759,13 @@ fn parts_of(
                 return Err("has an edge long enough to be split, which takes a draw off the RSP");
             }
         }
-        // Likewise a local light: what it reaches is the CPU's.
+        // Likewise a local light: what it reaches is the CPU's, on the N64's
+        // RSP and on the 3DS's GPU.
+        let lamplit = lights_matter(req.target)
+            && art.merge != MergeDef::Always
+            && params.shading != Shading::Unlit;
         let lit: Vec<usize> = (0..lamps.len())
-            .filter(|&i| n64 && params.shading != Shading::Unlit && reaches(&lamps[i], lo, hi))
+            .filter(|&i| lamplit && reaches(&lamps[i], lo, hi))
             .collect();
         params.texture = None;
         params.submesh = 0;
@@ -1073,6 +1136,136 @@ fn lone_parts(
     lone
 }
 
+/// On the PC and the Web a merge is taken only where it lowers the scene's
+/// calls. The copies of a mesh are one call as long as one of them stays, so
+/// what counts is the calls that leave the scene altogether, against the
+/// meshes the clusters add; `alive` are the calls something else draws.
+///
+/// Returns the clusters of `open` that are left apart: one whose absence adds
+/// no call, and every one of a group that shares meshes and would not save a
+/// call together. A `fixed` cluster is baked whatever this says.
+fn costing_calls(
+    made: &[(Cluster, Made)],
+    parts: &[Part],
+    alive: &BTreeSet<Call>,
+    fixed: &[bool],
+    open: &[bool],
+    lone: &[bool],
+) -> BTreeSet<usize> {
+    let calls: Vec<Vec<Call>> = parts.iter().map(|p| calls_of(p).collect()).collect();
+    let meshes: Vec<isize> = (made.iter())
+        .map(|(c, _)| meshes_of(&parts[c.parts[0]]))
+        .collect();
+    let items: Vec<BTreeSet<u32>> = (made.iter())
+        .map(|(c, _)| c.parts.iter().map(|&p| parts[p].item).collect())
+        .collect();
+    let mut taken: Vec<bool> = (0..made.len()).map(|i| open[i] && !fixed[i]).collect();
+    // How many clusters that are baked hold each item: a part alone in its
+    // cluster is baked while one does.
+    let mut holders: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut alone: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for i in 0..made.len() {
+        if taken[i] || fixed[i] {
+            for &item in &items[i] {
+                *holders.entry(item).or_default() += 1;
+            }
+        }
+        if lone[i] {
+            let item = parts[made[i].0.parts[0]].item;
+            alone.entry(item).or_default().push(i);
+        }
+    }
+    let baked = |i: usize, taken: &[bool], holders: &BTreeMap<u32, u32>| {
+        let held = || holders.get(&parts[made[i].0.parts[0]].item) > Some(&0);
+        taken[i] || fixed[i] || (lone[i] && held())
+    };
+    // The parts still drawn as their items have them, by call.
+    let mut standing: BTreeMap<&Call, u32> = BTreeMap::new();
+    for (i, (c, _)) in made.iter().enumerate() {
+        if !baked(i, &taken, &holders) {
+            for call in c.parts.iter().flat_map(|&p| &calls[p]) {
+                *standing.entry(call).or_default() += 1;
+            }
+        }
+    }
+    loop {
+        // The cluster that leaving out costs the fewest calls.
+        let worst = (0..made.len())
+            .filter(|&i| taken[i])
+            .map(|i| {
+                let freed: Vec<usize> = (items[i].iter())
+                    .filter(|item| holders[item] == 1)
+                    .filter_map(|item| alone.get(item))
+                    .flatten()
+                    .copied()
+                    .collect();
+                let back: BTreeSet<&Call> = (freed.iter().chain([&i]))
+                    .flat_map(|&c| &made[c].0.parts)
+                    .flat_map(|&p| &calls[p])
+                    .filter(|c| !alive.contains(c) && !standing.contains_key(c))
+                    .collect();
+                let gone: isize = freed.iter().chain([&i]).map(|&c| meshes[c]).sum();
+                let costs = back.len() as isize - gone;
+                (costs, &made[i].1.identity, i, freed)
+            })
+            .min();
+        let Some((costs, _, i, freed)) = worst else {
+            break;
+        };
+        if costs > 0 {
+            break;
+        }
+        taken[i] = false;
+        for &c in freed.iter().chain([&i]) {
+            for call in made[c].0.parts.iter().flat_map(|&p| &calls[p]) {
+                *standing.entry(call).or_default() += 1;
+            }
+        }
+        for item in &items[i] {
+            *holders.entry(*item).or_default() -= 1;
+        }
+    }
+    // Groups that share an item or a call that leaves: each must save.
+    let mut group: Vec<usize> = (0..made.len()).collect();
+    fn top(group: &mut [usize], mut i: usize) -> usize {
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    let moving: Vec<usize> = (0..made.len())
+        .filter(|&i| !fixed[i] && baked(i, &taken, &holders))
+        .collect();
+    let mut by_call: BTreeMap<&Call, usize> = BTreeMap::new();
+    let mut by_item: BTreeMap<u32, usize> = BTreeMap::new();
+    for &i in &moving {
+        for &p in &made[i].0.parts {
+            let mut joins = vec![*by_item.entry(parts[p].item).or_insert(i)];
+            for call in &calls[p] {
+                if !alive.contains(call) && !standing.contains_key(call) {
+                    joins.push(*by_call.entry(call).or_insert(i));
+                }
+            }
+            for other in joins {
+                let (a, b) = (top(&mut group, i), top(&mut group, other));
+                group[a] = b;
+            }
+        }
+    }
+    let mut saves: BTreeMap<usize, isize> = BTreeMap::new();
+    for &i in &moving {
+        *saves.entry(top(&mut group, i)).or_default() -= meshes[i];
+    }
+    for &i in by_call.values() {
+        *saves.entry(top(&mut group, i)).or_default() += 1;
+    }
+    (0..made.len())
+        .filter(|&i| open[i] && !fixed[i])
+        .filter(|&i| !taken[i] || saves[&top(&mut group, i)] <= 0)
+        .collect()
+}
+
 /// Which clusters are baked, within `budget` KB less the `reserved` bytes the
 /// proxies take.
 fn decide(
@@ -1082,22 +1275,17 @@ fn decide(
     budget: u64,
     reserved: u64,
     lamps: &[Lamp],
+    alive: Option<&BTreeSet<Call>>,
 ) -> Vec<Verdict> {
-    let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
-    let us = match req.target.base() {
-        Target::N64 => Some((trino_core::perf::N64_COST.us_per_rsp_draw, "N64")),
-        Target::Pc => Some((PC_US_PER_DRAW, "PC")),
-        Target::Web => Some((WEB_US_PER_DRAW, "Web")),
-        _ => None,
-    };
     let describe = |m: &Made, n: usize| {
         let mut s = format!(
             "{}: {n} parts into 1 draw, {:.1} KB",
             m.identity,
             m.bytes as f64 / 1024.0
         );
-        if let Some((us, on)) = us {
-            s += &format!(", saves {:.1} us of {on} CPU", us * (n - 1) as f32);
+        if req.target.base() == Target::N64 {
+            let us = trino_core::perf::N64_COST.us_per_rsp_draw;
+            s += &format!(", saves {:.1} us of N64 CPU", us * (n - 1) as f32);
         }
         s
     };
@@ -1126,18 +1314,10 @@ fn decide(
                 let said = format!("merged {} (`merge: Always`)", describe(m, n));
                 return (Some(true), said);
             }
-            if !console {
-                let one = |p: &Part| (&p.mesh, p.sub) == (&first.mesh, first.sub);
-                if c.parts.iter().all(|&i| one(&parts[i])) {
-                    let why = "copies of one mesh already draw as one instanced call";
-                    let said = format!("kept apart {}: {why}", describe(m, n));
-                    return (Some(false), said);
-                }
-            }
             // (Its members share the lamps that reach them; the joined box
             // may reach one that none of them does.)
             let (lo, hi) = box_of(parts, c);
-            let lit = req.target.base() == Target::N64
+            let lit = lights_matter(req.target)
                 && first.params.shading != Shading::Unlit
                 && (0..lamps.len()).any(|l| !first.lit.contains(&l) && reaches(&lamps[l], lo, hi));
             if lit {
@@ -1149,6 +1329,24 @@ fn decide(
             (Some(false), describe(m, n))
         })
         .collect();
+    if let Some(alive) = alive {
+        let fixed: Vec<bool> = (made.iter().zip(&out))
+            .map(|((c, _), v)| {
+                v.0 == Some(true)
+                    || (v.0.is_some() && c.parts.len() == 1 && parts[c.parts[0]].alone)
+            })
+            .collect();
+        let lone: Vec<bool> = out.iter().map(|v| v.0.is_none()).collect();
+        for i in costing_calls(made, parts, alive, &fixed, &open, &lone) {
+            open[i] = false;
+            let (c, m) = &made[i];
+            let why = "would not lower the scene's calls";
+            out[i] = (
+                Some(false),
+                format!("kept apart {}: {why}", describe(m, c.parts.len())),
+            );
+        }
+    }
     let lone = lone_parts(made, &out, parts);
     // The lone parts a cluster's items bring that none brought before.
     let brings = |i: usize, paid: &BTreeSet<usize>| -> BTreeSet<usize> {
@@ -1163,7 +1361,7 @@ fn decide(
     let cost = |i: usize, brought: &BTreeSet<usize>| -> u64 {
         made[i].1.bytes + brought.iter().map(|&l| made[l].1.bytes).sum::<u64>()
     };
-    let room = (budget * 1024).saturating_sub(reserved);
+    let room = budget.saturating_mul(1024).saturating_sub(reserved);
     let mut paid: BTreeSet<usize> = BTreeSet::new();
     let mut used = 0u64;
     for (i, v) in out.iter().enumerate() {
@@ -1285,6 +1483,15 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             parts.retain(|p| !out_of.contains(&p.item));
         }
     }
+    // What the PC and the Web draw whatever merges.
+    let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
+    let elsewhere = match console {
+        true => BTreeSet::new(),
+        false => {
+            let merging = parts.iter().map(|p| p.item).collect();
+            calls_of_others(&resolved.items, req, &mut sources, &merging)
+        }
+    };
     let limit = limits(req.target);
     let mut skip: BTreeSet<u32> = BTreeSet::new();
     let mut said = Vec::new();
@@ -1302,7 +1509,13 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 }
             }
         }
-        let verdicts = decide(&made, &parts, req, budget, reserved, &lamps);
+        let alive = (!console).then(|| {
+            let mut alive = elsewhere.clone();
+            let stays = parts.iter().filter(|p| skip.contains(&p.item));
+            alive.extend(stays.flat_map(calls_of));
+            alive
+        });
+        let verdicts = decide(&made, &parts, req, budget, reserved, &lamps, alive.as_ref());
         // An item is merged whole or not at all: one with a part in a cluster
         // that stays apart leaves, and the rest are packed again.
         let mut merged: BTreeSet<u32> = BTreeSet::new();
@@ -1335,6 +1548,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     report.inputs = candidates;
     report.tris_in = tris_in;
     report.draws_before = before;
+    let models_before = out.models.len();
     let mut draws_merged = 0u32;
     let mut items_merged: BTreeSet<u32> = BTreeSet::new();
     let referred = key::referred(resolved);
@@ -1374,10 +1588,10 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         };
         out.edits.push((i, edit));
     }
-    if req.target.base() == Target::N64 && !items_merged.is_empty() {
+    if lights_matter(req.target) && !items_merged.is_empty() {
         report.decisions.push(
-            "a merged draw that reaches the near plane or the guard band is the CPU's whole: \
-             that depends on the camera, which the bake does not know"
+            "a merged draw that reaches the near plane or the edge of what the hardware clips is \
+             the CPU's whole: that depends on the camera, which the bake does not know"
                 .into(),
         );
     }
@@ -1387,15 +1601,31 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             if *n == 1 { "y" } else { "ies" }
         ));
     }
-    report.decisions.insert(
-        0,
-        format!(
-            "{} of {candidates} static entities merged: {} draws into {}, {:.1} KB",
-            items_merged.len(),
-            report.draws_before,
-            report.draws_after,
-            report.bytes as f64 / 1024.0
-        ),
+    let mut summary = format!(
+        "{} of {candidates} static entities merged: {} draws into {}, {:.1} KB",
+        items_merged.len(),
+        report.draws_before,
+        report.draws_after,
+        report.bytes as f64 / 1024.0
     );
+    if !console {
+        let calls = |left: &dyn Fn(&Part) -> bool| {
+            let mut all: BTreeSet<Call> = elsewhere.clone();
+            all.extend(parts.iter().filter(|p| left(p)).flat_map(calls_of));
+            all.len() as u32
+        };
+        let before = calls(&|_| true);
+        let added = (out.models.len() - models_before) as u32;
+        let after = calls(&|p| !items_merged.contains(&p.item)) + added;
+        let (us, on) = match req.target.base() {
+            Target::Web => (WEB_US_PER_DRAW, "Web"),
+            _ => (PC_US_PER_DRAW, "PC"),
+        };
+        summary += &format!(
+            "; the scene's calls {before} into {after} (about {:.1} us of {on} CPU)",
+            us * before.saturating_sub(after) as f32
+        );
+    }
+    report.decisions.insert(0, summary);
     out.report.stages.push(report);
 }

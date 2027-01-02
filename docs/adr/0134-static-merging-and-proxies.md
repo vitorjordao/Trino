@@ -60,7 +60,7 @@ A static item is cut into parts, one per submesh it draws, each with its own
 state: the whole `ModelParams` but the texture, the texture it samples, its
 surface maps and layers (ADR 0121; their frame comes from the screen, so a
 turned or mirrored piece needs nothing), the alpha cutoff, its cell, on the
-N64 the local lights that reach a lit piece, and the
+consoles the local lights that reach a lit piece, and the
 shape of its levels of detail (a level placed by hand keeps its start: pieces
 culled at 10 m and at 100 m share nothing). Parts of one state join within one
 proxy, else one cell, else one square of the ground, in Morton order, up to the
@@ -70,10 +70,12 @@ pieces hide with it.
 | Target | Square | Radius | Vertices | Largest piece |
 |---|---|---|---|---|
 | PC, Web | 8 m | 6 m | 65 535 | 2 m |
-| 3DS | 16 m | 16 m | 8 192 | the radius |
+| 3DS | 8 m | 8 m | 8 192 | the radius |
 | N64 | 8 m | 8 m | 1 536 | the radius |
 
-The piece is the half-diagonal of its box. The N64's are small so a cluster is still culled whole and stays on the RSP.
+The piece is the half-diagonal of its box. The consoles' clusters are small: a
+draw the camera or a lamp reaches leaves the fast path (the RSP, the PICA200)
+whole, and the CPU transforms all of it.
 An item is merged only if all its parts are; it then leaves the export (`Drop`)
 or stays a marker without a model (collider, sound, glow, light, tags, cell).
 
@@ -107,27 +109,33 @@ consoles).
 
 ### The decision
 
-- Every target: a cluster saves `(parts − 1)` draws; they are taken in the
-  order of draws saved per byte while their meshes fit `[products] merge_kb` of
-  `trino.toml` (64 KB N64, 256 KB with the Expansion Pak, 512 KB 3DS, 16 MB PC,
-  4 MB Web; a number caps the consoles, a table by target any). An item merged
-  in one cluster is baked in all its parts: a part no cluster takes (a plinth's
-  body past the vertex limit) is a mesh of its own, counted with the cluster
-  that brings it and printed. The proxies' meshes come out of the budget first.
-- N64: a cluster that a local light reaches, and no member did, is not merged:
-  the light takes a lit draw off the RSP. What the bake cannot know (the near
-  plane, the guard band from the camera's place) stays as it is: a cluster
-  under the camera can go to the CPU where its far pieces would not have, and
-  `scene budget` shows it. `merge: Never` keeps such pieces apart.
-- PC and Web: a draw saved is worth about 0.6 us of CPU on the PC and 1.5 us on
-  WebGL2, which is little. A big piece in a cluster costs more: a cluster is
-  one draw with one depth in the front-to-back order, so what is behind a
-  nearer wall is shaded before the wall hides it, and its culling and levels
-  of detail get coarser. So only pieces up to 2 m join others, in clusters of
-  6 m. Copies of one mesh already draw as one instanced call, so a cluster is
-  baked only with at least two meshes, and a mesh the scene has more than eight
-  copies of (counted over the scene, per texture) leaves its items alone.
-- `merge: Always` skips the tests above (cost, copies, budget, lights, long
+- Consoles: each draw is CPU time, so a cluster saves `(parts − 1)` of them. On
+  the PC and the Web the copies of a mesh are one instanced call wherever they
+  stand, so what a merge saves is counted in **calls** (mesh, submesh and
+  texture, at every level of detail, over the whole scene; `scene budget`
+  counts those of one camera): the calls that leave the scene altogether,
+  less the meshes the clusters add. A cluster whose absence adds no call is
+  left apart, and so are clusters that share meshes and save no call together.
+  Joining copies therefore merges nothing: it adds a call per cluster.
+- Every target: the clusters are taken in the order of draws saved per byte
+  while their meshes fit `[products] merge_kb` of `trino.toml` (64 KB N64,
+  256 KB with the Expansion Pak, 512 KB 3DS, 16 MB PC, 4 MB Web; a number caps
+  the consoles, a table by target any). An item merged in one cluster is baked
+  in all its parts: a part no cluster takes (a plinth's body past the vertex
+  limit) is a mesh of its own, counted with the cluster that brings it and
+  printed. The proxies' meshes come out of the budget first.
+- N64 and 3DS: a cluster that a local light reaches, and no member did, is not
+  merged: the light takes a lit draw off the RSP or the PICA200. What the bake
+  cannot know (the camera: the near plane and what the hardware clips) stays as
+  it is: a cluster around the camera goes to the CPU where its far pieces would
+  not have, and `scene budget` shows it. `merge: Never` keeps such pieces apart.
+- PC and Web: a big piece in a cluster costs more than the call it saves: a
+  cluster is one draw with one depth in the front-to-back order, so what is
+  behind a nearer wall is shaded before the wall hides it, and its culling and
+  levels of detail get coarser. So only pieces up to 2 m join others, in
+  clusters of 6 m, and a mesh the scene has more than eight copies of (counted
+  over the scene, per texture) leaves its items alone: each copy would be baked.
+- `merge: Always` skips the tests above (calls, copies, budget, lights, long
   edges) and the 2 m, not the other limits;
   `merge: Never` keeps a piece apart.
 - The same rules hold under a proxy.
@@ -140,8 +148,10 @@ consoles).
 A proxy holds the static items under its entity whose draws are all opaque or
 glass (alpha blended; glass is an opaque face of its mean color). What it holds
 leaves from one distance `D`, and nothing else does: what is not static (a
-door's leaf hung by code), a doorway's `stand_in`, water, liquids and additive
-parts stay drawn past `D`, and so do sprites, glows and particles, which are
+door's leaf hung by code), a doorway's `stand_in`, water, liquids, additive
+parts, a material with an alpha cutoff (a fence would be a solid panel; a
+texture with holes and no cutoff is proxied solid) and what a level of detail
+culls by hand stay drawn past `D`, and so do sprites, glows and particles, which are
 not models. The clusters are measured from the entity's origin: they get a cull level at
 `D`, what was not merged a cull level at `D` plus its distance from
 that origin (carried as a merged level's is, above), and the proxy appears at
@@ -155,9 +165,10 @@ The mesh is the static pieces' lightest levels, less triangles under the ground
 below the entity, inside an interior cell (its own box, turned as it is), or
 reached from none of sixteen fixed outside directions, then simplified (ADR
 0132's simplifier), and coarser (the error doubled, up to 16 m) until one mesh
-of the target holds it. A proxy that still does not fit, or whose mesh is over
-the merge budget, is not made: the building keeps its pieces, and the report
-says so. Colors are the vertex colors times the palette, tint and the
+of the target holds it (under `At(d)` the error never grows: a coarser mesh
+would drop what can be seen from `d`). A proxy that still does not fit, or
+whose mesh is over the merge budget, is not made: the building keeps its
+pieces, and the report says so. Colors are the vertex colors times the palette, tint and the
 mean of what each face shows of its texture (its coordinates, so a trim sheet's
 parts keep apart); no texture.
 
@@ -187,58 +198,73 @@ two have one name.
 
 ## Measured
 
+Draws are nodes drawn; calls are what the renderer issues (on the consoles one
+a draw; on the PC and the Web the copies of a mesh are one, counted by `scene
+budget` from the camera).
+
 **Where it earns: many different small pieces of one material.** Sixty small
 pieces of ten fake objects of the repository (crates, stones, rocks, pillars,
 ..), one material, under one `static` group:
 
-| | PC, Web | 3DS | N64 | N64 with the Expansion Pak |
+| plain / `static` | PC, Web | 3DS | N64 | N64 with the Expansion Pak |
 |---|---|---|---|---|
-| draws, plain / `static` | 60 / 16 | 60 / 6 | 60 / 11 | 60 / 6 |
+| draws | 60 / 16 | 60 / 6 | 60 / 11 | 60 / 6 |
+| calls | 10 / 6 | 60 / 6 | 60 / 11 | 60 / 6 |
 | merged meshes | 57.6 KB | 77.7 KB | 63.2 KB (budget 64) | |
 
-In ares with the Expansion Pak (emulated N64 time, the scene alone): 16.8 ms a
-frame plain, 10.3 ms merged (43 to 60 fps); the CPU's T&L and submit 8.7 ms to
-0.45 ms, RSP draws 60 to 6.
+In ares with the Expansion Pak (emulated N64 time, the scene alone, one code
+layout): 16.8 ms a frame plain, 10.3 ms merged (43 to 60 fps); the CPU's T&L and
+submit 8.7 ms to 0.45 ms, RSP draws 60 to 6.
 
 **Where it earns little: the street of #361**, as lane street2 has it
 (`env/street2`, 372ed7a8), its seven houses marked `static` (and the consoles'
 own looks of the street):
 
-| draws from the street camera | plain | `static` | `static` + `proxy: Auto` |
+| from the street camera | plain | `static` | `static` + `proxy: Auto` |
 |---|---|---|---|
-| PC, Web | 1445 | 1433 | 1428 |
-| 3DS | 45 | 33 | 42 |
-| N64 | 45 | 45 | 42 |
+| PC, Web draws / calls | 1445 / 194 | 1445 / 194 | 1445 / 194 |
+| 3DS draws | 45 | 45 | 42 |
+| N64 draws | 45 | 45 | 42 |
 | N64 frame in ares, street camera | 317.6 ms | 317.6 ms | 311.5 ms |
 | N64 frame in ares, wall camera | 234.8 ms | 234.8 ms | 235.1 ms |
 
-- PC and Web: the street's parts repeat and already draw as instanced calls;
-  17 of 485 static entities merge (112.5 KB). Merging earns nothing worth
-  having here. The proxies take over from 177 to 298 m (15 508 triangles,
-  1.2 MB).
+- PC and Web: merging earns nothing here. The street's parts repeat and already
+  draw as instanced calls; 7 of 485 static entities merge (64.1 KB), none of
+  them in this view. The proxies take over from 177 to 298 m (15 508
+  triangles, 1.2 MB).
+- The first rule counted draws, not calls, and is why this one counts calls: it
+  took 17 entities (112.5 KB) for 12 draws fewer (1445 to 1433), and the calls
+  went **up**, 194 to 206 (207 with proxies).
 - N64: nothing merges. Each house is a few big meshes on the consoles (the far
   house is one model already): of 18 static entities, 11 have edges the N64
   would split, 4 are past a cluster's vertices and 3 are the doorway's. The
   proxies are 19 KB. The street as a whole is far past the N64 (textured draws
   split on the CPU), with or without this stage.
-- 3DS: 6 of 18 static entities merge (41.2 KB). Not timed: nothing in Azahar
-  plays a scene of the project.
+- 3DS: nothing merges in clusters of 8 m (12 of 18 are too big, 3 are the
+  doorway's). Clusters of 16 m merged 6 (45 to 33 draws, 41.2 KB): given up so
+  that a cluster around the camera is not a large CPU draw. Not timed: nothing
+  in Azahar plays a scene of the project.
 
-**Why only pieces up to 2 m on the PC and the Web.** The first rule took any
+**Why only pieces up to 2 m on the PC and the Web.** A first rule took any
 piece up to the cluster radius (24 m). On the street that was slower: 7.81 to
 9.65 ms a frame at a house's wall on a Radeon Renoir iGPU, all of it in the
 main pass. A cluster is drawn at one depth, so the front-to-back order no longer
-puts the wall before what it hides (1.64 to 2.69 shades a pixel), and culling
-and levels of detail get coarser. A draw saved is about 0.6 us of CPU there.
-With the 2 m rule the same views are no slower than unmerged, on the PC and on
-WebGL2.
+puts the wall before what it hides, and culling and levels of detail get
+coarser. The rule as it ships was not timed on the PC or the Web: on the street
+it leaves the camera's calls as they were.
 
-**Pictures.** The consoles' looks are not exact to the bit: a vertex placed at
-the bake can round the other way from the one the node's matrix places. The
-tests hold them to no pixel apart by more than one level of 255 and at most 16
-such pixels in a view; larger scenes have a few pixels apart by up to one step
-of the consoles' 5-bit color (8/255): 8 and 18 pixels on the street's 3DS look,
-11 on the sixty pieces' N64 look.
+**Pictures.** The consoles' looks are not exact to the bit: a vertex placed and
+a normal turned at the bake round their last bit the other way from the
+original's, and a color is cut to 8 bits, not rounded. Where the picture is
+smooth that is 1 level of 255 on the 3DS look; on the N64 look 1 level before
+the 16-bit write, so one 5-bit step (9 of 255) after it. The PC stays within
+1/255 in the mean, with a few pixels up to 12 apart where two faces meet (at
+most 8 a view further than 8 apart). The sixty
+pieces on the N64 look: 11 pixels apart, 5 at most, together on one smooth face
+of a tree-top cone; with no 16-bit write (`TRINO_LOOK=off`), 19 pixels of that
+face, all 1 level apart. On an edge (a silhouette, a crease, a texel) the other
+side may show; those pixels are bounded by count, at most 16 a view
+(`xtask/tests/merge.rs`).
 
 Not measured: Azahar times, WebGPU times, a real console.
 

@@ -147,6 +147,11 @@ the browsers keep the frame as a golden, `decals_corner`.
 
 ## Measured
 
+**In a browser** (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) The old street without its decals is 0.7 ms cheaper at the street
+camera (rounds 0.5 to 1.0) and 0.1 ms at a house's wall, at Medium.
+
 A GitHub runner (4 CPUs, 16 GB), release build, 2027-01-01
 (`tests/decals.rs::cut_time_on_ten_thousand_entities`): 10,000 entities, 100 of them decals
 on 9,900 static posts.

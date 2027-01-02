@@ -205,6 +205,12 @@ the same on both too. The palette's own variants, which only a palette draw buil
 (Two numbers: the two entries each is built with.) The marched palette is the heavy one: 2
 waves, and 2.7 times the instructions of the unmarched.
 
+**In a browser** (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) Eight layers over the whole picture of a three-surface palette
+took 2.1 ms more than the same eight with one texture (two of the four rounds gave a time). The
+one-surface palette: not measured, the timer queries of its windows were discarded.
+
 ## Changes of level
 
 A palette draw dissolves in a change of level of detail as any opaque draw does (ADR 0132),

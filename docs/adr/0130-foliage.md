@@ -312,6 +312,11 @@ edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the midd
 the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
 picture, not the foliage's.
 
+**In a browser** (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) A lawn of 9,325 plants (144 draws) at Medium adds 1.15 ms of GPU to
+the bare ground, and 1.07 ms with the wind: the wind is not measurable apart (two rounds).
+
 ## Rejected
 
 - **A random generator walked over the area:** one new wall would move every plant after it.

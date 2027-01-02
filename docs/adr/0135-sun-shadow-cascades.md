@@ -287,6 +287,12 @@ three cascades, 1.4 to 1.9 ms more than reading one map.
   second the three or four maps are drawn whole in one frame (by the code, not measured; the
   street's three maps took 1.14, 3.01 and 1.87 ms a pass).
 
+**In a browser** (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) One cascade against High's three differs by -0.6 ms at the street
+camera and +0.7 ms at a wall, against Medium's two by +1.4 and +1.0 with rounds from -0.6 to
++4.2: more cascades have no cost the run can tell from noise.
+
 **N64** (`mips64-elf-size`, against the base of the branch): +256 bytes of text and +40 of
 data, from the new settings fields; no cascade code is linked.
 

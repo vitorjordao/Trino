@@ -206,6 +206,11 @@ The GPU ran at 1.2 to 1.5 GHz of its 2.0 meanwhile, on a machine with other work
 of it dearer: in an earlier run that measured one tier after the other, the base tier without maps took 3.09 ms
 and normal + orm 1.34 ms more, past the limit, while the linear tier took 0.67 ms more.
 
+**In a browser** (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) the old street with its maps and parallax off is 0.5 ms cheaper at
+the street camera and 0.3 ms at a house's wall, at Medium (a frame there is 8.9 and 7.2 ms).
+
 ## Consequences
 
 - A floor, a wall or a tomb holds its grain and its ornaments in textures, and the base color has no

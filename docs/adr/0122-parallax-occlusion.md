@@ -184,8 +184,12 @@ pass's fragment shaders, which no timestamp can split from the rest of the draw.
 dynamic resolution see it, and its cost is the difference above, the same frame with and without
 the parallax.
 
-WebGL2: the shaders translate and the browser self-test runs them; their cost in a browser was
-not measured.
+WebGL2, on the old street (2027-01-02, Chromium 153, WebGL2 over ANGLE's Vulkan on a Radeon Renoir iGPU, 1920 × 1080, the
+GPU time of each frame by a timer query, off and on alternated in one page over four rounds of
+40 frames. The GPU clock was not pinned (400 to 1600 MHz sampled).) The march switched off by its uniform bit, the marched pipeline
+kept, against on: between -0.3 and +0.2 ms at the street and wall cameras, at Medium and at
+High with the self-shadow, which the run can't tell from noise. What the marched pipeline
+costs apart from the march is not in these figures.
 
 ## Consequences
 

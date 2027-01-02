@@ -120,7 +120,7 @@ longer than its camera and twice its fade, so the preview is not the black of it
 (the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
 30 KB larger than the default one.
 
-**The recap over a real level** (the old street of #361, whole: it has no interior
+**The recap over a real level** (the old street of #361, whole, before its house's room had a
 group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
 the loaders before and after alternated in one `trun --bench` call, two runs of each
 (`cargo test --release -p trino-app-pc recap -- --ignored --nocapture`):
@@ -154,6 +154,12 @@ under a still picture, and the cut to the street is 36–38 ms. Without a recap 
 while loading went from 126–155 ms to 96–105 ms (the loader's measurement). No asset alone
 took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
 pump is 8.5 ms (`group_stream.rs`).
+
+**The room's group** (`old_street_room`, #380), PC release, 2027-01-02, two runs each
+(`the_recap_covers_the_old_street_room_load`): under the recap it was ready after 48 and 362
+frames, well before the cut, and alone after 2; no frame was over 16.7 ms up to the cut either
+way, and the first frame inside takes 7.9 to 8.1 ms. In a browser: not measured, the web build
+of the street plays no story.
 
 **The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
 over animation frames in Chromium on CI's software GPU, without drawing it: with block

@@ -31,13 +31,13 @@ Consoles keep blobs and planar shadows: this is the PC and the Web only.
 ### 2. One cascade is the old path
 
 A frame of one cascade runs the code it ran before: the same pipelines, passes, zones,
-uniforms and goldens (`cascades_off.rs` holds the pipeline counts and the two frames the
-base engine drew). Everything below is built by the first frame that splits the map, or
-ahead by a warm-up: one that asks (`PrecompileRequest::with_cascades`, the runner's
-`RunConfig::warm_cascades`), or any warm-up once a frame's shadows asked for cascades, at
-this preset or another (`cascades: 0` on Low, raised to High by the player). The linear
-tier's cascade variants are many, and a warm-up takes them in only once such a frame had
-linear light: without that split the browsers' self-test compiled 16 and 12 more pipelines
+uniforms and goldens (`cascades_off.rs` holds the pipeline counts, the GPU zones' names and
+number, and the two frames the base engine drew). Everything below is built by the first frame
+that splits the map, or ahead by a warm-up: one that asks (`PrecompileRequest::with_cascades`,
+the runner's `RunConfig::warm_cascades`), or any warm-up once a frame's shadows asked for
+cascades, at this preset or another (`cascades: 0` on Low, raised to High by the player). The
+linear tier's cascade variants are many, and a warm-up takes them in only once such a frame
+had linear light: without that split the browsers' self-test compiled 16 and 12 more pipelines
 in one warm-up and its WebGPU run passed its time limit.
 
 ### 3. The splits and the fits (`trino_core::shadow_cascades`)

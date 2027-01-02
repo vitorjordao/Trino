@@ -234,7 +234,7 @@ jobs:
       - name: Trace (Linux)
         if: matrix.part == 'programs'
         run: |
-          cargo test -p trino-platform-pc --features trino-core/trace --test trace_zones --test trace_threads
+          cargo test -p trino-platform-pc --features trino-core/trace --test trace_zones --test trace_threads --test cascades_off
           TRINO_TRACE=target/traces/smoke.log TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc --features trino-core/trace
           cargo xtask trace collect target/traces/smoke.log --out target/traces/smoke.json
           cargo xtask trace report target/traces/smoke.json --json > target/traces/report.json

@@ -208,20 +208,44 @@ fn list_names_the_kits_and_their_parts() {
     assert_eq!(v["kits"][0]["runs"][0], "retaining_wall");
 }
 
-/// A house's footing and walls on a 20 degree slope.
+/// A four-sided house's footings and walls on a 20 degree slope.
 const ON_A_SLOPE: &str = r#"(version: 18, name: "slope", entities: [
     (name: "hill", tags: ["ground"],
      transform: (pos: (0.0, 2.185, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
      collider: Some((shape: Ramp(size: (12.0, 4.37, 12.0), dir: PosX)))),
-    (name: "base",
-     transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    (name: "north_base",
+     transform: (pos: (0.0, 3.0, -1.5), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
      prefab: Some((path: "prefabs/grey/footing")),
      kit: Some((kit: "kits/grey", part: "footing"))),
-    (name: "wall",
-     transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    (name: "north_wall",
+     transform: (pos: (0.0, 3.0, -1.5), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
      prefab: Some((path: "prefabs/grey/wall_a")),
      kit: Some((kit: "kits/grey", part: "wall")),
      loosen: Some((seed: 1, turn: 20.0, offset: 0.5, scale: 0.2))),
+    (name: "south_base",
+     transform: (pos: (0.0, 3.0, 1.5), rot: (0.0, 180.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/footing")),
+     kit: Some((kit: "kits/grey", part: "footing"))),
+    (name: "south_wall",
+     transform: (pos: (0.0, 3.0, 1.5), rot: (0.0, 180.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/wall_door")),
+     kit: Some((kit: "kits/grey", part: "wall_door"))),
+    (name: "east_base",
+     transform: (pos: (1.5, 3.0, 0.0), rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/footing")),
+     kit: Some((kit: "kits/grey", part: "footing"))),
+    (name: "east_wall",
+     transform: (pos: (1.5, 3.0, 0.0), rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/wall_b")),
+     kit: Some((kit: "kits/grey", part: "wall"))),
+    (name: "west_base",
+     transform: (pos: (-1.5, 3.0, 0.0), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/footing")),
+     kit: Some((kit: "kits/grey", part: "footing"))),
+    (name: "west_wall",
+     transform: (pos: (-1.5, 3.0, 0.0), rot: (0.0, -90.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/grey/wall_a")),
+     kit: Some((kit: "kits/grey", part: "wall"))),
 ])"#;
 
 #[test]
@@ -235,12 +259,19 @@ fn a_house_on_a_slope_floats_nowhere_until_its_foundation_is_cut_short() {
     };
     let (ok, said) = on(Mutation::None);
     assert!(ok, "{said}");
-    assert!(said.contains("wall: `loosen` cut to"), "{said}");
+    assert!(said.contains("north_wall: `loosen` cut to"), "{said}");
     let (ok, said) = on(Mutation::Foundation);
     assert!(!ok, "{said}");
+    for side in ["west_base", "north_base", "south_base"] {
+        assert!(
+            said.contains(&format!("{side}: the foundation floats"))
+                && said.contains("above the ground"),
+            "{side}: {said}"
+        );
+    }
     assert!(
-        said.contains("base: the foundation floats") && said.contains("above the ground"),
-        "{said}"
+        !said.contains("east_base: the foundation floats"),
+        "the uphill side sits in the hill: {said}"
     );
 }
 
@@ -308,6 +339,16 @@ fn the_old_town_kit_passes_and_its_scene_checks() {
     let town = kits.iter().find(|k| k["name"] == "old_town").unwrap();
     let parts = town["parts"].as_u64().unwrap();
     assert!((12..=20).contains(&parts), "{parts}");
+    let street = kits.iter().find(|k| k["name"] == "old_street").unwrap();
+    assert_eq!(street["parts"].as_u64().unwrap(), 25, "{street}");
+    assert_eq!(
+        street["runs"],
+        serde_json::json!(["retaining_wall", "garden_wall"])
+    );
+    let o = run(&["kit", "check", "old_street", "--json"]);
+    let street_report: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(street_report["errors"], 0, "{:#?}", errors(&street_report));
+    assert!(o.status.success(), "{street_report:#}");
     let o = run(&["scene", "check", "scenes/old_town_kit.scene.ron"]);
     let said = text(&o.stdout) + &text(&o.stderr);
     assert!(o.status.success() && !said.contains("warning"), "{said}");

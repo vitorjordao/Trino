@@ -480,7 +480,8 @@ proxy), with its times in Azahar; N64 cells that split a cluster near the camera
 the near plane);
 the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
 a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
-budget keeps apart overlaps its proxy for its distance from the proxy's origin.
+budget keeps apart overlaps its proxy for its distance from the proxy's origin; a large face seen only through
+an empty doorway can be missing from a proxy (four sample points a face: more on large ones would mend it).
 
 ## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
 

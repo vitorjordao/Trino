@@ -160,6 +160,9 @@ pub struct Checker<'a> {
     kinds: KindTypes,
     /// Whether a model is baked with texture coordinates, for those asked about.
     uvs: HashMap<String, bool>,
+    /// Whether a model with `relief_edges` has a skeleton, for those drawn
+    /// under a material with `parallax`.
+    skinned_relief: HashMap<String, bool>,
     /// The project's levels in several files, found when the first file is
     /// asked for.
     levels: Option<Levels>,
@@ -499,6 +502,7 @@ impl<'a> Checker<'a> {
             targets,
             kinds: KindTypes::default(),
             uvs: HashMap::new(),
+            skinned_relief: HashMap::new(),
             levels: None,
             asked: HashSet::new(),
             checked: HashSet::new(),
@@ -876,6 +880,13 @@ impl<'a> Checker<'a> {
             let made = platform_problems(scene, lib, manifest, &self.targets, &mut found);
             product_problems(self.root, manifest, &mut self.meshes, made, lib, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
+            skinned_relief_problems(
+                self.root,
+                &r.items,
+                manifest,
+                &mut self.skinned_relief,
+                &mut found,
+            );
         }
         if let Some(manifest) = &self.manifest {
             palette_problems(
@@ -1325,6 +1336,59 @@ fn unread_maps(
                         item.name
                     ),
                 );
+            }
+        }
+    }
+}
+
+/// A skinned model with `relief_edges` writes no march weights (`RLFW`, ADR
+/// 0124 §6), so a material with `parallax` marches the displaced strip whole
+/// and tears its edges.
+fn skinned_relief_problems(
+    root: &Path,
+    items: &[trino_scene::DrawItem],
+    manifest: &Manifest,
+    skinned: &mut HashMap<String, bool>,
+    found: &mut FileProblems,
+) {
+    let mut said = HashSet::new();
+    for item in items {
+        let Some((_, path)) = &item.model else {
+            continue;
+        };
+        let marches = item
+            .surface
+            .iter()
+            .chain(item.sets.iter().flatten())
+            .any(|s| s.parallax.is_some());
+        if !marches {
+            continue;
+        }
+        let name = path.strip_prefix("models/").unwrap_or(path);
+        let Some(decl) = manifest
+            .models
+            .get(name)
+            .filter(|d| d.relief_edges.is_some())
+        else {
+            continue;
+        };
+        let has_skin = *skinned.entry(name.to_string()).or_insert_with(|| {
+            let source = crate::resolve_source(&root.join("assets"), Platform::Pc, &decl.file);
+            source
+                .ok()
+                .and_then(|s| {
+                    crate::model::load_mesh_with(&s, &crate::ModelOptions::default()).ok()
+                })
+                .is_some_and(|m| m.skeleton.is_some())
+        });
+        if has_skin {
+            let message = format!(
+                "{}: `{path}` is skinned and has `relief_edges`: it carries no march weights and \
+                 tears under a material with `parallax`; use a material without `parallax`",
+                item.name
+            );
+            if said.insert((item.owner.clone(), message.clone())) {
+                found.say(Level::Warning, Some(item.owner.clone()), message);
             }
         }
     }

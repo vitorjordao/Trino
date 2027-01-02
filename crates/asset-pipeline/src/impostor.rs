@@ -297,8 +297,13 @@ impl Worn {
         own.or(self.whole).unwrap_or(ModelParams::DEFAULT)
     }
 
-    fn all(&self) -> impl Iterator<Item = &ModelParams> {
-        self.whole.iter().chain(self.parts.iter().flatten())
+    /// Every material with the slot it is in: 0 the whole model's, `i + 1`
+    /// submesh `i`'s.
+    fn slots(&self) -> impl Iterator<Item = (u32, &ModelParams)> {
+        let parts = (1..)
+            .zip(&self.parts)
+            .filter_map(|(slot, p)| p.as_ref().map(|p| (slot, p)));
+        self.whole.iter().map(|p| (0, p)).chain(parts)
     }
 }
 
@@ -349,13 +354,28 @@ impl Textures {
             worn: Worn::load(def, assets_root)?,
             ..Textures::default()
         };
+        let declared: Vec<SpriteId> = (manifest.sprites.keys())
+            .map(|name| SpriteId::from_path(&format!("sprites/{name}")))
+            .collect();
+        for (slot, p) in out.worn.slots() {
+            if p.texture.is_some_and(|id| !declared.contains(&id)) {
+                let path = match slot.checked_sub(1) {
+                    Some(i) => def.materials.get(i as usize),
+                    None => def.material.as_ref(),
+                };
+                return Err(format!(
+                    "material `{}`: its texture is in no [sprites.*] of the manifest",
+                    path.map_or("", String::as_str)
+                ));
+            }
+        }
         if !mesh.has_uvs() {
             return Ok(out);
         }
         let of_parts = (0..mesh.submesh_count()).filter_map(|i| mesh.submesh(i)?.texture);
         let used: Vec<SpriteId> = (mesh.default_texture().into_iter())
             .chain(of_parts)
-            .chain(out.worn.all().filter_map(|p| p.texture))
+            .chain(out.worn.slots().filter_map(|(_, p)| p.texture))
             .collect();
         for (name, decl) in &manifest.sprites {
             let id = SpriteId::from_path(&format!("sprites/{name}"));
@@ -388,11 +408,14 @@ impl Textures {
         for levels in self.of.values() {
             levels[0].rgba.iter().for_each(|b| add(*b));
         }
-        // (An impostor without materials keeps its hash.)
-        for p in self.worn.all() {
+        // Each one's slot goes first: a material moved to another submesh, or
+        // off the whole model onto one, is a change. (An impostor without
+        // materials keeps its hash.)
+        for (slot, p) in self.worn.slots() {
             let (t, e) = (p.tint, p.emissive);
-            [t.r, t.g, t.b, t.a, e.r, e.g, e.b, p.shading as u8]
+            slot.to_le_bytes()
                 .into_iter()
+                .chain([t.r, t.g, t.b, t.a, e.r, e.g, e.b, p.shading as u8])
                 .chain([u8::from(p.double_sided)])
                 .chain(p.texture.map_or(0, |id| id.0).to_le_bytes())
                 .for_each(&mut add);

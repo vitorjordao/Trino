@@ -324,3 +324,75 @@ fn a_materials_texture_is_the_impostors() {
     let err = impostor::bake(&assets, "block").unwrap_err();
     assert!(err.contains("materials/blue"), "{err}");
 }
+
+#[test]
+fn a_material_in_another_slot_is_stale() {
+    let tmp = tempfile::tempdir().unwrap();
+    textured_project(tmp.path());
+    let assets = tmp.path().join("assets");
+    let def = ImpostorDef {
+        views: 4,
+        tile: 32,
+        ..ImpostorDef::new("models/block")
+    };
+    let stale_after = |from: &ImpostorDef, to: &ImpostorDef| {
+        impostor::save_def(&assets, "block", from).unwrap();
+        impostor::bake(&assets, "block").unwrap();
+        impostor::check(&assets, "block").unwrap();
+        impostor::save_def(&assets, "block", to).unwrap();
+        let err = impostor::check(&assets, "block").expect_err("stale");
+        assert!(err.contains("stale"), "{err}");
+    };
+    let blue = || "materials/blue".to_string();
+    // The material moved from a submesh the box hasn't to its first.
+    let second = ImpostorDef {
+        materials: vec![String::new(), blue()],
+        ..def.clone()
+    };
+    let first = ImpostorDef {
+        materials: vec![blue(), String::new()],
+        ..def.clone()
+    };
+    stale_after(&second, &first);
+    let (r, b) = red_blue(&assets);
+    assert!(r > 4.0 * b, "baked before the move, the box's own: {r} {b}");
+    impostor::bake(&assets, "block").unwrap();
+    let (r, b) = red_blue(&assets);
+    assert!(b > 4.0 * r, "and after it the material's: {r} {b}");
+    // The whole model's material given to the first submesh alone.
+    let whole = ImpostorDef {
+        material: Some(blue()),
+        ..def
+    };
+    stale_after(&whole, &first);
+}
+
+#[test]
+fn a_materials_undeclared_texture_is_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    textured_project(tmp.path());
+    let assets = tmp.path().join("assets");
+    std::fs::write(
+        assets.join("materials/blue.material.ron"),
+        "(version: 1, texture: Some(\"sprites/bleu\"))",
+    )
+    .unwrap();
+    let def = ImpostorDef::new("models/block");
+    for worn in [
+        ImpostorDef {
+            material: Some("materials/blue".into()),
+            ..def.clone()
+        },
+        ImpostorDef {
+            materials: vec!["materials/blue".into()],
+            ..def.clone()
+        },
+    ] {
+        impostor::save_def(&assets, "block", &worn).unwrap();
+        let err = impostor::bake(&assets, "block").unwrap_err();
+        assert!(
+            err.contains("materials/blue") && err.contains("sprites.*"),
+            "{err}"
+        );
+    }
+}

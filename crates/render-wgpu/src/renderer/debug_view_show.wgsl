@@ -80,10 +80,12 @@ fn fs_show(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     } else if kind == 7u {
         c = heat_palette(u32(v.x / f32(max(show.kind.y, 1u)) * 16.0 + 0.5));
     } else if kind == 9u {
+        // `density_of`.
         if v.y < 0.5 {
             c = NO_TEXTURE / 255.0;
         } else {
-            c = density_color(v.x, show.range.z, show.range.w);
+            let px = select(exp2(v.x + v.z), 0.0, v.y > 1.5);
+            c = density_color(px, show.range.z, show.range.w);
         }
     }
     return vec4<f32>(c, 1.0);

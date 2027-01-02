@@ -72,7 +72,7 @@ mod web {
                 }
                 Which::Showcase => Box::new(showcase::ShowcaseGame::with_screen(screen)),
                 Which::SolidEleven => Box::new(solid_eleven::SolidElevenGame::new(screen)),
-                Which::OldStreet => Box::new(old_street::OldStreetGame::new(screen)),
+                Which::OldStreet => Box::new(old_street::OldStreetGame::new(screen).warming()),
             }
         }
     }

@@ -307,6 +307,34 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
     );
 }
 
+/// The street's own warm-up, done while it loads, leaves no frame of the walk a
+/// pipeline to build: not the first that shows it, nor the room's.
+#[test]
+fn a_warmed_walk_builds_no_pipeline_in_a_frame() {
+    let Some(mut h) = harness("old-street-warm", (320, 180), OldStreetGame::new) else {
+        return;
+    };
+    let (r, ..) = h.parts();
+    old_street::warm_up(r);
+    let started = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(started.elapsed().as_secs() < 300);
+        r.begin_frame(trino_core::Color::BLACK);
+        r.end_frame();
+    }
+    let before = r.pipeline_counts().render_thread;
+    let (mut street, mut room) = (false, false);
+    replay(&mut h, 8, |h, frames, shown, drawn| {
+        street |= h.game().street_ready();
+        room |= shown.room_drawn && shown.loaded;
+        if drawn {
+            let built = h.parts().0.pipeline_counts().render_thread - before;
+            assert_eq!(built, 0, "frame {frames} built {built} pipelines");
+        }
+    });
+    assert!(street && room, "street {street}, room {room}");
+}
+
 /// Thirty seconds on the street, at the harness's 60 steps a second.
 const AWAY: u32 = 30 * 60;
 

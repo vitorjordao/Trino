@@ -234,6 +234,31 @@ impl Plants {
     }
 }
 
+/// Ask `r` to build what the street is drawn with, while its group loads: its
+/// light, its sun cascades, its post stack. Its surfaces are shown first, as a
+/// renderer builds only the kinds it has seen (a parallax, a ground of
+/// layers). Without it the first frame of the street builds them.
+#[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+pub fn warm_up(r: &mut dyn Renderer) -> trino_core::PrecompileStatus {
+    for surface in code::surface_sets().iter() {
+        r.surface(&surface);
+    }
+    let mut request = trino_core::PrecompileRequest::EVERYTHING.with_surfaces();
+    if let Some(light) = &code::LINEAR_LIGHT {
+        request = request.with_linear(trino_core::LinearPasses::of(light));
+    }
+    if let Some(blend) = code::LINEAR_BLEND {
+        request = request.with_linear_blend(blend);
+    }
+    if code::SHADOWS.is_some_and(|s| s.cascades != 1) {
+        request = request.with_cascades();
+    }
+    if let Some(post) = &code::POST {
+        request = request.with_precision(post.precision);
+    }
+    r.precompile(&request)
+}
+
 /// The game: the simulation, and what this machine shows of it.
 pub struct OldStreetGame {
     pub sim: Sim,
@@ -249,6 +274,9 @@ pub struct OldStreetGame {
     covered: bool,
     room_ready: bool,
     near_door: bool,
+    /// [`warm_up`] is still to ask.
+    #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+    warm: bool,
     #[cfg(any(target_os = "none", target_os = "horizon"))]
     frames: u32,
 }
@@ -275,9 +303,20 @@ impl OldStreetGame {
             covered: false,
             room_ready: false,
             near_door: false,
+            #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+            warm: false,
             #[cfg(any(target_os = "none", target_os = "horizon"))]
             frames: 0,
         }
+    }
+
+    /// Warm the renderer up for the street ([`warm_up`]) from the first frame
+    /// on. For a host with a window: a headless run takes the same pictures on
+    /// every machine without it.
+    #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+    pub fn warming(mut self) -> Self {
+        self.warm = true;
+        self
     }
 
     /// Draw at `k` times the street's size, as the N64 does at [`DRAW_SCALE`]:
@@ -532,6 +571,10 @@ impl Game for OldStreetGame {
         let clear = self.view.as_ref().map_or(SKY, |_| code::CLEAR);
         #[cfg(not(feature = "draw"))]
         let clear = SKY;
+        #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+        if core::mem::take(&mut self.warm) {
+            warm_up(r);
+        }
         r.begin_frame(clear);
         r.set_camera(&self.scale.camera(camera));
         #[cfg(feature = "draw")]

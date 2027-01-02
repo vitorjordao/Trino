@@ -1595,18 +1595,6 @@ author = "Rob Tuytel"
 source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (occlusion and roughness resized and packed)"
 license = "CC0-1.0"
 
-[sprites.street_cobbles_h]
-file = "old_street/cobbles_height.png"
-kind = "height"
-formats = { pc = "BC4", web = "KTX2-UASTC" }
-groups = ["old_street"]
-
-[sprites.street_cobbles_h.origin]
-kind = "downloaded"
-author = "Rob Tuytel"
-source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (displacement map resized, levels stretched)"
-license = "CC0-1.0"
-
 [sprites.street_tiles]
 file = "old_street/tiles_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
@@ -2282,7 +2270,7 @@ platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
 
-# What a walker stands on: 2 m a step, drawn nowhere. A model of its own, on every platform,
+# What a walker stands on: the drawn cobbles, a metre a step, drawn nowhere. A model of its own, on every platform,
 # because the ground that is drawn is not baked for the consoles.
 [models.street_walk]
 file = "models/old_street/street_walk.glb"

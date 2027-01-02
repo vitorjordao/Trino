@@ -41,7 +41,7 @@ MAPS = {"normal": ("nor_gl", 512), "height": ("Displacement", 512)}
 ORM = 256
 # The height maps' range, `-level`: a scan's relief fills a small part of its picture, and the
 # parallax of issue #366 takes the depth from the whole of it. Stones level out at the top.
-HEIGHT_LEVEL = {"stone": "45%,92%", "cobbles": "20%,90%"}
+HEIGHT_LEVEL = {"stone": "45%,92%"}
 # The floor of the packed map's channels, `+level`: black becomes this, white stays.
 # The scans' colors still hold some of their own shade, so the deepest occlusion is lifted;
 # the two woods are read as glossy and flare white under the sun, so they are made matte.

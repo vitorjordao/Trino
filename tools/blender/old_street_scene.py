@@ -378,8 +378,8 @@ def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
-    for m, fields in (("street_ground", ""), ("street_cobbles", ', material: Some("materials/old-street/cobbles")'), ("street_far", "")):
-        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"{fields}))', NO_CONSOLE))
+    for m in ("street_ground", "street_cobbles", "street_far"):
+        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"))', NO_CONSOLE))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))

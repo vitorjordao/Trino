@@ -549,8 +549,8 @@ const STREET_FILES: [&str; 3] = [
     "kits/old_street.kit.ron",
 ];
 
-/// A manifest's text without the old street's group, models, sprites and
-/// `[art]` (the street's pixels per meter, held to its group alone).
+/// A manifest's text without the old street's groups, models, sprites, scene
+/// and `[art]` (the street's pixels per meter, held to its group alone).
 fn without_street(manifest: &str) -> String {
     let mut inside = false;
     manifest
@@ -565,6 +565,7 @@ fn without_street(manifest: &str) -> String {
                     "[groups.old_street_room]",
                     "[models.street_",
                     "[sprites.street_",
+                    "[scenes.old-street]",
                 ]
                 .iter()
                 .any(|own| line.starts_with(own));

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use common::{headless, model, sprite, write_png};
 use surface_ref::{Panel, Picture, RefScene, blob_of, compare};
 use trino_asset_pipeline::rig::{Binding, chain};
-use trino_core::debug_view::{DebugProbe, DebugView, LodTag, depth_of, sample_value};
+use trino_core::debug_view::{DebugProbe, DebugView, LodTag, density_of, depth_of, sample_value};
 use trino_core::lit::{Ambient, LinearLight, Reflection};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
@@ -362,7 +362,8 @@ fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize,
                 (meters(got) - meters(want)).abs()
             } else if view == DebugView::Density {
                 assert_eq!(got[1], want[1], "a texture at {x},{y}");
-                (got[0] - want[0]).abs() / want[0].max(1.0)
+                let texels = |v: [f32; 4]| density_of([v[0], v[1], v[2]]).unwrap_or(0.0);
+                (texels(got) - texels(want)).abs() / texels(want).max(1.0)
             } else {
                 (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f))
             };
@@ -1264,9 +1265,10 @@ fn the_density_view_reads_each_submeshs_own_texture() {
                     let i = usize::from(scene.panel_at(size, (x, y)).unwrap());
                     let got = values[(y * size.0 + x) as usize];
                     let px = want.texels_per_m.unwrap();
-                    assert_eq!(got[1..], [1.0, 0.0, 1.0], "{x},{y}: {got:?}");
-                    let off = (got[0] - px).abs() / px;
-                    assert!(off <= 0.004, "panel {i} at {x},{y}: {} not {px}", got[0]);
+                    assert_eq!([got[1], got[3]], [1.0, 1.0], "{x},{y}: {got:?}");
+                    let texels = density_of([got[0], got[1], got[2]]).unwrap_or(0.0);
+                    let off = (texels - px).abs() / px;
+                    assert!(off <= 0.004, "panel {i} at {x},{y}: {texels} not {px}");
                     (seen[i], densities[i]) = (seen[i] + 1, px);
                 }
             }

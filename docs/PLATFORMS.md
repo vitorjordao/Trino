@@ -490,7 +490,9 @@ What a browser changes:
 - **No threads:** the parallel CPU T&L runs on one worker (wasm without
   `SharedArrayBuffer`); the GPU T&L path takes most draws anyway.
 
-`test web` serves the build and drives `?selftest` in each browser: the engine checks
+`test web` serves the build and drives `?selftest` in each browser (on WebGPU as two
+pages at once, `&part=main` and `&part=linear`, the second with the linear light's
+pipeline warm-up and its frames): the engine checks
 (blobs, a save to `localStorage`, every renderer step), audio and idle input, the KTX2
 transcode (both Basis modes decode exactly as the bake's native transcoder did), the
 quality calibration as a page runs it (done in 3 s, the renderer restored), the

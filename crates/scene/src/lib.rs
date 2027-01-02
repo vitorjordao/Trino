@@ -2324,7 +2324,8 @@ impl Scene {
         // their migration.
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
-            SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
+            SCENE_VERSION => ron::from_str(text)
+                .map_err(|e| format!("scene parse error: {}", art::at_the_lods_line(e))),
             // v17 is v18 without the fields of issue #381 (the shadows'
             // cascades of #379 among them),
             // v16 is v17 without `parts` (issue #337), v15 is v16 without
@@ -2340,8 +2341,10 @@ impl Scene {
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
             2..=17 => {
-                let mut scene: Scene = ron::from_str(text)
-                    .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
+                let mut scene: Scene = ron::from_str(text).map_err(|e| {
+                    let e = art::at_the_lods_line(e);
+                    format!("scene parse error (v{} file): {e}", version)
+                })?;
                 scene.version = SCENE_VERSION;
                 Ok(scene)
             }

@@ -1,0 +1,6 @@
+(
+    version: 1,
+    tint: (220, 30, 30, 255),
+    texture: Some("sprites/decals"),
+    decal: true,
+)

@@ -37,6 +37,7 @@ const fn node(name: &'static str, tags: &'static [&'static str], x: f32, z: f32)
         access: None,
         surfaces: None,
         light: 0,
+        mask: None,
     }
 }
 

@@ -101,6 +101,7 @@ mod selection;
 mod shipping;
 mod story_view;
 mod texel;
+mod text_watch;
 mod textures;
 mod theme;
 mod tools;
@@ -140,6 +141,8 @@ mod ui_tests_materials;
 mod ui_tests_multi;
 #[cfg(test)]
 mod ui_tests_overrides;
+#[cfg(test)]
+mod ui_tests_paint;
 #[cfg(test)]
 mod ui_tests_paths;
 #[cfg(test)]

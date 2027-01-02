@@ -62,6 +62,7 @@ pub mod mip;
 pub mod netpad;
 pub mod options;
 pub mod pad;
+pub mod paint;
 pub mod particles;
 pub mod path;
 pub mod perf;

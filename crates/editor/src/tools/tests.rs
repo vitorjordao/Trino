@@ -148,6 +148,7 @@ impl World {
     pub fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
         ViewInput {
             scene: &self.scene,
+            kept: &[],
             resolved: &self.resolved,
             products: None,
             project: &self.project,

@@ -1008,6 +1008,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.outline = None;
     }
 
+    // Decal (issue #373).
+    let mut remove_decal = false;
+    if let Some(d) = &mut e.decal {
+        let thumb = |n: &str| {
+            wanted.want(Picture::Material(n.to_string()));
+            material_thumbs.get(n).map(|(_, t)| t.id())
+        };
+        theme::component(ui, "c-decal", icon::STICKER, c::MATERIAL, "Decal", |ui| {
+            remove_decal = decal_component(ui, d, &material_names, &thumb, &marks)
+        });
+    }
+    if remove_decal {
+        e.decal = None;
+    }
+
     // Glow (issue #64).
     let mut remove_glow = false;
     if let Some(g) = &mut e.glow {
@@ -1396,6 +1411,26 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             ..Default::default()
                         }
                     });
+                }
+                if !fixed
+                    && e.decal.is_none()
+                    && e.model.is_none()
+                    && ui
+                        .add_enabled(
+                            !material_names.is_empty(),
+                            egui::Button::new(format!("{}  Decal", icon::STICKER)),
+                        )
+                        .on_hover_text("A material projected on what is behind this entity")
+                        .clicked()
+                {
+                    let first = lib.materials.iter().find(|(_, m)| m.decal);
+                    let first = first.map_or(material_names[0].clone(), |(n, _)| n.clone());
+                    let up = trino_core::Vec3::new(0.0, 1.0, 0.0);
+                    e.decal = crate::dress::projector(&first, Default::default(), up).decal;
+                    if let Some(decal) = &mut e.decal {
+                        crate::dress::take_strip(decal, lib, &trims);
+                    }
+                    e.fixed = Some(true);
                 }
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
                 {
@@ -5234,6 +5269,73 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: 
             );
     });
     marks.row("glow").foot(ui, "Remove")
+}
+
+/// An entity's Decal component (issue #373). Returns true to remove it.
+fn decal_component(
+    ui: &mut egui::Ui,
+    d: &mut trino_scene::art::DecalDef,
+    materials: &[String],
+    thumb: &dyn Fn(&str) -> Option<egui::TextureId>,
+    marks: &Marks,
+) -> bool {
+    marks.row("decal").who_has(ui);
+    marks.row("decal.material").prop(ui, "Material", |ui| {
+        let of = ("Decal material", "None");
+        if let Some(name) = material_picker(ui, of, &d.material, materials, thumb, marks)
+            && !name.is_empty()
+        {
+            d.material = name;
+        }
+    });
+    marks.row("decal.size").prop(ui, "Size", |ui| {
+        ui.horizontal(|ui| {
+            for v in &mut d.size {
+                ui.add(theme::drag(v).speed(0.01).range(0.01..=100.0));
+            }
+        })
+        .response
+        .on_hover_text("Width, height and depth of the box; it projects along its -Z");
+    });
+    marks.row("decal.angle").prop(ui, "Angle", |ui| {
+        ui.add(
+            theme::drag(&mut d.angle)
+                .speed(0.5)
+                .range(1.0..=90.0)
+                .suffix("°"),
+        )
+        .on_hover_text("A face turned further from the projector is left alone");
+    });
+    marks.row("decal.fade").prop(ui, "Fade", |ui| {
+        ui.add(theme::drag(&mut d.fade).speed(0.01).range(0.0..=1.0))
+            .on_hover_text("The part of the depth at either end over which it fades out");
+    });
+    marks.row("decal.order").prop(ui, "Order", |ui| {
+        ui.add(theme::drag(&mut d.order).speed(0.1))
+            .on_hover_text("Which lies on which: the higher on top");
+    });
+    marks.row("decal.rect").prop(ui, "Region", |ui| {
+        let mut rect = d.rect.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+        ui.horizontal(|ui| {
+            for v in &mut rect {
+                ui.add(theme::drag(v).speed(0.005).range(0.0..=1.0));
+            }
+        })
+        .response
+        .on_hover_text("(u0, v0, u1, v1): the part of the texture it shows");
+        d.rect = (rect != [0.0, 0.0, 1.0, 1.0]).then_some(rect);
+    });
+    marks.row("decal.on").prop(ui, "Only on", |ui| {
+        let mut text = d.on.join(", ");
+        let r = ui
+            .text_edit_singleline(&mut text)
+            .on_hover_text("Tags or collision layers, with commas; empty is everything");
+        if r.changed() {
+            let words = text.split(',').map(str::trim);
+            d.on = words.filter(|w| !w.is_empty()).map(String::from).collect();
+        }
+    });
+    marks.row("decal").foot(ui, "Remove")
 }
 
 /// An entity's foliage (issue #374): the rules file, the area the plants grow

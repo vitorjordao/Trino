@@ -1516,6 +1516,13 @@ pub trait Renderer {
     /// native and the Web); the consoles and their PC profiles ignore it.
     fn set_alpha_cutoff(&mut self, _cutoff: Option<f32>) {}
 
+    /// Draw the next draws of the mask's model with a painted instance's
+    /// surfaces (a `TPNM` blob the host uploaded, issue #372, ADR 0128),
+    /// until `None`. An id nobody uploaded draws the model as it is. PC and
+    /// Web only: a console's painted instance is a model of its own.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn set_draw_mask(&mut self, _mask: Option<u32>) {}
+
     /// Draw only back faces (`only == true`) for subsequent single-sided 3D
     /// draws (`ModelParams::double_sided == false`), used for inverted-hull
     /// outlines (issue #222, ADR 0085). Composes with mirrored matrices

@@ -108,10 +108,10 @@ boxes for its 14 segments, and as many again where the cap collides, as the test
 old town's does not). The 0.25 m that is left belongs to the
 controller, not to kits.
 
-The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on
-the `ground` layer of `assets/physics.ron`. The resolve walks the scene once, collects them, and
-walks it again when a run asks for the ground. Mesh colliders give no solid, so a run does not
-follow a mesh terrain yet: that needs the ground service of #375.
+The ground a run follows is the scene's own: the colliders of the entities tagged `ground`, or on
+the `ground` layer of `assets/physics.ron`, boxes, ramps and the triangles of a mesh collider (a
+model with a `collision` key). The resolve walks the scene once, collects them, and walks it
+again when a run asks for the ground.
 
 Rejected: writing the pieces into the scene file. A path moved would leave them behind, and a
 40 m wall is dozens of entities to diff.

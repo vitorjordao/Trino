@@ -1296,6 +1296,31 @@ fn a_palette_draws_shadow_has_no_holes_its_picture_lacks() {
     assert!(draw(holed) == whole, "the shadow has the texture's holes");
 }
 
+/// What to warm, one renderer each, and whether under MSAA. A whole warm-up
+/// holds up to 2,100 pipelines at once. A virtual Mac's GPU (CI's) refuses
+/// the next one somewhere past 1,000 of these, so there it goes in parts of
+/// at most about 600: a frame's settings, without the post stack's twins.
+fn whole_warm_up(adapter: &str) -> Vec<(PrecompileRequest, bool)> {
+    let passes = trino_core::LinearPasses {
+        reflection: true,
+        measured: true,
+        sky_table: true,
+        lamp_shadows: true,
+    };
+    let blend = trino_core::lit::LinearBlend::ALL;
+    let all = PrecompileRequest::EVERYTHING.with_surfaces().blocking();
+    let current = PrecompileRequest::CURRENT.with_surfaces().blocking();
+    if adapter.contains("Paravirtual") {
+        vec![
+            (current.with_linear(passes), true),
+            (current.with_linear_blend(blend), true),
+            (current.with_linear(passes).with_linear_blend(blend), false),
+        ]
+    } else {
+        vec![(all.with_linear(passes).with_linear_blend(blend), false)]
+    }
+}
+
 /// Every pipeline of the surface family a warm-up can name, for maps and
 /// palettes, with and without written depth: each builds (a shader that does
 /// not compile, or a layout that does not match it, panics), and a frame of
@@ -1303,16 +1328,8 @@ fn a_palette_draws_shadow_has_no_holes_its_picture_lacks() {
 #[test]
 fn every_surface_and_palette_variant_builds() {
     let _gpu = gpu();
-    let request = || {
-        let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
-        request.linear = Some(trino_core::LinearPasses {
-            reflection: true,
-            measured: true,
-            sky_table: true,
-            lamp_shadows: true,
-        });
-        request.linear_blend = Some(trino_core::lit::LinearBlend::ALL);
-        request.blocking()
+    let Some(adapter) = headless(SimProfile::Native).map(|r| r.adapter_info()) else {
+        return;
     };
     let mut counts = Vec::new();
     for (kind, palette, ground, depth) in [
@@ -1323,73 +1340,82 @@ fn every_surface_and_palette_variant_builds() {
         ("palette", true, false, false),
         ("palette and parallax", true, false, true),
     ] {
-        let Some(mut r) = headless(SimProfile::Native) else {
-            return;
-        };
-        r.set_internal_size(SIZE.0, SIZE.1);
-        r.note_data_map();
-        if palette {
-            upload(&mut r);
-        }
-        let p = Parallax {
-            depth_mm: 100,
-            steps: 32,
-            fade_dm: [120, 180],
-            flags: Parallax::WRITE_DEPTH,
-        };
-        let slot = trino_core::SurfaceLayer::new(
-            trino_core::SpriteId(8001),
-            1.0,
-            trino_core::LayerBlend::Multiply,
-        );
-        let soot = trino_core::SurfaceLayers::new(trino_core::SpriteId(8002), 1.0).with(0, slot);
-        let height = trino_core::SpriteId(8000);
-        let maps = trino_core::SurfaceMaps::NONE.with_height(height, 0);
-        let layers = match (palette, ground) {
-            (true, _) if depth => marching(&mut r, 100, Parallax::WRITE_DEPTH),
-            (true, _) => LayersId::NONE,
-            (false, false) if !depth => LayersId::NONE,
-            (false, false) => {
-                r.upload_sprite(height, SIDE, SIDE, &[128; (SIDE * SIDE * 4) as usize]);
-                r.surface(&Surface {
+        let mut count = 0;
+        for (request, msaa) in whole_warm_up(&adapter) {
+            let Some(mut r) = headless(SimProfile::Native) else {
+                return;
+            };
+            r.set_internal_size(SIZE.0, SIZE.1);
+            r.note_data_map();
+            r.set_msaa(msaa);
+            if palette {
+                upload(&mut r);
+            }
+            let p = Parallax {
+                depth_mm: 100,
+                steps: 32,
+                fade_dm: [120, 180],
+                flags: Parallax::WRITE_DEPTH,
+            };
+            let slot = trino_core::SurfaceLayer::new(
+                trino_core::SpriteId(8001),
+                1.0,
+                trino_core::LayerBlend::Multiply,
+            );
+            let soot =
+                trino_core::SurfaceLayers::new(trino_core::SpriteId(8002), 1.0).with(0, slot);
+            let height = trino_core::SpriteId(8000);
+            let maps = trino_core::SurfaceMaps::NONE.with_height(height, 0);
+            let layers = match (palette, ground) {
+                (true, _) if depth => marching(&mut r, 100, Parallax::WRITE_DEPTH),
+                (true, _) => LayersId::NONE,
+                (false, false) if !depth => LayersId::NONE,
+                (false, false) => {
+                    r.upload_sprite(height, SIDE, SIDE, &[128; (SIDE * SIDE * 4) as usize]);
+                    r.surface(&Surface {
+                        parallax: Some(p),
+                        ..Surface::of(maps)
+                    })
+                }
+                // A fourth slot, or (a parallax marches the slots by the UVs
+                // alone) three that the waterline wets.
+                (false, true) if !depth => {
+                    r.surface(&Surface::NONE.with_layers(soot.with(3, slot)))
+                }
+                (false, true) => r.surface(&Surface {
                     parallax: Some(p),
-                    ..Surface::of(maps)
-                })
+                    ..Surface::NONE.with_layers(soot.wetting().with_relief(25))
+                }),
+            };
+            r.precompile(&request);
+            let c = r.pipeline_counts();
+            eprintln!("{kind}: {} + {}", c.render_thread, c.precompiled);
+            count += c.render_thread + c.precompiled;
+            let tri = model("models/every");
+            r.upload_mesh(tri, mesh([0, 1, 2]));
+            let p = ModelParams {
+                layers,
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            };
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                for light in [None, Some(LinearLight::DEFAULT)] {
+                    frame(&mut r, |r| {
+                        r.set_linear_light(light.as_ref());
+                        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+                    });
+                }
+                for view in [DebugView::Depth, DebugView::Density] {
+                    assert!(r.set_debug_view(view));
+                    frame(&mut r, |r| {
+                        r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
+                    });
+                }
+                assert!(r.set_debug_view(DebugView::Off));
             }
-            // A fourth slot, or (a parallax marches the slots by the UVs
-            // alone) three that the waterline wets.
-            (false, true) if !depth => r.surface(&Surface::NONE.with_layers(soot.with(3, slot))),
-            (false, true) => r.surface(&Surface {
-                parallax: Some(p),
-                ..Surface::NONE.with_layers(soot.wetting().with_relief(25))
-            }),
-        };
-        r.precompile(&request());
-        let c = r.pipeline_counts();
-        counts.push((kind, c.render_thread + c.precompiled));
-        let tri = model("models/every");
-        r.upload_mesh(tri, mesh([0, 1, 2]));
-        let p = ModelParams {
-            layers,
-            double_sided: true,
-            ..ModelParams::DEFAULT
-        };
-        for hw in [true, false] {
-            r.set_hw_tnl(hw);
-            for light in [None, Some(LinearLight::DEFAULT)] {
-                frame(&mut r, |r| {
-                    r.set_linear_light(light.as_ref());
-                    r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
-                });
-            }
-            for view in [DebugView::Depth, DebugView::Density] {
-                assert!(r.set_debug_view(view));
-                frame(&mut r, |r| {
-                    r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &p);
-                });
-            }
-            assert!(r.set_debug_view(DebugView::Off));
         }
+        counts.push((kind, count));
     }
     eprintln!("pipelines after a whole warm-up: {counts:?}");
     let count = |i: usize| counts[i].1;

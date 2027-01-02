@@ -696,6 +696,9 @@ pub struct Off {
     pub at: (u32, u32),
     /// Pixels with a channel more than 2/255 off.
     pub over: usize,
+    /// And more than 6/255: past what a GPU's filter loses (it weighs
+    /// texels in 1/256 steps), a difference the eye finds.
+    pub far: usize,
     pub mean: f32,
 }
 
@@ -726,6 +729,7 @@ pub fn compare_to(
             off.pixels += 1;
             sum += d;
             off.over += (d > 2.0) as usize;
+            off.far += (d > 6.0) as usize;
             if d > off.worst {
                 (off.worst, off.at) = (d, (x, y));
             }

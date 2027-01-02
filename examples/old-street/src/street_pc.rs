@@ -47398,12 +47398,12 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "scenes/old-street/gen/decal-6c382443",
+        name: "scenes/old-street/gen/decal-6b3822b0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.1875], [0.0, 1.0, 0.0, 3.5625], [0.0, 0.0, 1.0, -0.6875]],
         },
-        model: Some(ModelId(0xc094ab4b)) /* scenes/old-street/gen/decal-6c382443 */,
+        model: Some(ModelId(0xfffa0f7d)) /* scenes/old-street/gen/decal-6b3822b0 */,
         params: ModelParams {
             tint: Color::rgba(255, 255, 255, 255),
             emissive: Color::rgba(0, 0, 0, 255),
@@ -47422,7 +47422,7 @@ pub static NODES: &[SceneNode] = &[
             submesh: 0,
             emissive_strength: EmissiveStrength(16),
             metal: 0,
-            flags: DrawFlags(11),
+            flags: DrawFlags(27),
             uv_scroll: UvScroll([0, 0]),
         },
         anim: None,

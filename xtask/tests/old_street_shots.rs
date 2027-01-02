@@ -37,8 +37,9 @@ use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
 const CAMERAS: [&str; 6] = ["street", "wall", "roof", "threshold", "inside", "birdseye"];
-/// The street's asset groups: its own and house A's room (issue #377).
-const GROUPS: [&str; 2] = ["old_street", "old_street_room"];
+/// The street's asset groups: its own, house A's room (issue #377) and the marks on
+/// the walls (issue #373; without them the decals draw as white patches).
+const GROUPS: [&str; 3] = ["old_street", "old_street_room", "decal_marks"];
 /// The cameras that look through house A's doorway, drawn with its door open.
 const DOOR_OPEN: [&str; 2] = ["threshold", "inside"];
 /// How far an open leaf stands swung into the room, as a game swings it: the

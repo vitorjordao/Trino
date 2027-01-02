@@ -424,8 +424,11 @@ def foot(x, y):
 def projector(name, at, axes, size, material, u=(0.0, 1.0), v=(0.0, 1.0)):
     """A decal's box: `at` and `axes` in the scene's coordinates (x, up, z)."""
     rot = ", ".join(n(a) for a in euler(*axes))
+    # (The marks one order over the fallen leaves: sorted by distance among them, the
+    # leaves' triangles cut the marks into a draw at every change of sheet, 113 draws.)
+    order = "order: 1, " if material == MARKS else ""
     return ent(name, f"transform: (pos: ({n(at[0])}, {n(at[1])}, {n(at[2])}), rot: ({rot}), scale: (1.0, 1.0, 1.0))",
-               f'decal: Some((material: "{material}", size: ({n(size[0])}, {n(size[1])}, {n(size[2])}), angle: 65.0, fade: 0.08, '
+               f'decal: Some((material: "{material}", size: ({n(size[0])}, {n(size[1])}, {n(size[2])}), angle: 65.0, fade: 0.08, {order}'
                f'rect: ({n(u[0])}, {n(v[0])}, {n(u[1])}, {n(v[1])})))')
 
 

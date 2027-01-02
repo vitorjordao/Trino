@@ -1144,6 +1144,9 @@ impl Thumbnailer {
         items: &[trino_scene::DrawItem],
         project: &Project,
     ) -> egui::ColorImage {
+        // A doorway's `stand_in` card is the game's, while its room is not
+        // loaded: the picture is of what is there.
+        let items: &Vec<_> = &items.iter().filter(|i| !i.stand_in()).collect();
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
         for item in items {

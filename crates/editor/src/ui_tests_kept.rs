@@ -121,6 +121,99 @@ fn what_moves_is_drawn_on_every_frame_and_what_is_still_once() {
     leave_temp_project(&repo);
 }
 
+/// A doorway's `stand_in` card covers a room that is not loaded, which a game
+/// does and an artist must not see: the Scene view draws it only while its
+/// portal is selected (and its door is not previewed open), in a prefab's own
+/// view too; a prefab's picture never has it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_doorways_card_is_drawn_only_while_its_door_is_selected() {
+    let doorway = r#"
+        (name: "street", transform: (pos: (0, 0, 50), rot: (0, 0, 0), scale: (1, 1, 1)),
+         vis: Some(Cell(size: (1, 1, 1), exterior: true))),
+        (name: "room", transform: (pos: (0, 0, 2), rot: (0, 0, 0), scale: (1, 1, 1)),
+         vis: Some(Cell(size: (4, 3, 4)))),
+        (name: "door", transform: (pos: (0, 0, 0), rot: (0, 0, 0), scale: (2, 2, 0.2)),
+         model: Some((path: "models/crate")),
+         vis: Some(Portal(size: (1, 1, 1), a: "room", b: "street", open: false,
+             stand_in: true))),"#;
+    let size = egui::vec2(1600.0, 1000.0);
+    let opened = temp_project_app_timed(size, 1.0 / 60.0, |_, to| {
+        let scene = format!("(version: 18, name: \"kept\", entities: [{doorway}])");
+        std::fs::write(to.join("scenes/kept.scene.ron"), scene).unwrap();
+        let prefab = format!("(version: 15, root: (name: \"doorway\", children: [{doorway}]))");
+        std::fs::write(to.join("prefabs/doorway.prefab.ron"), prefab).unwrap();
+    });
+    let Some((mut h, _tmp, repo)) = opened else {
+        return;
+    };
+    let look = |h: &mut Harness<'static, App>| {
+        let from = trino_core::Vec3::new(0.0, 1.5, -9.0);
+        let cam = &mut h.state_mut().scene_view.cam;
+        cam.look_from(from, trino_core::Vec3::ZERO);
+        settle(h);
+    };
+    let picture = |h: &mut Harness<'static, App>, select: Option<Vec<usize>>| {
+        h.state_mut().cmds.push(Cmd::Select(select));
+        h.run_steps(2);
+        // (Longer than a new selection's glow.)
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        h.run_steps(2);
+        h.state().scene_view.pixels()
+    };
+    let file = std::path::PathBuf::from("scenes/kept.scene.ron");
+    h.state_mut().cmds.push(Cmd::OpenScene(file));
+    h.run_steps(3);
+    assert_eq!(h.state().doc.scene.name, "kept");
+    look(&mut h);
+    let shut = picture(&mut h, None);
+    let asked = picture(&mut h, Some(vec![2]));
+    assert!(asked != shut, "the selected door's card shows");
+    assert!(picture(&mut h, Some(vec![1])) == shut, "not another's");
+    assert!(picture(&mut h, Some(vec![2])) == asked);
+    assert!(picture(&mut h, None) == shut, "it goes with the selection");
+    h.state_mut().doors.all = true;
+    assert!(
+        picture(&mut h, Some(vec![2])) == shut,
+        "the door is shown open"
+    );
+    h.state_mut().doors.all = false;
+    // The card is all the difference: without its model, nothing is drawn.
+    h.state_mut().doc.scene.get_mut(&[2]).unwrap().model = None;
+    assert!(picture(&mut h, None) == shut, "nothing else is there");
+
+    // The prefab's own view.
+    let prefab = "prefabs/doorway".to_string();
+    h.state_mut().cmds.push(Cmd::EditPrefab(prefab.clone()));
+    h.run_steps(3);
+    assert!(h.state().doc.is_prefab());
+    look(&mut h);
+    let shut = picture(&mut h, None);
+    assert!(
+        picture(&mut h, Some(vec![0, 2])) != shut,
+        "shows in the prefab"
+    );
+    assert!(picture(&mut h, None) == shut);
+
+    // The prefab's picture in the assets.
+    let mut placed = Scene::new("thumb");
+    let mut one = Entity::new("p");
+    one.prefab = Some(trino_scene::PrefabInstance::new(prefab));
+    placed.entities.push(one);
+    let app = h.state_mut();
+    let mut items = trino_scene::resolve(&placed, &app.lib, 0.0).items;
+    let card = app.thumbs.items(&items, &app.project);
+    for item in items.iter_mut().filter(|i| i.stand_in()) {
+        item.model = None;
+    }
+    assert!(
+        card == app.thumbs.items(&items, &app.project),
+        "no card in it"
+    );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// A still view is drawn again by each thing that changes its picture: what
 /// shows then is what a picture drawn anew does.
 #[test]

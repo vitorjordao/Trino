@@ -271,8 +271,8 @@ mod n3ds {
         Ok(())
     }
 
-    /// The showcase's game, built in its box: 47 KB that never stand on the
-    /// stack, which has 256.
+    /// The showcase's game, built in its box. By value it takes 47 KB of the
+    /// 256 KB stack where it stands and 138 KB while it is built.
     #[inline(never)]
     fn boxed_showcase() -> alloc::boxed::Box<showcase::ShowcaseGame> {
         let mut b = alloc::boxed::Box::<showcase::ShowcaseGame>::new_uninit();
@@ -830,7 +830,7 @@ mod n3ds {
                     // its final frame (the default panel) is the third
                     // golden, showcase_bottom.png.
                     runtime::log("TRINO_STEP:showcase panel\n");
-                    match showcase::panel::check_panel(renderer, audio) {
+                    match showcase::panel::check_panel_in(&mut boxed_showcase(), renderer, audio) {
                         Ok(true) => {
                             runtime::log("TRINO_STEP:showcase panel probed\n");
                             renderer.dump_framebuffer_bottom();

@@ -444,10 +444,12 @@ pub fn probe_panel_shifted(
 /// single screen or without read-back.
 pub fn check_panel(r: &mut dyn Renderer, audio: &mut dyn Audio) -> Result<bool, &'static str> {
     let mut game = ShowcaseGame::with_screen(Vec2::new(400.0, 240.0));
-    check_panel_on(&mut game, r, audio)
+    check_panel_in(&mut game, r, audio)
 }
 
-fn check_panel_on(
+/// [`check_panel`] on a fresh `game` of the caller's (47 KB, and three times
+/// that to build on the stack: the 3DS passes one it boxed).
+pub fn check_panel_in(
     game: &mut ShowcaseGame,
     r: &mut dyn Renderer,
     audio: &mut dyn Audio,

@@ -3958,6 +3958,11 @@ cargo test --workspace
   overflowed it in the self-test. `Box::new(big())` still builds the temporary in the
   caller's frame, so put such steps in their own `#[inline(never)]` function.
   `check_stack` fails the self-test above 60 KB.
+- **The 3DS main stack is 256 KB and an overflow is a run that stops without a word** (#381:
+  `stalled` after `TRINO_STEP:gpu tnl hub`, in every run). `ShowcaseGame::with_screen` takes
+  138 KB of stack while it builds a 47 KB game, and a helper that took the renderer, the audio
+  and the platform by value added the last 8 KB. Box the game with `boxed_showcase`, pass the
+  backends by reference; `TRINO_STACK:` lines say the peak and `check_stack` fails above 240 KB.
 - **An `n64_main!` game keeps the whole `N64Host` on its 64 KB stack**
   (`N64Host::main`'s frame, 7.9 KB), and `N64Host::measure` sits under the
   game's update and render too. A new `N64Platform` or `N64Renderer` field is

@@ -53,7 +53,7 @@ static BAKE: Mutex<()> = Mutex::new(());
 /// The repository; or, to measure `numbers` on another content, the folder in
 /// `TRINO_STREET_ROOT` (`assets/`, `scenes/`, `prefabs/`).
 fn root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("TRINO_STREET_ROOT") {
+    if let Some(dir) = std::env::var_os("TRINO_STREET_ROOT").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
     Path::new(env!("CARGO_MANIFEST_DIR"))

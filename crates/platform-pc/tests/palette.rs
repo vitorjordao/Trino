@@ -4,15 +4,16 @@
 //! profiles draw the vertex colors. GPU-gated like the goldens.
 
 mod common;
+#[path = "common/palette_data.rs"]
+mod palette_data;
 #[path = "common/surface_ref.rs"]
 mod surface_ref;
 
 use common::{headless, model, px};
+use palette_data::*;
 use trino_core::debug_view::density_of;
 use trino_core::lit::LinearLight;
-use trino_core::palette::{
-    ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
-};
+use trino_core::palette::{PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers};
 use trino_core::render3d::Camera3;
 use trino_core::{
     BillboardParams, Color, DebugView, Instance, LayersId, Light, LodFade, Mat34, Material,
@@ -23,110 +24,6 @@ use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PaletteArray, PcRenderer, SimProfile};
 
 const SIZE: (u32, u32) = (240, 160);
-const SIDE: u32 = 4;
-const PALETTE: &str = "surfaces/test";
-const BLEND: f32 = 0.25;
-
-/// The colors of the three surfaces; the second takes tint slot 1.
-const COLORS: [[u8; 3]; 3] = [[220, 60, 40], [200, 200, 200], [30, 90, 210]];
-
-fn id() -> PaletteId {
-    PaletteId::from_name(PALETTE)
-}
-
-/// A `TPAL` of the three surfaces, `side` texels a layer: no dirt, no
-/// variation.
-fn table(side: u32) -> Vec<u8> {
-    table_of(&COLORS, side)
-}
-
-/// As [`table`], with a surface of each color.
-fn table_of(colors: &[[u8; 3]], side: u32) -> Vec<u8> {
-    let n = colors.len();
-    let layers = array_layers(n);
-    let mut out = b"TPAL".to_vec();
-    out.extend_from_slice(&[1, n as u8, layers as u8, 0]);
-    out.extend_from_slice(&(side as u16).to_le_bytes());
-    out.extend_from_slice(&(side as u16).to_le_bytes());
-    for v in [2.0f32, BLEND, 1.0, 6.0, 0.0, 0.0] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&[255; 16]);
-    for (i, c) in colors.iter().enumerate() {
-        out.extend_from_slice(c);
-        out.push(u8::from(i == 1));
-        out.extend_from_slice(&1.0f32.to_le_bytes());
-        out.extend_from_slice(&1.0f32.to_le_bytes());
-        out.extend_from_slice(&[ENTRY_USED, i as u8, 0, 0]);
-    }
-    for array in [1000u32, 2000] {
-        for i in 0..layers {
-            out.extend_from_slice(&(array + i.min(n - 1) as u32).to_le_bytes());
-        }
-    }
-    out
-}
-
-/// Flat normal, fully rough, half high.
-const MAPS: [u8; 4] = [128, 128, 255, 128];
-
-fn upload(r: &mut PcRenderer) {
-    upload_of(r, &COLORS);
-}
-
-fn upload_of(r: &mut PcRenderer, surfaces: &[[u8; 3]]) {
-    r.upload_palette(id(), &table_of(surfaces, SIDE))
-        .expect("a whole table");
-    let layers = array_layers(surfaces.len());
-    let solid = |c: [u8; 4]| c.repeat((SIDE * SIDE) as usize);
-    let colors: Vec<_> = (0..layers)
-        .map(|i| {
-            let [r, g, b] = surfaces[i.min(surfaces.len() - 1)];
-            solid([r, g, b, 255])
-        })
-        .collect();
-    let maps = vec![solid(MAPS); layers];
-    for (which, data) in [(PaletteArray::Color, colors), (PaletteArray::Maps, maps)] {
-        let levels: Vec<[&[u8]; 1]> = data.iter().map(|l| [l.as_slice()]).collect();
-        let refs: Vec<&[&[u8]]> = levels.iter().map(|l| l.as_slice()).collect();
-        assert!(r.upload_palette_layers(id(), which, None, &refs));
-    }
-}
-
-/// A triangle facing the camera of [`camera`], its corners.
-const CORNERS: [[f32; 3]; 3] = [[-1.1, -0.9, 0.0], [0.0, 1.0, 0.0], [1.2, -0.8, 0.0]];
-
-/// A TMDL of the triangle with UVs and a `SURF` of `entries`.
-fn mesh(entries: [u8; 3]) -> Vec<u8> {
-    let mut out = b"TMDL".to_vec();
-    out.extend_from_slice(&3u32.to_le_bytes());
-    out.extend_from_slice(&3u32.to_le_bytes());
-    for v in CORNERS.as_flattened() {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    for v in [0.0f32, 0.0, -1.0].repeat(3) {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out.extend_from_slice(&[255; 12]);
-    for i in [0u16, 1, 2] {
-        out.extend_from_slice(&i.to_le_bytes());
-    }
-    out.extend_from_slice(b"TXUV");
-    out.extend_from_slice(&24u32.to_le_bytes());
-    for v in [0.0f32, 1.0, 0.5, 0.0, 1.0, 1.0] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out.extend_from_slice(b"SURF");
-    out.extend_from_slice(&20u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&id().0.to_le_bytes());
-    for e in entries {
-        out.extend_from_slice(&[e, 0, 255, 0]);
-    }
-    out
-}
-
 fn camera() -> Camera3 {
     Camera3 {
         eye: Vec3::new(0.0, 0.0, -2.4),

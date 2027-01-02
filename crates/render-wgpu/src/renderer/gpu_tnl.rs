@@ -1762,7 +1762,9 @@ impl GpuTnl {
             && self.view.is_none();
         self.pending.truncate(mark);
         self.pending_inst.truncate(draw.first as usize);
-        let words = words.filter(|_| one)?;
+        // A tint of the draw's own (a palette's mean color, with no light set
+        // left) would be lost: `push_plants` writes each plant's.
+        let words = words.filter(|w| one && w.misc[0] == pack(Color::WHITE))?;
         let words = (words.misc[2], words.misc[3], words.palette);
         Some(Probe { draw, words })
     }

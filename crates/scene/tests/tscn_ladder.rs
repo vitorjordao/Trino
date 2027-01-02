@@ -402,8 +402,8 @@ fn each_version_loads_and_the_next_is_refused() {
         ),
     ] {
         assert_eq!(version(&blob), v);
-        // (The versions from the surfaces' to the levels' are other issues' of #381.)
-        for next in [TSCN_CASCADES_VERSION + 1] {
+        // The one after the newest, and one far past it.
+        for next in [TSCN_CASCADES_VERSION + 1, u16::MAX] {
             let mut other = blob.clone();
             other[4..6].copy_from_slice(&next.to_le_bytes());
             assert_eq!(

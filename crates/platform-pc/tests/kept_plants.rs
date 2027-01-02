@@ -4,6 +4,9 @@
 //!
 //! [`PcRenderer::set_kept_plants`]: trino_platform_pc::PcRenderer::set_kept_plants
 
+#[path = "common/palette_data.rs"]
+mod palette_data;
+
 use std::path::PathBuf;
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
@@ -462,4 +465,39 @@ fn every_run_of_a_species_in_a_patch_is_drawn() {
     assert_eq!(Foliage::parse(&foliage).unwrap().draw(&mut r, &whole()), 28);
     r.end_frame();
     assert_eq!(r.frame_times().kept_plants, 28);
+}
+
+/// A palette that can't shade a plant (no light set left) gives it its
+/// surfaces' mean color, which a kept plant's own tint would replace: such a
+/// species is drawn plant by plant.
+#[test]
+fn a_plant_whose_palette_finds_no_light_set_keeps_its_color() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    const LEAF: ModelId = ModelId(3);
+    palette_data::upload(&mut r);
+    r.upload_mesh(LEAF, palette_data::mesh([0, 0, 0]));
+    let roots = grid(-3.0, 1.0, 7, 5);
+    let foliage = blob(LEAF, &[&[&roots]]);
+    // Shaded, the species is kept.
+    let (_, kept) = both(&mut r, &foliage, &whole(), |_| {}, "shaded");
+    assert_eq!(kept, 35);
+    // Every light state taken, by draws beyond the plants.
+    let spent = |r: &mut PcRenderer| {
+        let turn = trino_core::math3d::Quat::IDENTITY;
+        let behind = Mat34::from_trs(Vec3::new(0.0, 0.0, 14.0), turn, Vec3::new(1.0, 1.0, 1.0));
+        for i in 0..600 {
+            r.set_light(&Light {
+                ambient: i as f32 / 600.0,
+                ..Light::DEFAULT
+            });
+            r.draw_model_matrix(LEAF, &behind, Material::VertexLit, &ModelParams::DEFAULT);
+        }
+        r.set_light(&light(0.4));
+    };
+    let (_, kept) = both(&mut r, &foliage, &whole(), spent, "no light set left");
+    assert!(r.frame_times().light_refused > 0, "no set ran out");
+    assert_eq!(kept, 0);
 }

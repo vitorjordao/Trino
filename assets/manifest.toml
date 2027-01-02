@@ -1475,6 +1475,18 @@ author = "Rob Tuytel"
 source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (occlusion and roughness resized and packed)"
 license = "CC0-1.0"
 
+[sprites.street_stone_h]
+file = "old_street/stone_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+groups = ["old_street"]
+
+[sprites.street_stone_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: castle_wall_varriation, https://polyhaven.com/a/castle_wall_varriation (displacement map resized, levels stretched)"
+license = "CC0-1.0"
+
 [sprites.street_plaster]
 file = "old_street/plaster_color.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
@@ -1581,6 +1593,18 @@ groups = ["old_street"]
 kind = "downloaded"
 author = "Rob Tuytel"
 source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (occlusion and roughness resized and packed)"
+license = "CC0-1.0"
+
+[sprites.street_cobbles_h]
+file = "old_street/cobbles_height.png"
+kind = "height"
+formats = { pc = "BC4", web = "KTX2-UASTC" }
+groups = ["old_street"]
+
+[sprites.street_cobbles_h.origin]
+kind = "downloaded"
+author = "Rob Tuytel"
+source = "Poly Haven: cobblestone_floor_04, https://polyhaven.com/a/cobblestone_floor_04 (displacement map resized, levels stretched)"
 license = "CC0-1.0"
 
 [sprites.street_tiles]

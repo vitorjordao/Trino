@@ -39,6 +39,9 @@ SMALL = {"timber", "grass"}
 MAPS = {"normal": ("nor_gl", 512), "height": ("Displacement", 512)}
 # The packed map's side: occlusion and roughness change slowly.
 ORM = 256
+# The height maps' range, `-level`: a scan's relief fills a small part of its picture, and the
+# parallax of issue #366 takes the depth from the whole of it. Stones level out at the top.
+HEIGHT_LEVEL = {"stone": "45%,92%", "cobbles": "20%,90%"}
 # The floor of the packed map's channels, `+level`: black becomes this, white stays.
 # The scans' colors still hold some of their own shade, so the deepest occlusion is lifted;
 # the two woods are read as glossy and flare white under the sun, so they are made matte.
@@ -147,8 +150,11 @@ def main():
             if ours == "normal":
                 normal_map(source(kind), size, out / f"{name}_{ours}.png")
                 continue
+            there = out / f"{name}_{ours}.png"
             magick(source(kind), "-alpha", "off", "-colorspace", "Gray", "-resize", f"{size}x{size}", "-depth", 8, *PLAIN,
-                   f"PNG:{out / f'{name}_{ours}.png'}")
+                   f"PNG:{there}")
+            if name in HEIGHT_LEVEL:
+                magick(there, "-level", HEIGHT_LEVEL[name], "-depth", 8, *PLAIN, f"PNG:{there}")
         packed = []
         for kind, floor in (("AO", AO_FLOOR), ("Rough", ROUGH_FLOOR)):
             packed += ["(", source(kind), "-alpha", "off", "-colorspace", "Gray", "-resize", f"{ORM}x{ORM}",

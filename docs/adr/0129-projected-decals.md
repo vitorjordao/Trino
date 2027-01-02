@@ -122,8 +122,8 @@ the N64 is alpha tested, not blended, so the marks have hard dithered edges ther
 
 `sprites/decals` (64 × 64, `tools/decal_sheet.py`, material `materials/grime`) stays as the
 self-test's sheet. Its step (`decals`, every target) draws the corner of two walls and a
-sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares and
-the browsers keep the frame as a golden, `decals_corner`.
+sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares,
+Azahar and the browsers keep the frame as a golden, `decals_corner`.
 
 ## What doesn't work
 

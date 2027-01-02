@@ -369,7 +369,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
-  list|inspect|check`. A model without a palette bakes byte for byte as before.
+  list|inspect|check`. A model without a palette bakes byte for byte as before. A palette that only
+  models left out of the PC and the Web by `platforms` name is not baked for them.
   `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
   masks of a glTF that names no palette.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline

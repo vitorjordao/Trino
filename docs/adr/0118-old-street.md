@@ -81,8 +81,10 @@ merges the wave blesses once, looks, and photographs the page again.
 `xtask/tests/old_street_shots.rs` draws a frame the way the scene player does: blocks and mip
 chains, 4x MSAA on the High preset, cells and portals, local lights, a material per range.
 `cargo xtask scene shot` has none of the first three and ignores `materials`, so its picture of
-this scene is not the reference. The console pictures are the PC renderer's looks, not ares or
-Azahar frames.
+this scene is not the reference. The N64 and 3DS pictures of the street are the PC renderer's
+console looks, not ares or Azahar frames. What runs in those emulators is the walk into house A
+(`examples/old-street`, a build of its own): its recording replays to the PC's state hashes in
+ares, which CI repeats, and in Azahar, run by hand. No golden frame of it is kept on either.
 
 ## Cost
 

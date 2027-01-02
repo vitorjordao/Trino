@@ -3,6 +3,7 @@
 //! entries, the two counts whose arrays a GL driver would read as a cube map
 //! without the padding layer. The host uploads the palette and the mesh (the
 //! PC and the browsers; the consoles draw the mean colors their bake wrote).
+//! The consoles' side is [`crate::palette_mean`].
 
 use trino_core::palette::{ENTRY_USED, PaletteId, array_layers};
 use trino_core::render3d::Camera3;

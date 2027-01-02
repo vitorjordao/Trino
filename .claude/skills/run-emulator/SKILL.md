@@ -79,6 +79,11 @@ detects it and runs `run_self_test` (`apps/<console>/src/…`):
    FOG taps through `update`. Its last frame is the third golden,
    `showcase_bottom.png`. It runs last so its toggles cannot leak renderer state
    (the texture filter persists) into castle64's goldens.
+8. N64 and 3DS, each its own golden: `decals_corner` (the `decals` step's corner) and
+   `palette_mean` (`castle64::surface_palette::console_picture`: a palette model in the mean
+   colors the console's bake folded into it, each square probed). The PC has no such
+   model: `asset-pipeline/tests/console_palette_wall.rs` holds the colors there. A new
+   3DS golden is only written to `target/3ds/` until it is committed.
 
 The `dual screen` step probes both 3DS screens through `read_screen_pixel(Screen, ..)`
 (`trino_debug_pixel(x, y, bottom)` in the shim), drawing the probed frame three

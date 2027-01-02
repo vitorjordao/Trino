@@ -2918,3 +2918,72 @@ topology = { allow = ["open-borders", "islands"], reason = "a doorway against a 
 [models.trim_doorway.origin]
 kind = "original"
 source = "built by tools/blender/trim_doorway.py"
+
+# ---- the consoles' palette wall (issue #367, ADR 0123) ----
+# `tools/palette_wall.py` writes these. Only the consoles bake the model (its
+# vertices take the entries' mean colors), so the PC and the Web hold no array
+# for the palette; the `surface palette` step of the N64 and 3DS self-tests
+# loads the group, draws it and unloads it.
+[groups.selftest_palette]
+
+[models.selftest_palette]
+file = "models/selftest_palette.glb"
+palette = "surfaces/selftest-console"
+platforms = ["n64", "3ds"]
+groups = ["selftest_palette"]
+topology = { allow = ["open-borders", "islands"], reason = "five separate squares, one per probe" }
+
+[models.selftest_palette.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"
+
+[palettes.selftest-console]
+file = "surfaces/selftest-console.palette.ron"
+
+[palettes.selftest-console.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"
+
+[sprites.selftest_pal_plaster]
+file = "sprites/selftest_pal_plaster.png"
+palette_only = true
+
+[sprites.selftest_pal_plaster.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"
+
+[sprites.selftest_pal_brick]
+file = "sprites/selftest_pal_brick.png"
+palette_only = true
+
+[sprites.selftest_pal_brick.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"
+
+[sprites.selftest_pal_moss]
+file = "sprites/selftest_pal_moss.png"
+palette_only = true
+
+[sprites.selftest_pal_moss.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"
+
+[sprites.selftest_pal_dirt]
+file = "sprites/selftest_pal_dirt.png"
+palette_only = true
+
+[sprites.selftest_pal_dirt.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/palette_wall.py"
+license = "CC0-1.0"

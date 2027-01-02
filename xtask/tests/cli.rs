@@ -450,6 +450,9 @@ fn assets_pc_bakes_the_repo_manifest() {
         // Tuning tables the PC follows (issue #184): all are `live`.
         "tuning",
     ]) - not_pc;
+    // A `palette_only` sprite is read into its palette and baked nowhere
+    // (issue #367).
+    let all = all - parsed.sprites.values().filter(|d| d.palette_only).count();
     // A font bakes twice under one handle: atlas sprite + glyph table; the
     // project mix (`assets/audio.toml`) is one more asset, `audio/mixer`.
     // `per_language` fonts (issue #59) add an atlas per other language.

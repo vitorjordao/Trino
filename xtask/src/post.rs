@@ -846,6 +846,7 @@ pub fn shot_scenes(
             r.set_shadows(resolved.shadows.as_ref());
             r.set_shadow_receivers(&resolved.receivers());
             r.set_post(resolved.post.as_ref());
+            r.set_wind(time, env.core_wind().as_ref());
             lamps.apply(&mut r);
             if resolved.items.iter().any(|i| i.liquid.is_some()) {
                 r.set_water(time, &[]);

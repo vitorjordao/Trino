@@ -8,12 +8,13 @@ use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CELL_ENV_TAG,
     TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_DOORS_TAG, TSCN_ENV_BYTES,
     TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_FOLIAGE_VERSION, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
-    TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
-    TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid, node_surface,
-    node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
+    TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_ENV_WIND_AT, TSCN_FOLIAGE_VERSION,
+    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION, TSCN_MAGIC,
+    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION,
+    TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TSCN_WIND_VERSION, has_material,
+    node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
+    node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -211,7 +212,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         || cutoff
         || toon
         || sets.is_some()
-        || lods;
+        || lods
+        || scene.environment.wind.is_some();
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -271,7 +273,8 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     // v22's, at length 0 without a chunk.)
     // Plants (v26) sit on v23's layout too.
     let plants = chunks.get(trino_core::foliage::FOLI_TAG).is_some();
-    let v23 = sets.is_some() || painted || lods || plants;
+    let wind = env.core_wind();
+    let v23 = sets.is_some() || painted || lods || plants || wind.is_some();
     let v22 = chunked || v23;
     let v19 = tables || cutoff || toon || v22;
     if lights.is_some() || blocks || types || v19 {
@@ -288,6 +291,15 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let sets_at = out.len();
     if v23 {
         out.extend_from_slice(&[0; TSCN_ENV_SETS_BYTES]);
+    }
+    // The wind (v29), behind everything before it.
+    if let Some(w) = wind {
+        debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_WIND_AT);
+        let len = w.direction.x.hypot(w.direction.y);
+        let axis = |v: f32| (v / len.max(1e-6) * 32767.0).round() as i16;
+        out.extend_from_slice(&axis(w.direction.x).to_le_bytes());
+        out.extend_from_slice(&axis(w.direction.y).to_le_bytes());
+        f32s(&mut out, &[w.strength, w.gust]);
     }
 
     let mut strings = Vec::new();
@@ -632,6 +644,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     }
     if lods {
         version = TSCN_LODS_VERSION;
+    }
+    if wind.is_some() {
+        version = TSCN_WIND_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

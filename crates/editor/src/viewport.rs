@@ -1182,6 +1182,7 @@ impl Viewport {
         // Water surfaces flow with the preview clock; ripples dropped from
         // the material inspector ring out.
         r.set_water(input.water.0, input.water.1);
+        r.set_wind(input.water.0, env.core_wind().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // What the selected camera sees, before any draw of this view.

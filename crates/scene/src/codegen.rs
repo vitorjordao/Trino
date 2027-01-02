@@ -264,6 +264,23 @@ pub fn to_rust_of(
         None => "None".into(),
     };
     let _ = writeln!(out, "pub const POST: Option<PostSettings> = {post};\n");
+    // The wind (issue #374), only for a scene that has one:
+    // `Renderer::set_wind(time, WIND.as_ref())` every frame.
+    if let Some(w) = env.core_wind() {
+        let _ = writeln!(
+            out,
+            "pub const WIND: Option<trino_core::wind::Wind> = Some(trino_core::wind::Wind {{\n    \
+             direction: trino_core::Vec2 {{ x: {}, y: {} }},\n    strength: {},\n    gust: {},\n    \
+             gust_size: {},\n    gust_speed: {},\n    flutter: {},\n}});\n",
+            f(w.direction.x),
+            f(w.direction.y),
+            f(w.strength),
+            f(w.gust),
+            f(w.gust_size),
+            f(w.gust_speed),
+            f(w.flutter)
+        );
+    }
     let receivers: Vec<String> = resolved
         .receivers()
         .iter()

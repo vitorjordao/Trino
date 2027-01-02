@@ -68,6 +68,22 @@ impl Wind {
         flutter: 0.015,
     };
 
+    /// Most strength a scene's wind has.
+    pub const MAX_STRENGTH: f32 = 4.0;
+
+    /// The wind a scene's `environment.wind` says: where it blows, how hard
+    /// and how much it gusts, each held to its range; the size of the gusts,
+    /// their speed and the shake of the leaves are [`BREEZE`](Self::BREEZE)'s.
+    pub fn of_scene(direction: [f32; 2], strength: f32, gust: f32) -> Wind {
+        let held = |v: f32, most: f32| if v >= 0.0 { v.min(most) } else { 0.0 };
+        Wind {
+            direction: Vec2::new(direction[0], direction[1]),
+            strength: held(strength, Self::MAX_STRENGTH),
+            gust: held(gust, 1.0),
+            ..Self::BREEZE
+        }
+    }
+
     /// What the wind is at `time` seconds, ready to sample.
     pub fn at_time(&self, time: f32) -> WindFrame {
         let (x, z) = (self.direction.x, self.direction.y);

@@ -546,6 +546,7 @@ impl ScenePlayer {
         // Stereo 3D (the 3DS profile's preview, TRINO_STEREO): before any
         // top-screen draw.
         r.set_stereo(env.core_stereo().as_ref());
+        r.set_wind(self.time, env.core_wind().as_ref());
         let cp = self.pitch.cos();
         let camera = Camera3 {
             eye: self.target

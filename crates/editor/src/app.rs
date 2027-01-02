@@ -7797,7 +7797,12 @@ impl eframe::App for App {
         };
         // (A console may show what the PC does not.)
         let of_console = !self.game_is_pc && !self.game_behind;
-        let has_anim = moves(&self.index, &self.kept, &self.resolved)
+        // (Plants move in the scene's wind.)
+        let blows = self.doc.scene.environment.wind.is_some()
+            && (self.resolved.items.iter())
+                .any(|i| i.art.as_ref().is_some_and(|a| a.foliage.is_some()));
+        let has_anim = blows
+            || moves(&self.index, &self.kept, &self.resolved)
             || (of_console && moves(&self.index_game, &self.kept_game, &self.resolved_game))
             || !self.ripples.is_empty();
         if self.animate && has_anim {

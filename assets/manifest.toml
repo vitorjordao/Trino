@@ -2254,11 +2254,18 @@ file = "models/old_street/street_ground.glb"
 mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
-# What a walker stands on: 2 m a step.
-collision = "models/old_street/street_walk.glb"
 platforms = ["pc", "web"]
 groups = ["old_street"]
 topology = { allow = ["islands", "open-borders"], reason = "many pieces that touch (stones, timbers, tiles), open where the next part, the wall behind it or the ground closes it" }
+
+# What a walker stands on: 2 m a step, drawn nowhere. A model of its own, on every platform,
+# because the ground that is drawn is not baked for the consoles.
+[models.street_walk]
+file = "models/old_street/street_walk.glb"
+mirror_x = true
+collision = "visual"
+groups = ["old_street"]
+topology = { allow = ["islands", "open-borders"], reason = "a strip a step wide, open at its edges, its steps' rows apart" }
 
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"

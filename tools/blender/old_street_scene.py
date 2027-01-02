@@ -377,9 +377,8 @@ def scene():
     worlds = []
     for m, fields in (("street_ground", ""), ("street_cobbles", ""), ("street_far", "")):
         worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"))', NO_CONSOLE))
-    # What a walker stands on: the ground's collision (`street_ground`'s, a light mesh), where
-    # the ground is drawn.
-    worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_ground")))', NO_CONSOLE))
+    # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
+    worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
     for i in range(len(plan.STRETCHES)):
         worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE))

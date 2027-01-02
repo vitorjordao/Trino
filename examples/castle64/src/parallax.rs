@@ -265,6 +265,17 @@ pub fn parallax(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     for _ in 0..3 {
         parallax_frame(renderer)?;
     }
+    // After a warm-up, the march's pipelines are asked at the first sight of
+    // a parallax, which draws it flat until they are in. (A browser builds
+    // them between its tasks, so a step can't wait for them there: the web
+    // self-test asks for no warm-up before this one.)
+    while cfg!(not(target_arch = "wasm32")) && !renderer.precompile_status().is_done() {
+        if renderer.precompile_status().elapsed_us > 300_000_000 {
+            return Err("parallax: its warm-up is still running after 300 s");
+        }
+        parallax_frame(renderer)?;
+    }
+    parallax_frame(renderer)?;
     let size = (caps.screen_width.into(), caps.screen_height.into());
     Ok(check_parallax(&caps, size, |x, y| renderer.read_pixel(x, y))?.is_some())
 }

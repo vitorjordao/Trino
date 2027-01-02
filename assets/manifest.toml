@@ -708,6 +708,13 @@ license = "CC0-1.0"
 [scenes.showcase]
 file = "scenes/showcase.scene.ron"
 
+# The reference street (issue #361): a game that ships its exported code still needs its
+# decals' meshes, which the bake makes from the scene.
+[scenes.old-street]
+file = "scenes/old-street.scene.ron"
+blob = false
+groups = ["old_street"]
+
 # Portal/cell demo (three rooms); loaded by the console self-tests.
 [scenes.interior]
 file = "scenes/interior.scene.ron"
@@ -1777,6 +1784,18 @@ mipmaps = true
 groups = ["old_street"]
 
 [sprites.street_leaf.origin]
+kind = "original"
+author = "Trino"
+source = "painted by tools/blender/old_street_paint.py"
+
+# The leaves a decal lays on the ground (issue #373). No console draws the street's marks.
+[sprites.street_litter]
+file = "old_street/litter.png"
+formats = { pc = "BC7", n64 = "CI4", 3ds = "RGBA5551", web = "KTX2-UASTC" }
+mipmaps = true
+groups = ["old_street"]
+
+[sprites.street_litter.origin]
 kind = "original"
 author = "Trino"
 source = "painted by tools/blender/old_street_paint.py"

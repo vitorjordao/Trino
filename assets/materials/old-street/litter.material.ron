@@ -1,0 +1,2 @@
+// Fallen leaves against the old street's walls (issue #373): tools/blender/old_street_paint.py.
+(version: 1, texture: Some("sprites/street_litter"), decal: true)

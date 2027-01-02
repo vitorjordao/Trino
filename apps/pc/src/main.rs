@@ -33,6 +33,8 @@
 //! - `TRINO_BOT=green|full` — castle64's waypoint bot plays instead of the
 //!   keyboard, and the app exits when its run is over (a reproducible PC
 //!   recording: `TRINO_BOT=green TRINO_RECORD=run.trec`).
+//! - `TRINO_GAME=old-street` — run `examples/old-street`: the street, house
+//!   A's door and its room (issue #361).
 //! - `TRINO_GAME=solid-eleven` — run `examples/solid-eleven` (the football
 //!   demo) on `trino-runner-pc`, the host its template uses: its own assets
 //!   (`examples/solid-eleven/assets`, baked to `target/solid-eleven/assets/pc`),
@@ -129,6 +131,11 @@ fn recorded_update<'a, G: trino_core::Game>(
         game.update_with(platform, &players.players[0], audio, dt);
         session.after(game, players, dt);
     }
+}
+
+/// `TRINO_GAME=old-street`: the walk into house A (`examples/old-street`).
+fn old_street() -> bool {
+    std::env::var("TRINO_GAME").as_deref() == Ok("old-street")
 }
 
 /// `TRINO_GAME=solid-eleven`: the football demo, with its own asset set.
@@ -681,6 +688,14 @@ fn main() {
         config.save_name = "solid-eleven".into();
         config.default_profile = Some(trino_platform_pc::SimProfile::Native);
         trino_runner_pc::run(config, solid_eleven::SolidElevenGame::new);
+        return;
+    }
+
+    if old_street() && std::env::var_os("TRINO_SCENE").is_none() {
+        let mut config = trino_runner_pc::RunConfig::new("Old Street", ".");
+        config.save_name = "old-street".into();
+        config.default_profile = Some(trino_platform_pc::SimProfile::Native);
+        trino_runner_pc::run(config, old_street::OldStreetGame::new);
         return;
     }
 

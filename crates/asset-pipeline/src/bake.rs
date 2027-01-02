@@ -1147,6 +1147,10 @@ fn bake_in(
             std::fs::read(out_dir.join(file)).ok()
         }),
     };
+    // Built once, for the runs of every scene.
+    if !scenes.is_empty() {
+        facts.collision = crate::collision::ground_meshes(assets_root);
+    }
     let scene_bake = crate::products::bake::SceneBake {
         assets_root,
         out_dir,

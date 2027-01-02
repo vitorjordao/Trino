@@ -14,6 +14,10 @@
 // The speed blur (`trino_core::post::SpeedBlur`) is a radial blur toward a
 // center in two steps: `fs_speed_gather` at half size, then the composite's
 // taps of it (see `SpeedBlur::along` for the geometry both follow).
+//
+// The composite also stretches a scaled scene onto the picture. Sharpened,
+// that is two passes (`fs_tone` at the scene's size, `fs_post_scaled`);
+// else one (`fs_post`).
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -317,59 +321,52 @@ fn pcg(v: u32) -> u32 {
     return (w >> 22u) ^ w;
 }
 
-@fragment
-fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
-    let uv = in.uv * comp.uv_scale;
-    let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb * comp.bloom;
-    if comp.view == 1u {
-        return vec4<f32>(clamp(encode3(bloom), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+// The speed blur's share of the pixel at `uv` of the picture: `x` is
+// `SpeedBlur::fade` (0 inside the inner radius and without the blur: the
+// sharp pixel alone; 1 once the streak is a few pixels long: the blur
+// alone), `y` the streak's reach.
+fn speed_share(uv: vec2<f32>) -> vec2<f32> {
+    if comp.speed <= 0.0 {
+        return vec2<f32>(0.0, 1.0);
     }
-    let center = textureSampleLevel(t_scene, s_lin, clamp(uv, comp.texel * 0.5, comp.uv_max), 0.0);
-    // The speed blur's share of this pixel (`SpeedBlur::fade`): 0 inside
-    // the inner radius and without it (the sharp pixel alone), 1 once the
-    // streak is a few pixels long (the blur alone).
-    var fade = 0.0;
-    var reach = 1.0;
-    let sd = in.uv - comp.speed_center;
-    if comp.speed > 0.0 {
-        let w = speed_weight(in.uv, comp.speed_center, comp.speed_inner, comp.speed_feather);
-        reach = max(1.0 - comp.speed * w, 0.05);
-        fade = clamp((1.0 - reach) * length(sd * comp.speed_size) * comp.speed_fade, 0.0, 1.0);
+    let w = speed_weight(uv, comp.speed_center, comp.speed_inner, comp.speed_feather);
+    let reach = max(1.0 - comp.speed * w, 0.05);
+    let sd = uv - comp.speed_center;
+    return vec2<f32>(clamp((1.0 - reach) * length(sd * comp.speed_size) * comp.speed_fade, 0.0, 1.0), reach);
+}
+
+// The gather read along the whole streak of the pixel at `uv`, one tap per
+// gathered sub-streak, geometrically (`SpeedBlur::along`), toned; light is
+// averaged as squares, like the gather.
+fn streaked(uv: vec2<f32>, reach: f32, bloom: vec3<f32>) -> vec3<f32> {
+    let sd = uv - comp.speed_center;
+    let ratio = exp2(log2(reach) / comp.speed_taps);
+    var scale = 1.0;
+    var sum = vec3<f32>(0.0);
+    let n = u32(comp.speed_taps);
+    for (var k = 0u; k < n; k = k + 1u) {
+        let a = textureSampleLevel(t_speed, s_lin, comp.speed_center + sd * scale, 0.0).rgb;
+        sum += a * a;
+        scale *= ratio;
     }
-    var c = vec3<f32>(0.0);
-    if fade < 1.0 {
-        c = toned(center.rgb, bloom);
-        if comp.sharpen > 0.0 {
-            // The upscale's contrast-adaptive sharpening, on toned values.
-            let t = comp.texel;
-            let n = toned(scene_at(uv + vec2<f32>(0.0, -t.y)), bloom);
-            let w = toned(scene_at(uv + vec2<f32>(-t.x, 0.0)), bloom);
-            let e = toned(scene_at(uv + vec2<f32>(t.x, 0.0)), bloom);
-            let s = toned(scene_at(uv + vec2<f32>(0.0, t.y)), bloom);
-            let lo = min(min(min(n, w), min(e, s)), c);
-            let hi = max(max(max(n, w), max(e, s)), c);
-            let amp = sqrt(clamp(min(lo, vec3<f32>(1.0) - hi) / max(hi, vec3<f32>(1.0 / 255.0)), vec3<f32>(0.0), vec3<f32>(1.0)));
-            let k = amp * (-1.0 / mix(8.0, 5.0, clamp(comp.sharpen, 0.0, 1.0)));
-            c = clamp((c + (n + w + e + s) * k) / (vec3<f32>(1.0) + 4.0 * k), vec3<f32>(0.0), vec3<f32>(1.0));
-        }
-    }
-    if fade > 0.0 {
-        // The gather read along the whole streak, one tap per gathered
-        // sub-streak, geometrically (`SpeedBlur::along`); light averaged
-        // as squares, like the gather.
-        let ratio = exp2(log2(reach) / comp.speed_taps);
-        var scale = 1.0;
-        var sum = vec3<f32>(0.0);
-        let n = u32(comp.speed_taps);
-        for (var k = 0u; k < n; k = k + 1u) {
-            let a = textureSampleLevel(t_speed, s_lin, comp.speed_center + sd * scale, 0.0).rgb;
-            sum += a * a;
-            scale *= ratio;
-        }
-        // The gather holds display values, whatever the scene does.
-        let mean = decode3(sqrt(sum / comp.speed_taps));
-        c = mix(c, toned_light(mean, bloom), fade);
-    }
+    // The gather holds display values, whatever the scene does.
+    let mean = decode3(sqrt(sum / comp.speed_taps));
+    return toned_light(mean, bloom);
+}
+
+// The upscale's contrast-adaptive sharpening (`upscale.wgsl`), of toned
+// values: the centre against its four neighbours a scene texel away.
+fn sharpened(c: vec3<f32>, n: vec3<f32>, w: vec3<f32>, e: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
+    let lo = min(min(min(n, w), min(e, s)), c);
+    let hi = max(max(max(n, w), max(e, s)), c);
+    let amp = sqrt(clamp(min(lo, vec3<f32>(1.0) - hi) / max(hi, vec3<f32>(1.0 / 255.0)), vec3<f32>(0.0), vec3<f32>(1.0)));
+    let k = amp * (-1.0 / mix(8.0, 5.0, clamp(comp.sharpen, 0.0, 1.0)));
+    return clamp((c + (n + w + e + s) * k) / (vec3<f32>(1.0) + 4.0 * k), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// What the picture's own pixels get: the grading, the vignette, the grain.
+fn finished(color: vec3<f32>, uv: vec2<f32>, pixel: vec2<f32>) -> vec3<f32> {
+    var c = color;
     if comp.lut_n > 0.0 || comp.lut_b_n > 0.0 {
         var a = c;
         if comp.lut_n > 0.0 {
@@ -388,14 +385,69 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
         c = a;
     }
     if comp.vignette > 0.0 {
-        let d = (in.uv - vec2<f32>(0.5)) * 2.0;
+        let d = (uv - vec2<f32>(0.5)) * 2.0;
         let r = sqrt(dot(d, d) * 0.5);
         c *= 1.0 - comp.vignette * smoothstep(0.35, 0.95, r);
     }
     if comp.grain > 0.0 {
-        let p = vec2<u32>(in.clip.xy);
+        let p = vec2<u32>(pixel);
         let h = pcg(p.x + pcg(p.y + pcg(comp.seed)));
         c += vec3<f32>((f32(h >> 8u) / 16777216.0 - 0.5) * comp.grain * 0.16);
     }
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), center.a);
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The whole composite in one pass: a scene of the picture's size or larger,
+// or one stretched onto it without sharpening.
+@fragment
+fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
+    let uv = in.uv * comp.uv_scale;
+    let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb * comp.bloom;
+    if comp.view == 1u {
+        return vec4<f32>(clamp(encode3(bloom), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
+    let center = textureSampleLevel(t_scene, s_lin, clamp(uv, comp.texel * 0.5, comp.uv_max), 0.0);
+    let share = speed_share(in.uv);
+    var c = vec3<f32>(0.0);
+    if share.x < 1.0 {
+        c = toned(center.rgb, bloom);
+    }
+    if share.x > 0.0 {
+        c = mix(c, streaked(in.uv, share.y, bloom), share.x);
+    }
+    return vec4<f32>(finished(c, in.uv, in.clip.xy), center.a);
+}
+
+// A scaled scene that is sharpened takes two passes, or the sharpening's five
+// taps would tone map five times a pixel of the picture. `fs_tone` first:
+// each texel of the scene toned once, into a 10-bit target of its size.
+@fragment
+fn fs_tone(in: VsOut) -> @location(0) vec4<f32> {
+    let uv = in.uv * comp.uv_scale;
+    let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb * comp.bloom;
+    let center = textureSampleLevel(t_scene, s_lin, clamp(uv, comp.texel * 0.5, comp.uv_max), 0.0);
+    return vec4<f32>(toned(center.rgb, bloom), center.a);
+}
+
+// Then the picture from it (bound as `t_scene`): stretched, sharpened, and
+// the rest of the composite.
+@fragment
+fn fs_post_scaled(in: VsOut) -> @location(0) vec4<f32> {
+    let uv = in.uv * comp.uv_scale;
+    let center = textureSampleLevel(t_scene, s_lin, clamp(uv, comp.texel * 0.5, comp.uv_max), 0.0);
+    let share = speed_share(in.uv);
+    var c = vec3<f32>(0.0);
+    if share.x < 1.0 {
+        let t = comp.texel;
+        let n = scene_at(uv + vec2<f32>(0.0, -t.y));
+        let w = scene_at(uv + vec2<f32>(-t.x, 0.0));
+        let e = scene_at(uv + vec2<f32>(t.x, 0.0));
+        let s = scene_at(uv + vec2<f32>(0.0, t.y));
+        c = sharpened(center.rgb, n, w, e, s);
+    }
+    if share.x > 0.0 {
+        let bloom = textureSampleLevel(t_bloom, s_lin, in.uv, 0.0).rgb * comp.bloom;
+        c = mix(c, streaked(in.uv, share.y, bloom), share.x);
+    }
+    return vec4<f32>(finished(c, in.uv, in.clip.xy), center.a);
 }

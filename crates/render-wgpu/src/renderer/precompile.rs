@@ -67,6 +67,8 @@ pub(crate) enum JobKind {
     HdrGpu(bool),
     /// The post stack's bloom chain and composite.
     Post,
+    /// Its two passes for a scaled, sharpened scene.
+    PostScaled,
     /// A composing stereo preview (the 3DS profile, issue #63).
     Stereo(StereoView),
     /// The GPU T&L path (with its MSAA twin when [`Inputs::gpu_ms`]).
@@ -126,7 +128,8 @@ impl JobKind {
             | JobKind::GpuTnl
             | JobKind::GpuTnlMs
             | JobKind::WaterMs
-            | JobKind::LampMap => false,
+            | JobKind::LampMap
+            | JobKind::PostScaled => false,
         }
     }
 
@@ -155,6 +158,7 @@ impl JobKind {
             | JobKind::DepthBlit
             | JobKind::Cvd(..)
             | JobKind::Post
+            | JobKind::PostScaled
             | JobKind::Stereo(_)
             | JobKind::LampMap
             | JobKind::Over(..) => false,
@@ -192,6 +196,7 @@ pub(crate) enum Built {
     Hdr(bool, Box<post::HdrSet>),
     HdrGpu(bool, Family<{ gpu_tnl::MESH_PIPES }>),
     Post(Box<post::PostPass>),
+    PostScaled(Box<post::ScaledPass>),
     Stereo(StereoView, wgpu::RenderPipeline),
     GpuTnl(Box<gpu_tnl::GpuTnl>),
     GpuTnlMs(Family<{ gpu_tnl::MESH_PIPES }>),
@@ -370,6 +375,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             Built::HdrGpu(ms, pipes)
         }
         JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr.then_some(i.float)))),
+        JobKind::PostScaled => Built::PostScaled(Box::new(post::ScaledPass::new(d))),
         JobKind::Stereo(view) => {
             Built::Stereo(view, stereo::build_pipeline(d, &i.stereo_layout, view))
         }

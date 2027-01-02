@@ -20,7 +20,7 @@
 //! front, so queries never fail and the tree is acyclic.
 
 use super::convex::Convex;
-use super::scalar::{Box3, MeshQuery, MeshSupport, V3};
+use super::scalar::{Box3, MeshQuery, MeshSupport, Scalar, V3};
 use super::{Aabb, CastShape, Penetration, ShapeHit, cast_convex, merge_hit, ray_box};
 use crate::math::Vec3;
 use crate::math3d::{Mat34, sqrt};
@@ -991,6 +991,65 @@ fn tri_box(c: Vec3, h: Vec3, t: &[Vec3; 3]) -> bool {
     n.dot(n) <= 1e-12 || axes_hit(n)
 }
 
+/// `y`, the height of the plane of `t` at the footprint's uphill corner, or
+/// less when that corner is off the triangle (within its XZ bounds, past a
+/// diagonal edge): the highest corner of the triangle clipped to the
+/// footprint `min..max`. A difference under 1 mm is rounding, and `y` keeps
+/// its bits.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub(super) fn under_foot<S: Scalar>(y: S, t: [V3<S>; 3], min: V3<S>, max: V3<S>) -> S {
+    // A triangle clipped by four sides has at most seven corners.
+    let mut poly = [t[0]; 7];
+    let mut next = poly;
+    poly[1] = t[1];
+    poly[2] = t[2];
+    let mut n = 3;
+    for side in 0..4 {
+        let inside = |p: V3<S>| match side {
+            0 => p.x - min.x,
+            1 => max.x - p.x,
+            2 => p.z - min.z,
+            _ => max.z - p.z,
+        };
+        let mut m = 0;
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let (da, db) = (inside(a), inside(b));
+            // Bounded for data that is not finite.
+            if da >= S::ZERO && m < next.len() {
+                next[m] = a;
+                m += 1;
+            }
+            if (da >= S::ZERO) != (db >= S::ZERO) && m < next.len() {
+                let f = da / (da - db);
+                next[m] = V3::new(
+                    a.x + (b.x - a.x) * f,
+                    a.y + (b.y - a.y) * f,
+                    a.z + (b.z - a.z) * f,
+                );
+                m += 1;
+            }
+        }
+        poly = next;
+        n = m;
+    }
+    if n == 0 {
+        return y;
+    }
+    // (A plain value: a float in an `Option` traps on the N64.)
+    let mut high = poly[0].y;
+    for p in &poly[1..n] {
+        if p.y > high {
+            high = p.y;
+        }
+    }
+    if high < y - S::from_f32(0.001) {
+        high
+    } else {
+        y
+    }
+}
+
 impl MeshQuery<f32> for MeshInstance<'_> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn support(&self, foot: &Box3<f32>, up_to: f32, min_normal_y: f32) -> Option<MeshSupport<f32>> {
@@ -1025,6 +1084,7 @@ impl MeshQuery<f32> for MeshInstance<'_> {
             let low = t[0].y.min(t[1].y).min(t[2].y);
             // NaN vertices (damaged data) give NaN bounds: no panic.
             let y = crate::math::clamp_or(y, low, top);
+            let y = under_foot(y, t.map(V3::from), foot.min, foot.max);
             if y <= up_to
                 && best.is_none_or(|b| y > b.height || (y == b.height && (ti as u32) < b.tri))
             {

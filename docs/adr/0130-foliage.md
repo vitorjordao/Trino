@@ -141,10 +141,14 @@ plants are in the order they thin away, so a distance is a prefix: one instanced
 `0..n`, and presence, widening and the view matrix are the vertex shader's
 (`shaders_tnl.wgsl`), measured from `FoliageView::eye`. A buffer is keyed by the run's plants
 and by what the draw writes into every instance (light set, shadow receiving, palette): one
-drawn into a render target and on the screen has two, each written once. They count in the
-video memory and in the mesh upload budget. Sent plant by plant: casting species, a species
-with a skeleton or submeshes, the runs a per-pixel lamp reaches (the others stay kept),
-stereo, a debug view, a blob drawn under a matrix, and what the upload budget holds back.
+drawn into a render target and on the screen has two, each written once. Where a game gives
+draws lights of their own (`set_light` per character, linear light), draw the garden before
+them: each light state numbered ahead of it makes one more copy. The buffers count in the
+video memory and in the mesh upload budget, of which they take at most half (a mesh has no
+other way to be drawn), and they are written again after the GPU refused an allocation
+(`forget_gpu_meshes`). Sent plant by plant: casting species, a species with a skeleton or
+submeshes, the runs a per-pixel lamp reaches (the others stay kept), stereo, a debug view, a
+painted mask set, a blob drawn under a matrix, and what the upload budget holds back.
 
 **Shadows** are a species option, `shadow: true`, off by default:
 
@@ -181,7 +185,8 @@ A game sets the wind. The scene player and the editor draw the plants still: a s
 
 ## The 3 ms budget is not met
 
-Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms. On a Renoir iGPU (RADV,
+**Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms, and it is not met:** 6.98
+and 5.72 ms measured, more than half of it MSAA. On a Renoir iGPU (RADV,
 low-power adapter) the engine's lawn (23 318 plants) costs 6.98 ms seen from an edge (16 885
 drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less the frame without:
 
@@ -202,6 +207,12 @@ look. High's preset is left as it is.
 |---|---|
 | High without MSAA | 3.04 / 2.33 |
 | Half the plants, to 30 m, with MSAA | 3.31 / 2.85 |
+
+The lever to pull first is the second row: fewer plants, and none past 30 m, which keeps the
+edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the middle. Plants to
+30 m alone give 5.26 / 5.04 and half the plants alone 4.40 / 3.34, so it takes both. MSAA is
+the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
+picture, not the foliage's.
 
 ## Rejected
 

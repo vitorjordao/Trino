@@ -13497,8 +13497,10 @@ impl Renderer for PcRenderer {
     }
 
     fn draw_plant_runs(&mut self, runs: &[trino_core::foliage::PlantRun<'_>]) -> bool {
-        // (A debug view tags copies one by one.)
+        // (A debug view tags copies one by one. A painted copy is drawn on
+        // the CPU, and so would the probe be.)
         if !self.kept_plants
+            || self.masks.current.is_some()
             || !self.gpu_tnl_active()
             || (self.screen == 0 && self.stereo.recording)
             || self.view.on()
@@ -13554,9 +13556,10 @@ impl Renderer for PcRenderer {
         for (run, lit) in runs.iter().zip(lit) {
             let key = run_key(run, probe.words());
             let bytes = run.run.len() * core::mem::size_of::<gpu_tnl::GpuInstance>();
-            // One that is not on the GPU yet goes up within the frame's
-            // upload budget, as a mesh does; past it, copy by copy.
-            if lit || !(gpu.keeps_plants(key) || self.memory.has_room(bytes as u32, &self.times)) {
+            // One that is not on the GPU yet goes up within the plants' share
+            // of the frame's upload budget; past it, copy by copy.
+            let room = || self.memory.has_room_for_plants(bytes as u32, &self.times);
+            if lit || !(gpu.keeps_plants(key) || room()) {
                 by_copy.push(run);
                 continue;
             }

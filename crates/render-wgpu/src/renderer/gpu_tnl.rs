@@ -1535,6 +1535,8 @@ impl GpuTnl {
     /// `sure` says.
     pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
         self.meshes.retain(|k, _| sure((*k >> 8) as u32));
+        // (A run's buffer may be the refused one: it is written again.)
+        self.plants.clear();
         self.count_kept();
     }
 
@@ -1770,6 +1772,8 @@ impl GpuTnl {
             });
             queue.write_buffer(&buf, 0, bytemuck::cast_slice(&plants));
             sent = buf.size() as u32;
+            // (The host asks the GPU whether it had room.)
+            self.buffers_created += 1;
             let used = self.frame;
             self.plants.insert(key, PlantBuf { buf, used });
         }

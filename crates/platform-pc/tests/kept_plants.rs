@@ -11,8 +11,10 @@ use trino_core::foliage::{
     Foliage, FoliageView, TFOL_MAGIC, TFOL_VERSION, pack_plant, pack_species,
 };
 use trino_core::lit::LinearLight;
-use trino_core::render3d::{Camera3, Light};
-use trino_core::{Color, LocalLight, ModelId, RenderTarget, Renderer, Vec3};
+use trino_core::render3d::{Camera3, Light, Mesh};
+use trino_core::{
+    Color, LocalLight, Mat34, Material, ModelId, ModelParams, RenderTarget, Renderer, Vec3,
+};
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
 const CONE: ModelId = ModelId(1);
@@ -26,6 +28,20 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn cone() -> Vec<u8> {
+    let cone = Primitive {
+        shape: Shape::Cone {
+            radius: 0.3,
+            height: 0.8,
+        },
+        color: [90, 200, 80, 255],
+        pivot: Pivot::Bottom,
+        segments: 6,
+        ..Primitive::default()
+    };
+    cone.build().encode().unwrap()
+}
+
 fn renderer() -> Option<PcRenderer> {
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
         Ok(r) => r,
@@ -37,17 +53,7 @@ fn renderer() -> Option<PcRenderer> {
     };
     r.set_internal_size(480, 270);
     r.set_hw_tnl(true);
-    let cone = Primitive {
-        shape: Shape::Cone {
-            radius: 0.3,
-            height: 0.8,
-        },
-        color: [90, 200, 80, 255],
-        pivot: Pivot::Bottom,
-        segments: 6,
-        ..Primitive::default()
-    };
-    r.upload_mesh(CONE, cone.build().encode().unwrap());
+    r.upload_mesh(CONE, cone());
     let robot = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/shared/models/showcase/robot.glb");
     let opts = trino_asset_pipeline::model::ModelOptions {
@@ -359,6 +365,88 @@ fn kept_plants_are_video_memory_within_the_upload_budget() {
         assert_same(&shot, &copies, "within the budget");
     }
     assert_eq!(r.video_memory().meshes, meshes + written);
+}
+
+#[test]
+fn plants_take_at_most_half_of_the_upload_budget() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let patches: Vec<Vec<Root>> = (0..4).map(|i| grid(-3.0, i as f32 * 3.0, 7, 3)).collect();
+    let foliage = blob(
+        CONE,
+        &[
+            &[&patches[0]],
+            &[&patches[1]],
+            &[&patches[2]],
+            &[&patches[3]],
+        ],
+    );
+    // A budget of one byte lets one run up: its size.
+    r.set_mesh_upload_budget(Some(1));
+    frame(&mut r, &foliage, &whole(), |_| {});
+    let run = r.frame_times().plant_upload_bytes;
+    assert!(run > 0);
+    // Room for the three runs left, were plants to take it all.
+    r.set_mesh_upload_budget(Some(4 * run));
+    frame(&mut r, &foliage, &whole(), |_| {});
+    let t = r.frame_times();
+    assert_eq!(t.plant_upload_bytes, 2 * run);
+    assert_eq!(t.kept_plants, 3 * 21);
+}
+
+#[test]
+fn a_run_the_gpu_may_have_refused_is_written_again() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let roots = grid(-3.0, 1.0, 7, 5);
+    let foliage = blob(CONE, &[&[&roots]]);
+    // The cone itself goes up before the plants do.
+    r.begin_frame(SKY);
+    r.set_camera(&camera());
+    r.draw_model_matrix(
+        CONE,
+        &Mat34::IDENTITY,
+        Material::VertexLit,
+        &ModelParams::DEFAULT,
+    );
+    r.end_frame();
+    let buffers = r.mesh_buffers_created();
+    let first = frame(&mut r, &foliage, &whole(), |_| {});
+    let bytes = r.frame_times().plant_upload_bytes;
+    assert!(bytes > 0);
+    assert!(
+        r.mesh_buffers_created() > buffers,
+        "the host never asks whether the GPU had room"
+    );
+    r.forget_gpu_meshes();
+    let again = frame(&mut r, &foliage, &whole(), |_| {});
+    assert_eq!(
+        r.frame_times().plant_upload_bytes,
+        bytes,
+        "not written again"
+    );
+    assert_eq!(first, again);
+}
+
+#[test]
+fn plants_drawn_with_a_painted_mask_set_leave_no_ghost() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let vertices = Mesh::from_tmdl(&cone()).unwrap().colors().len();
+    // All dirt: the mask recolors the cone, so its draws go to the CPU.
+    let mask = trino_asset_pipeline::paint::mask_blob(CONE, &vec![[0, 255, 255, 0]; vertices]);
+    assert!(r.upload_mask(9, &mask));
+    let roots = grid(-3.0, 1.0, 7, 5);
+    let foliage = blob(CONE, &[&[&roots]]);
+    let setup = |r: &mut PcRenderer| r.set_draw_mask(Some(9));
+    let (_, kept) = both(&mut r, &foliage, &whole(), setup, "a painted bush");
+    assert_eq!(kept, 0, "a painted plant is drawn one by one");
 }
 
 #[test]

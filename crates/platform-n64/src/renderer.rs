@@ -918,7 +918,10 @@ impl N64Renderer {
             .extend(core::iter::repeat_n(bind, added));
     }
 
-    /// Hand every pending RSP command to the overlay, in order.
+    /// Hand every pending RSP command to the overlay, the draws that share a
+    /// texture one after another, so TMEM loads it once for them: they are
+    /// opaque and z-buffered, so their order doesn't show (the old street's
+    /// walk: 21.6 to 10.7 uploads a frame).
     fn submit_rsp(&mut self) {
         trino_core::zone!("rsp submit");
         self.trim.note(1, self.pending_rsp.len());
@@ -926,22 +929,39 @@ impl N64Renderer {
         if self.profile.is_some() {
             return self.submit_rsp_timed();
         }
+        let p = &self.pending_rsp;
+        // The CPU batch is flushed: its sort keys are free to hold these.
+        let order = &mut self.order;
+        order.clear();
         let mut i = 0;
-        while i < self.pending_rsp.len() {
-            let w = &self.pending_rsp[i];
-            if w[0] & rsp::PALETTE != 0 {
-                let p = &self.pending_rsp;
+        while i < p.len() {
+            let f = p[i][0] & (rsp::PALETTE | rsp::TEXTURED | rsp::COLORED);
+            let tex = if f & rsp::TEXTURED != 0 {
+                p[i + 1][rsp::TEX_BIND]
+            } else {
+                0
+            };
+            order.push((tex.into(), u64::from(f) << 32 | i as u64));
+            i += if f & rsp::PALETTE != 0 {
+                3
+            } else if f != 0 {
+                2
+            } else {
+                1
+            };
+        }
+        order.sort_unstable();
+        for &(_, key) in order.iter() {
+            let (f, i) = ((key >> 32) as u32, key as u32 as usize);
+            let w = &p[i];
+            if f & rsp::PALETTE != 0 {
                 submit_palette(&self.sprites, w, &p[i + 1], &p[i + 2]);
-                i += 3;
-            } else if w[0] & rsp::TEXTURED != 0 {
-                submit_textured(&self.sprites, w, &self.pending_rsp[i + 1]);
-                i += 2;
-            } else if w[0] & rsp::COLORED != 0 {
-                submit_colored(w, &self.pending_rsp[i + 1]);
-                i += 2;
+            } else if f & rsp::TEXTURED != 0 {
+                submit_textured(&self.sprites, w, &p[i + 1]);
+            } else if f & rsp::COLORED != 0 {
+                submit_colored(w, &p[i + 1]);
             } else {
                 unsafe { ffi::trino_rsp_draw(w.as_ptr()) };
-                i += 1;
             }
         }
         self.pending_rsp.clear();

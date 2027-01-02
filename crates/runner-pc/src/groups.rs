@@ -8,7 +8,8 @@
 //!
 //! Each load reads, decompresses and hashes its bundle on a thread of its
 //! own (it may fan out over the thread budget), which sends the assets in
-//! bundle order and holds at most [`IN_FLIGHT_BYTES`] of them ahead. The
+//! bundle order and holds at most [`IN_FLIGHT_BYTES`] of them ahead, plus
+//! the few it is decoding. The
 //! thread ends when the bundle is read, the group unloaded or the loader
 //! dropped.
 //!
@@ -33,6 +34,10 @@ use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer};
 /// Decoded bytes a load's thread may have waiting for the frames to upload.
 /// One asset larger than this still goes through, alone.
 pub const IN_FLIGHT_BYTES: u64 = 32 << 20;
+
+/// Assets decoded at once before they are counted against
+/// [`IN_FLIGHT_BYTES`], whatever the thread budget.
+const DECODE_BATCH: u32 = 4;
 
 /// What a load's thread and the loader share: the bytes on their way.
 #[derive(Default)]
@@ -159,7 +164,8 @@ fn read(
     while !bundle.is_done() && !flight.cancelled() {
         let mut decoded = Vec::new();
         // The runtime thread budget decodes several entries at once (#101).
-        bundle.step_each(threads, |assets, progress| decoded.push((assets, progress)))?;
+        let batch = threads.min(DECODE_BATCH);
+        bundle.step_each(batch, |assets, progress| decoded.push((assets, progress)))?;
         for (assets, progress) in decoded {
             let bytes = assets.decoded_bytes();
             let message = Message::Asset {

@@ -285,6 +285,13 @@ impl InputSession {
         self.session.is_recording()
     }
 
+    /// Whether the host's loads must finish by the next frame (ADR 0022): a
+    /// replay, a recording, and a run that becomes a recording at a later
+    /// frame (`TRINO_RECORD_FROM`), whose replay waits from its start.
+    pub fn waits_for_loads(&self) -> bool {
+        self.is_replay() || self.is_recording() || self.from.is_some()
+    }
+
     /// A replay of a mid-game recording loads its snapshot into `game`
     /// (issue #117); call it before [`start`](Self::start). False (and a
     /// `TRINO_REPLAY:` line) when the game refuses it.
@@ -593,6 +600,24 @@ mod tests {
         let line = r.finish().unwrap();
         assert!(line.starts_with("TRINO_REPLAY: ok frames=2500"), "{line}");
         assert_eq!(fresh.0, end);
+    }
+
+    #[test]
+    fn a_session_that_records_or_replays_waits_for_loads() {
+        let _turn = TAIL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let size = (320, 240);
+        assert!(!InputSession::live("counter", size).waits_for_loads());
+        let path = std::path::PathBuf::from("unwritten.trec");
+        let record = InputSession::record("counter", size, path.clone(), 1, 1);
+        assert!(record.waits_for_loads());
+        // Live until frame 40, but its replay waits: so does it, from boot.
+        let later = InputSession::record_from("counter", size, 40, path, 1, 1);
+        assert!(!later.is_recording() && later.waits_for_loads());
+        let header = Header::new("counter", size, 1, 1);
+        let mut bytes = Vec::new();
+        Session::record(header, &mut |b: &[u8]| bytes.extend_from_slice(b));
+        let replay = InputSession::replay("counter", size, bytes, None).unwrap();
+        assert!(replay.waits_for_loads());
     }
 
     /// `TRINO_RECORD_FROM`: live until the frame, then a v2 recording that

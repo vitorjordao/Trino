@@ -111,10 +111,12 @@ loading screen animates:
   after its last draw (the PICA200 may still read it).
 - **PC** (`trino_runner_pc::GroupLoader`, since #380): a thread per load opens,
   decompresses and hashes the bundle and sends the assets in order, holding at most
-  32 MB of them ahead; the pump uploads them one at a time and looks at the clock after
+  32 MB of them ahead (plus the four or fewer it is decoding, per load); the pump uploads them one at a time and looks at the clock after
   each (a mesh's GPU streams go up in the load too). A budget of `Duration::MAX` waits for
   the thread, so headless runs, goldens, recordings, replays and smoke runs have every asset by the
-  next step.
+  next step. A recording from a snapshot (`TRINO_RECORD_FROM`) waits from boot; the
+  snapshot does not hold which groups were loaded, so a game asks for its groups in every
+  update that needs them.
 - **Web** (`platform-web/src/groups.rs`): decodes and uploads in the pump; the Web fetches a bundle once, lazily, when the game first asks (#47),
   and keeps the bytes so a level loaded again needs no network (until ADR 0091 §5). It doesn't keep a
   failure (#236): `Failed` stays put on every target until the group is unloaded, and the

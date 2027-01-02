@@ -1,5 +1,6 @@
 //! The watcher of the editor's text files.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
@@ -7,7 +8,8 @@ use std::time::{Duration, Instant};
 use notify_debouncer_full::notify::{self, EventKind, RecommendedWatcher};
 
 /// A watcher that hands `deliver` the paths that changed, `window` after the
-/// first of them. It pairs no events, unlike a debouncer: a file made (an
+/// first of them, each once, in the order first seen; what changes later comes
+/// again. It pairs no events, unlike a debouncer: a file made (an
 /// atomic write is a rename into place) and removed within the window is still
 /// reported, and who reads it looks at the disk for what became of it.
 pub fn watch(
@@ -25,6 +27,8 @@ pub fn watch(
                 };
                 paths.extend(more);
             }
+            let mut seen = HashSet::new();
+            paths.retain(|p| seen.insert(p.clone()));
             deliver(paths);
         }
     });
@@ -44,27 +48,60 @@ pub fn watch(
 mod tests {
     use super::*;
     use notify_debouncer_full::notify::{RecursiveMode, Watcher as _};
+    use std::io::Write as _;
+    use std::path::Path;
+    use std::sync::mpsc::Receiver;
+
+    fn watching(dir: &Path) -> (RecommendedWatcher, Receiver<Vec<PathBuf>>) {
+        let (tx, rx) = channel();
+        let mut watcher = watch(Duration::from_millis(200), move |paths| {
+            let _ = tx.send(paths);
+        })
+        .unwrap();
+        watcher.watch(dir, RecursiveMode::Recursive).unwrap();
+        (watcher, rx)
+    }
+
+    /// Wait for a batch that names `file`; no batch names a path twice.
+    fn reported(rx: &Receiver<Vec<PathBuf>>, file: &Path) {
+        loop {
+            let paths = rx.recv_timeout(Duration::from_secs(60));
+            let paths = paths.expect("the file was not reported");
+            let mut once = HashSet::new();
+            assert!(paths.iter().all(|p| once.insert(p)), "twice in {paths:?}");
+            if once.contains(&file.to_path_buf()) {
+                return;
+            }
+        }
+    }
 
     /// A file saved and deleted by another program before the window is over:
     /// the editor must still hear of it.
     #[test]
     fn a_file_made_and_removed_at_once_is_reported() {
         let dir = tempfile::tempdir().unwrap();
-        let (tx, rx) = channel();
-        let mut watcher = watch(Duration::from_millis(200), move |paths| {
-            let _ = tx.send(paths);
-        })
-        .unwrap();
-        watcher.watch(dir.path(), RecursiveMode::Recursive).unwrap();
+        let (_watcher, rx) = watching(dir.path());
         let file = dir.path().join("a.scene.ron");
         let new = file.with_extension("new");
         std::fs::write(&new, "a").unwrap();
         std::fs::rename(&new, &file).unwrap();
         std::fs::remove_file(&file).unwrap();
-        let mut seen = Vec::new();
-        while !seen.contains(&file) {
-            let paths = rx.recv_timeout(Duration::from_secs(60));
-            seen.extend(paths.expect("the file was not reported"));
-        }
+        reported(&rx, &file);
+    }
+
+    /// A slow writer, not an atomic one: what it writes after the file was
+    /// reported is reported too.
+    #[test]
+    fn a_file_still_being_written_is_reported_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_watcher, rx) = watching(dir.path());
+        let file = dir.path().join("a.scene.ron");
+        let mut open = std::fs::File::create(&file).unwrap();
+        open.write_all(b"half").unwrap();
+        reported(&rx, &file);
+        // (Nothing of the first write is left to come.)
+        while rx.recv_timeout(Duration::from_millis(600)).is_ok() {}
+        open.write_all(b" and the rest").unwrap();
+        reported(&rx, &file);
     }
 }

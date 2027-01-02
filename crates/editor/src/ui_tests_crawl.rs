@@ -159,27 +159,8 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
     c.check(h, "start", true);
 
     // ---- every tab ------------------------------------------------------
-    for tab in [
-        Tab::Scene,
-        Tab::Game,
-        Tab::Animation,
-        Tab::Ui,
-        Tab::Localization,
-        Tab::Project,
-        Tab::Profiler,
-        Tab::Net,
-        Tab::Saves,
-        Tab::Story,
-        Tab::Level,
-        Tab::Assets,
-        Tab::Mixer,
-        Tab::Quality,
-        Tab::Memory,
-        Tab::Accessibility,
-        Tab::Console,
-        Tab::Hierarchy,
-        Tab::Inspector,
-    ] {
+    // Every tab there is: one added later is crawled too.
+    for tab in Tab::ALL {
         if !tab.offered() {
             c.note(format!("tab {tab:?}: not offered in this project"));
             continue;
@@ -375,9 +356,12 @@ fn crawl(h: &mut Harness<'static, App>, c: &mut Crawl) {
             ));
         }
         c.check(h, "play for real", true);
-        run(h, Cmd::TogglePlay, 6);
+        // (A game that did not run is not playing: a toggle would start it.)
         if h.state().play.is_some() {
-            c.problem("play for real: Stop left the game running");
+            run(h, Cmd::TogglePlay, 6);
+            if h.state().play.is_some() {
+                c.problem("play for real: Stop left the game running");
+            }
         }
     }
     run(h, Cmd::FocusTab(Tab::Scene), 6);

@@ -4700,3 +4700,10 @@ cargo test --workspace
   with mip chains): uploading 512² RGBA8 without mips made the march cost three times as much
   and hid where the time went (#366). Alternate the two binaries run by run, and drop runs
   taken while the clock was climbing (`pp_dpm_sclk`).
+- **A doorway's `stand_in` card is the game's alone** (#381): it covers a room that is not
+  loaded, so a view that shows everything draws a shut door as a black hole. The editor draws
+  it only while its portal is selected (`ViewInput::card_asked_for`); a picture or a
+  thumbnail of a scene or prefab leaves it out, and a new view does the same.
+- **A Console error about a console belongs only to a project that ships on it** (#381): ask
+  `App::ships` before a toast. A PC game opened a sprite and was told it had no N64 format.
+  The panel still shows every platform's column.

@@ -11,7 +11,8 @@ per material, vertex colors, no normal maps, no decals, no levels of detail. Its
 smaller, in `docs/media/old-street/baseline/`, and its numbers as the first column of every table.
 Since then the street took surface maps (#365), levels of detail (#376), a trim sheet (#369),
 kit parts and runs (#370), house A's doorway (#377), projected decals (#373), broken edges on
-house A's two front corners (#368) and a cheaper light: cascades, AO Low, a 1024 sun map.
+house A's two front corners (#368), a cheaper light (cascades, AO Low, a 1024 sun map) and a
+lawn in a light wind (#374).
 
 ## See it
 
@@ -93,8 +94,8 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
 - **On the consoles** the walk is its own build, not a step of castle64's: the base N64's self-test
   has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
   `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
-  (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is slow there
-  (about 260 ms estimated), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is the slow part there
+  (53.7 ms mean with the Expansion Pak, [below](#the-walk-timed-on-each-target-2027-01-02)), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
   as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes only
   the mesh-floor fix (576 bytes of code).
 
@@ -222,8 +223,8 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377) |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | not measured | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
-| 3DS frame | 33 ms | not measured | open: no host, no emulator here | not measured | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | at the start, no browser host played a scene | not measured | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
+| 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
 | N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.7 ms mean, 65.1 p95: **missed** by 3.7 ms (below) |
@@ -318,7 +319,7 @@ Expansion Pak: see above.
 
 ## What each step cost
 
-One run, alone on the machine (`trun --bench`), High at 1920x1080 on the Radeon integrated GPU
+One run, alone on the machine, High at 1920x1080 on the Radeon integrated GPU
 (RADV RENOIR): the content of each step of the work, on today's engine, the steps alternated in
 each of 5 rounds, each round's median of 16 frames. A GPU time is the mean over the rounds of that
 median; the CPU's is the draw calls' recording. The door is open at `threshold` and `inside`. The
@@ -386,8 +387,9 @@ What the table says:
   nothing off: a depth prepass or a finer order would pay there (backlog).
 - The surface maps cost 0.5 to 1.4 ms of GPU (the scene pass) and 2.6 MiB of textures.
 - The levels of detail take 110,000 triangles and 2 ms of GPU off `street`, and add 75 draws: each
-  part now draws with its own level, which splits the instanced groups. Merging (#378) is what
-  answers the draws.
+  part now draws with its own level, which splits the instanced groups. Merging (#378) would not
+  answer them on the PC and the Web: these parts already draw as instanced calls
+  ([ADR 0134](adr/0134-static-merging-and-proxies.md), Measured).
 - The trim sheet, the kit and the doorway cost nothing that can be told from the noise.
 - Roofs have no levels: their triangles are the tiles' edges against the sky, which is what a roof
   shows from the street.
@@ -396,7 +398,7 @@ What the table says:
 
 The far ring, the sky and the ground each hold the camera inside their bounds, so they were
 drawn among the nearest and painted over (ADR 0090 §6). `order: 1` on their materials draws them
-after what covers them. GPU ms at High 1920x1080 on the Radeon integrated GPU (`trun --bench`,
+after what covers them. GPU ms at High 1920x1080 on the Radeon integrated GPU (alone on the machine,
 variants alternated, medians of 12 rounds), on the street as it stood at 1074fc2a (weathering
 marks, planting, AO Low, a 1024 sun map in three cascades; 286 / 205 / 145 / 361 draws):
 
@@ -418,7 +420,7 @@ House A's rubble stone is 5 cm deep (24 steps, faded out from 10 to 16 m), with 
 the height map is the Poly Haven displacement map with its levels stretched, BC4. At `wall`,
 where that stone fills the frame, the mortar reads as sunk and the stones cast their edges, at
 arm's length. Since wave A it marches 16 steps, faded out from 5 to 9 m, without its own shadow
-([below](#the-street-at-the-end-of-wave-a)). It was measured with parallax on the cobbles too (High, 1920x1080, `trun --bench`,
+([below](#the-street-at-the-end-of-wave-a)). It was measured with parallax on the cobbles too (High, 1920x1080, alone on the machine,
 5 rounds, variants alternated), on the engine after the parallax, foliage and paint work was
 merged:
 
@@ -447,7 +449,7 @@ at every camera than it did then: something merged since. Lane `perf` of the epi
 
 ## Decals, broken edges and the light: what each one earns
 
-Measured alone on the machine (`trun --bench`), High at 1920x1080 on the same integrated Radeon,
+Measured alone on the machine, High at 1920x1080 on the same integrated Radeon,
 each content baked apart and the variants alternated in each of 5 rounds; each cell is the median
 of the rounds' medians. "Old light" is the street with AO at its default quality, a 2048 sun map
 and no cascades. Each row after it changes one thing. The corners were at two divisions in this
@@ -527,7 +529,7 @@ every mark.
 
 ## The street at the end of wave A
 
-High at 1920x1080 on the same integrated Radeon, `trun --bench`, medians of 5 rounds with the
+High at 1920x1080 on the same integrated Radeon, alone on the machine, medians of 5 rounds with the
 variants alternated, on the street as committed (286 / 205 / 145 / 361 draws at `street`, `wall`,
 `threshold` and `inside`; 16.6 ms is the budget):
 
@@ -579,7 +581,7 @@ TRINO_STREET=pc:birdseye cargo test -p xtask --test old_street_shots pictures --
 ```
 
 Two changes, one each way. The picture is the harness's, which starts again each time: a live reload was
-not timed, because the scene player does not load this scene's group. On a machine busy with other builds
+not timed: the scene player did not load this scene's group then (it does now). On a machine busy with other builds
 the same change took 11 s in Blender and 45 s in the bake; the bake also compressed the group's bundle then, which it no longer does.
 
 The vertex colors of the ground are its three weights mixed to one color; `soil()` in
@@ -589,31 +591,31 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 
 | Issue | What the street ran into |
 |---|---|
-| #365 surface maps | Every set has a normal, a roughness, an occlusion and a height map, and no material can read them. Stone and cobbles are flat in the light: the relief in the pictures is the photograph's own shading, and it does not follow the sun. The `wall` camera shows it most. |
-| #366 parallax | At `wall`'s grazing angle the joints between stones have no depth. |
+| #365 surface maps | Every set had a normal, a roughness, an occlusion and a height map, and no material could read them: stone and cobbles were flat in the light. The materials read them since #365. |
+| #366 parallax | At `wall`'s grazing angle the joints between stones had no depth. House A's stone marches since #366 ([above](#parallax-on-house-as-stone-366)). |
 | #367 palettes | One texture per material range, so the street asks for 12 textures, and a wall with a window for several draws. Dressed stone is the plaster's texture under a tint. The five plaster colors are five materials, and the houses can't share a prefab, because `materials` belongs to the entity and a prefab's override has no such field. Layers cannot be written in a material file yet (#188). |
 | #368 relief | The stones that stand out of the wall and the tiles' edges are geometry placed by hand: a stone wall with one window is 2,746 triangles. Each such stone needs a patch of the texture that holds one stone, found by eye. |
-| #369 trims | Dressed corners, arches and sills have no strip to wear. |
-| #370 kits | The prefabs are written by a script: 1,000 entities nobody would place by hand. Kerbs, walls and caps along a curve, their lean with the slope and the 1–2 cm of overlap that hides hairlines of sky are all in `along()` and `pose_on_slope()`. Nothing checks that two parts meet. |
+| #369 trims | Dressed corners, arches and sills had no strip to wear. They wear a trim sheet since #369. |
+| #370 kits | The prefabs were written by a script: 1,000 entities nobody would place by hand, with the curve, the lean and the hairline overlaps in `along()` and `pose_on_slope()`, and no check that two parts met. The walls, kerbs and houses are kit parts and runs since #370. |
 | #371 building helpers | Worn edges, crooked beams and dirt in the corners are our own code in `old_street_mesh.py`. |
-| #373 decals | No leak, crack or stain: the order of the issue asks for them and they wait for this. |
-| #374 foliage | 210 tufts of grass, 5 ivies and 126 trees and bushes are entities of their own, placed by the script; nothing moves. Cards needed normals of a ball each to not turn black in the shade. |
+| #373 decals | No leak, crack or stain at first. Projected decals mark the walls, the door and the ground since #373. |
+| #374 foliage | At first 210 tufts of grass, 5 ivies and 126 trees and bushes were entities of their own, placed by the script, and nothing moved. Cards needed normals of a ball each to not turn black in the shade. The tufts are one lawn by rules since #374 (`assets/foliage/street.foliage.ron` over `models/street_lawn`), in a light wind; the PC and the Web draw it. The ivy and the trees stay entities (a wall lawn would need a mesh of its own), and no material sways, so the bushes and trees stand still. |
 | #375 ground | The round trip above. The near ground and the hills are two meshes, and the seam between them still shows a little in `birdseye`. |
-| #376, #378 detail and merging | No level of detail and nothing merged: 433,001 triangles in the street view from 1,428 pieces. Only house G, far off, is a light copy (94 triangles), made by hand in the same script. The draw calls fit only because equal parts are instanced. How much of the frame this costs was not measured. |
+| #376, #378 detail and merging | At first no level of detail and nothing merged: 433,001 triangles in the street view from 1,428 pieces. The models have levels since #376. The street's pieces stay `merge: Never`: on the PC and the Web equal parts already draw as instanced calls ([ADR 0134](adr/0134-static-merging-and-proxies.md), Measured). |
 | #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |
-| #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
-| #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
+| #379 shadows | At first one map of 2048 over 60 m. Three cascades of 1024 over 60 m since #379; what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
+| #363 density | Metres per repeat are a table in the kit (`TILE`). `scene check` reports each model's texel density since #363. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
 | Scene player | When the street was built it did not load the asset groups a scene requires. It does now. The walk above is a game of its own (`examples/old-street`). |
-| #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
+| #362 look development | `scene shot` has no MSAA, no mip chains and no cells, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 
 ### The consoles
 
-- **The N64's frame was estimated at 260 ms** (`scene budget --platform n64`, from the scene's camera: 47
-  draws, 3,966 triangles), against 50 ms; the walk measures 280 ms in ares (above). 39 of the 47 draws
-  are transformed by the CPU, 34 of them because a textured face deeper than 3 units is split there.
-  Walls of 3 m always are. More RAM changes nothing. The levers: smaller far houses (#376), one light
-  mesh per building (#378), or a world drawn at a smaller scale.
+- **The N64's frame was estimated at 260 ms at the start** (`scene budget --platform n64`, from the
+  scene's camera: 47 draws, 3,966 triangles), against 50 ms, and the first walk measured 280 ms in ares:
+  39 of the 47 draws were transformed by the CPU, 34 of them because a textured face deeper than 3 units
+  is split there, and more RAM changed nothing. With the world drawn at 1/4 and a lighter street the walk
+  measures 53.7 ms mean, 65.1 p95 ([above](#the-walk-timed-on-each-target-2027-01-02)).
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
   models. Over the walk the CPU takes 27.5 ms mean, 33.9 p95, in Azahar (above).
 - **No console or browser loads the scene file**: they play it compiled in, through the walk (above),

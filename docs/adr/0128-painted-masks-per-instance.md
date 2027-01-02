@@ -129,7 +129,8 @@ the `paint:` lines, as one step (`doc::Beside::Paint`).
 
 A stroke whose file can't be written stays in the document (`Doc::unwritten`): the Console
 says so once, the document is unsaved, the scene names no missing file, a later stroke on
-the instance is painted over it, and every save tries it again. A save writes the scene file
+the instance is painted over it, and every save tries it again. It finds its entity by name once the list has
+moved; with the entity renamed or deleted it stays kept, and the save says so. A save writes the scene file
 either way.
 
 A file written since the press (by `paint fill`, an agent) is never written over, and a scene

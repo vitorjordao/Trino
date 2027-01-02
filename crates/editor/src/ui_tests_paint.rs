@@ -538,3 +538,78 @@ fn a_scene_that_changes_mid_stroke_drops_the_stroke() {
     assert!(paint_of(tmp.path(), "First").is_none());
     leave_temp_project(&repo);
 }
+
+/// A kept stroke follows its entity when the list moves, and a stroke after
+/// that is painted over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_kept_stroke_follows_its_entity_when_the_list_moves() {
+    let entities = vec![
+        crate_at("First", [-3.0, 0.0, 0.0]),
+        crate_at("Left", [0.0, 0.0, 0.0]),
+        crate_at("Other", [3.0, 0.0, 0.0]),
+    ];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 0.6);
+    refused_stroke(&mut h, -0.4);
+    let first = dirty(&Paint::parse(&h.state().doc.unwritten[0].now).unwrap());
+
+    // The entity before it goes: its place in the list is another's now.
+    let gone = find(&h.state().doc.scene, "First");
+    h.state_mut().doc.scene.remove(&gone);
+    h.run_steps(5);
+    select(&mut h, &["Left"]);
+    refused_stroke(&mut h, 0.4);
+    let [stroke] = &h.state().doc.unwritten[..] else {
+        panic!("one stroke: {}", h.state().doc.unwritten.len());
+    };
+    let both = dirty(&Paint::parse(&stroke.now).unwrap());
+    assert!(
+        first.iter().all(|v| both.contains(v)),
+        "{first:?} then {both:?}"
+    );
+
+    unblock_and_save(&mut h, tmp.path());
+    assert_eq!(dirty(&paint_of(tmp.path(), "Left").expect("written")), both);
+    let scene = &h.state().doc.scene;
+    let named = |name: &str| scene.get(&find(scene, name)).unwrap().paint.clone();
+    assert_eq!(named("Left"), Some(format!("{DIR}/Left")));
+    assert_eq!(named("Other"), None);
+    assert!(!h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
+/// A kept stroke whose entity is renamed has no place to go: it stays kept,
+/// and is written once the name is back.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_kept_stroke_waits_for_its_renamed_entity() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 4.0);
+    refused_stroke(&mut h, 0.0);
+    let rename = |h: &mut Harness<'static, App>, from: &str, to: &str| {
+        let at = find(&h.state().doc.scene, from);
+        h.state_mut().doc.scene.get_mut(&at).unwrap().name = to.into();
+        h.run_steps(5);
+    };
+    rename(&mut h, "Left", "Renamed");
+    unblock_and_save(&mut h, tmp.path());
+    assert_eq!(h.state().doc.unwritten.len(), 1, "kept");
+    assert!(h.state().doc.dirty());
+    assert_eq!(lines(&h.state().doc.scene), [""; 0]);
+    assert!(paint_of(tmp.path(), "Left").is_none());
+    let said = |e: &crate::log::Entry| e.text.contains("is not in the scene");
+    assert!(h.state().log.entries.iter().any(said), "and said");
+
+    rename(&mut h, "Renamed", "Left");
+    command(&mut h, Cmd::Save);
+    assert!(dirt(&paint_of(tmp.path(), "Left").expect("written")) > 0);
+    assert_eq!(lines(&h.state().doc.scene), [format!("{DIR}/Left")]);
+    assert!(!h.state().doc.dirty());
+    leave_temp_project(&repo);
+}

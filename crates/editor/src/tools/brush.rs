@@ -159,6 +159,9 @@ pub struct PaintedFile {
     /// The entity's index path in the scene, and the item's name path.
     pub owner: Vec<usize>,
     pub item: String,
+    /// The entity's draw name: what it is found by once the list moved. The
+    /// editor fills it in when the stroke arrives.
+    pub owner_name: String,
     /// The `paint:` path, without the extension.
     pub path: String,
     /// The scene names it already.
@@ -175,7 +178,17 @@ impl PaintedFile {
 
     /// Whether `other` painted the same instance.
     pub fn same_instance(&self, other: &PaintedFile) -> bool {
-        self.is_of(&other.owner, &other.item)
+        self.item == other.item && self.path == other.path
+    }
+
+    /// Where the entity is in `scene`: at its index path, or, once entities
+    /// were added or deleted before it, wherever its name is now. `None`:
+    /// deleted or renamed.
+    pub fn owner_in(&self, scene: &trino_scene::Scene) -> Option<Vec<usize>> {
+        match scene.draw_name(&self.owner) {
+            Some(name) if name == self.owner_name => Some(self.owner.clone()),
+            _ => scene.find_draw_name(&self.owner_name),
+        }
     }
 }
 
@@ -333,7 +346,14 @@ impl Brush {
             lines: (input.scene.paint_lines().into_iter())
                 .map(|(owner, path)| (owner, path.to_string()))
                 .collect(),
-            kept: input.kept.to_vec(),
+            // (Each where its entity is now; one with no entity matches no
+            // item, and still keeps its file's name to itself.)
+            kept: (input.kept.iter())
+                .map(|k| PaintedFile {
+                    owner: k.owner_in(input.scene).unwrap_or_default(),
+                    ..k.clone()
+                })
+                .collect(),
             models: (input.project.models.values())
                 .map(|m| (m.logical.clone(), m.tmdl.clone()))
                 .collect(),
@@ -549,6 +569,7 @@ impl Brush {
             .map(|(i, now)| PaintedFile {
                 owner: i.owner.clone(),
                 item: i.name.clone(),
+                owner_name: String::new(),
                 path: i.path.clone(),
                 named: i.named,
                 was: i.was.clone(),

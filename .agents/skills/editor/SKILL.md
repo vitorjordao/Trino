@@ -730,7 +730,8 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   save (`App::unsaved_paint`).
 - A `.tpnt` that can't be written stays in `Doc::unwritten` (the document is unsaved); a
   save writes the scene all the same, names the instance only once its file is on disk, and
-  tries the stroke again.
+  tries the stroke again. It is found by entity name once the list moved; a renamed or
+  deleted entity keeps it until the name is back or the scene is reverted.
 - The press loads the instances on a thread (`Brush::load`); the pointer's way is kept and
   painted over when they arrive. A UI test waits on `brush.loaded()` or on the files.
 - While a stroke goes on the view draws the brush's own mask (`Brush::mask`), over the

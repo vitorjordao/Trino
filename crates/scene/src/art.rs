@@ -709,10 +709,16 @@ impl crate::Entity {
     /// this entity (`own`, its name path) is what the scene writes: its own
     /// `paint:`, or, for an instance, its override of that part.
     pub fn set_paint(&mut self, own: &str, item: &str, path: &str) -> Result<(), String> {
+        let part = match item.strip_prefix(own) {
+            Some("") => "",
+            Some(rest) => rest
+                .strip_prefix('/')
+                .ok_or_else(|| format!("`{item}` is no part of `{own}`"))?,
+            None => return Err(format!("`{item}` is no part of `{own}`")),
+        };
         match &mut self.prefab {
             Some(instance) => {
-                let target = item.strip_prefix(own).unwrap_or(item);
-                let target = target.trim_start_matches('/');
+                let target = part;
                 match instance.overrides.iter_mut().find(|o| o.target == target) {
                     Some(o) => o.paint = Some(path.to_string()),
                     None => instance.overrides.push(crate::Override {

@@ -16,7 +16,6 @@ use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};
 use trino_scene::{DrawItem, LodDraw, LodItem, Target};
 
-use super::foliage::{is_leaf, within};
 use super::key::Fnv;
 use super::world::World;
 use super::{Edit, GenBlob, GenModel, Input, Kind, Problem, Products, StageReport, gen_name};
@@ -104,7 +103,7 @@ pub fn auto_surfaces(
         world.in_box(&region, &mut near);
         // A door's leaf swings, and a doorway's card is there only while the
         // door is covered: neither darkens or soils what stands still.
-        let gone = within(&world.resolved().items, |i| i.stand_in() || is_leaf(i));
+        let gone = world.doors();
         let stands = |o: u32| o != item && world.solid(o) && !gone[o as usize];
         for &other in near.iter().filter(|&&o| stands(o)) {
             let ground = is_ground(&world.resolved().items[other as usize]);

@@ -1,9 +1,7 @@
 //! Scenes that existed before doors bake and export the bytes they did
 //! (issue #377): hashes of what the epic's base (88fe6c0c) gave for every
 //! committed scene, on each target. A scene added since has nothing to
-//! compare with and is left out; one of these that goes away fails. The code's
-//! hashes are those with each node's `mask: None` (issue #372); the blobs'
-//! have not moved.
+//! compare with and is left out; one of these that goes away fails.
 
 use std::path::PathBuf;
 
@@ -22,97 +20,97 @@ const PINNED: &[(&str, &str, u64, u64)] = &[
         "camp.scene.ron",
         "pc",
         0xa9668779c4f0bef8,
-        0x69a4390e1c73be65,
+        0x50c3a1f1918feccd,
     ),
     (
         "camp.scene.ron",
         "n64",
         0xa9668779c4f0bef8,
-        0x25e7da0caa425e02,
+        0x5645015a43f9d4ba,
     ),
     (
         "camp.scene.ron",
         "3ds",
         0xa9668779c4f0bef8,
-        0xb26c2f3eb2aa9b02,
+        0xdad3d016f13e71ba,
     ),
     (
         "camp.scene.ron",
         "web",
         0xa9668779c4f0bef8,
-        0xe47d2088fe13bf74,
+        0x951a69dfe65f1ee4,
     ),
     (
         "interior.scene.ron",
         "pc",
         0x616eaf2c9ae99c86,
-        0x3683dcc0c9743db0,
+        0x76b6f18f96f304d0,
     ),
     (
         "interior.scene.ron",
         "n64",
         0x616eaf2c9ae99c86,
-        0xfb0dfebed46e33af,
+        0xe68c4ff782465f3f,
     ),
     (
         "interior.scene.ron",
         "3ds",
         0x616eaf2c9ae99c86,
-        0x968abaedaf6c588b,
+        0xb1a0a1d37b3b210b,
     ),
     (
         "interior.scene.ron",
         "web",
         0x616eaf2c9ae99c86,
-        0xc8e04338f63289ed,
+        0x65007e8c190ac22d,
     ),
     (
         "lamplighter.scene.ron",
         "pc",
         0x11cf53bde241eb,
-        0xd83ac5bdaa8649c1,
+        0x16f83ac2fa515209,
     ),
     (
         "lamplighter.scene.ron",
         "n64",
         0xf2ed488ecd8be090,
-        0x9375f20fa2433e7c,
+        0x5416a517598462c,
     ),
     (
         "lamplighter.scene.ron",
         "3ds",
         0x41268ed0f1110028,
-        0x6e3e5010c32a18d,
+        0x854c292bdc744f55,
     ),
     (
         "lamplighter.scene.ron",
         "web",
         0x11cf53bde241eb,
-        0x3918bc246adb07e4,
+        0x616fad5d6e242884,
     ),
     (
         "lanterns.scene.ron",
         "pc",
         0x5d4af4c9329c9216,
-        0xc6d8f58352d3a96,
+        0xd1dcfa560358a166,
     ),
     (
         "lanterns.scene.ron",
         "n64",
         0x5d4af4c9329c9216,
-        0x1b25610eb3879f7d,
+        0xe604bb8eb443b605,
     ),
     (
         "lanterns.scene.ron",
         "3ds",
         0x5d4af4c9329c9216,
-        0xf3178a4ae625adfd,
+        0x832da5202c415485,
     ),
     (
         "lanterns.scene.ron",
         "web",
         0x5d4af4c9329c9216,
-        0xe2ff83e0cb0e8393,
+        0x48b79be2a4430dab,
     ),
     (
         "main.scene.ron",
@@ -142,147 +140,151 @@ const PINNED: &[(&str, &str, u64, u64)] = &[
         "physics-venue.scene.ron",
         "pc",
         0x7dfcadc5b37f848c,
-        0xc6921862e285d710,
+        0xee54037578164a0,
     ),
     (
         "physics-venue.scene.ron",
         "n64",
         0x7dfcadc5b37f848c,
-        0xfc6c3d7e66958739,
+        0xadfb9655acbdbb11,
     ),
     (
         "physics-venue.scene.ron",
         "3ds",
         0x7dfcadc5b37f848c,
-        0x355d9fe6a63ca031,
+        0x589b8a6987941729,
     ),
     (
         "physics-venue.scene.ron",
         "web",
         0x7dfcadc5b37f848c,
-        0x876c25fd73227fbf,
+        0x3f5636082d0002bf,
     ),
     (
         "physics_playground.scene.ron",
         "pc",
         0xa213d9af63d06fa5,
-        0x6b2db0fa9b6ad020,
+        0xfd4fee6f78ad18c0,
     ),
     (
         "physics_playground.scene.ron",
         "n64",
         0xa213d9af63d06fa5,
-        0xe4ca4807acc7eb6d,
+        0xc4a5299feaf52975,
     ),
     (
         "physics_playground.scene.ron",
         "3ds",
         0xa213d9af63d06fa5,
-        0x650ab213c5ce9385,
+        0xec3487c532fafebd,
     ),
     (
         "physics_playground.scene.ron",
         "web",
         0xa213d9af63d06fa5,
-        0xeeeb813a83bfc90b,
+        0x71c00bc62ce4418b,
     ),
     (
         "post-reference.scene.ron",
         "pc",
         0x4ffe7ca27e012109,
-        0xe1800d569873c846,
+        0x46f4ed79e2085e9e,
     ),
     (
         "post-reference.scene.ron",
         "n64",
         0x4ffe7ca27e012109,
-        0xba7e294aabeca90b,
+        0x175f036be51936fb,
     ),
     (
         "post-reference.scene.ron",
         "3ds",
         0x4ffe7ca27e012109,
-        0x4554ff9fcc7f568f,
+        0x43902f4e9903ac7f,
     ),
     (
         "post-reference.scene.ron",
         "web",
         0x4ffe7ca27e012109,
-        0xb3e879f81f4b2a61,
+        0x1bc5632add37c199,
     ),
     (
         "selftest-tier.scene.ron",
         "pc",
         0x8317cc7d45069738,
-        0x3374f6d0dee6b78d,
+        0x3993911ed65d6da5,
     ),
     (
         "selftest-tier.scene.ron",
         "n64",
         0x8317cc7d45069738,
-        0x8983f322c2a82550,
+        0xa6505d20d30519f0,
     ),
     (
         "selftest-tier.scene.ron",
         "3ds",
         0x8317cc7d45069738,
-        0x2d474a3e55de930,
+        0x56b0ef8de19a0a10,
     ),
     (
         "selftest-tier.scene.ron",
         "web",
         0x8317cc7d45069738,
-        0x4de1694031952be,
+        0xeacc2681023123e6,
     ),
     (
         "showcase.scene.ron",
         "pc",
         0xf9051143c8996e10,
-        0x2ce49dfb0dd0f54f,
+        0x278dae5ea1c922f7,
     ),
     (
         "showcase.scene.ron",
         "n64",
         0x1d663fdc62ea1a4f,
-        0xbbf4fd6e9e049ad6,
+        0xa4d39f2f6b812c06,
     ),
     (
         "showcase.scene.ron",
         "3ds",
         0xf9051143c8996e10,
-        0x7c00dce6edad9cbe,
+        0xfeaae2a0179a37f6,
     ),
     (
         "showcase.scene.ron",
         "web",
         0xf9051143c8996e10,
-        0xbacd3d99f6327e60,
+        0xa0048efdf1f3d528,
     ),
     (
         "striders.scene.ron",
         "pc",
         0x5d321efadbc3dad8,
-        0x8583c24281c18c2a,
+        0x2c856e7c22ced34a,
     ),
     (
         "striders.scene.ron",
         "n64",
         0x5d321efadbc3dad8,
-        0x99e7a6a05f41f123,
+        0x7931ff5003e265c3,
     ),
     (
         "striders.scene.ron",
         "3ds",
         0x5d321efadbc3dad8,
-        0xf7aa4af2a421b2a7,
+        0x8bd7f69575a2227,
     ),
     (
         "striders.scene.ron",
         "web",
         0x5d321efadbc3dad8,
-        0x2390babe1ab431c1,
+        0xc44608eed4ee1141,
     ),
 ];
+
+/// What every exported node gained with painted masks (issue #372), left out of
+/// the text hashed: the pins go on meaning that nothing else moved.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
 
 fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
@@ -311,6 +313,7 @@ fn committed_scenes_bake_and_export_what_they_did() {
         for (label, target) in TARGETS {
             let blob = bake::to_tscn_for(&scene, &lib, target).0;
             let code = codegen::to_rust_for(&scene, &lib, target).0;
+            let code = code.replace(MASK_LINES, "");
             got.push((name.clone(), label, hash(&blob), hash(code.as_bytes())));
         }
     }

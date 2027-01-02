@@ -8705,10 +8705,28 @@ pub fn painted_masks(
         };
         *sum = c.r as u32 + c.g as u32 + c.b as u32;
     }
-    if seen[0] < 100 || seen[1] * 4 >= seen[0] * 3 {
+    if !reads_painted(seen[0], seen[1]) {
         return Err("paint: the painted card is not darker than the plain one");
     }
     Ok(true)
+}
+
+/// Whether the probe's two sums of red, green and blue are a plain card and a
+/// painted one: darker, and not black, which a card that never drew would be.
+fn reads_painted(plain: u32, painted: u32) -> bool {
+    plain >= 100 && painted * 4 < plain * 3 && painted * 5 >= plain
+}
+
+#[cfg(test)]
+mod paint_probe_tests {
+    #[test]
+    fn a_black_or_a_plain_card_is_not_the_painted_one() {
+        let reads = super::reads_painted;
+        assert!(reads(600, 260));
+        assert!(!reads(600, 0), "black");
+        assert!(!reads(600, 600), "plain");
+        assert!(!reads(0, 0), "nothing drawn");
+    }
 }
 
 /// What [`quality`] found (issue #55).

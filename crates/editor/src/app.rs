@@ -869,22 +869,21 @@ pub struct Tally {
 /// watches.
 const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
 
-/// The entity of a stroke with its `paint:` line, `None` when the scene names
-/// the file already. An error when the line has no place in the scene.
+/// Where a stroke's entity is, and that entity with its `paint:` line (`None`
+/// when the scene names the file already). An error when no entity has its name
+/// any more, or the line has no place in the scene.
 fn named_by(
     scene: &trino_scene::Scene,
     f: &crate::tools::brush::PaintedFile,
-) -> Result<Option<trino_scene::Entity>, String> {
-    let entity = scene.get(&f.owner);
-    let mut entity = entity
-        .ok_or_else(|| format!("`{}` is no entity of this scene", f.item))?
-        .clone();
+) -> Result<(Vec<usize>, Option<trino_scene::Entity>), String> {
+    let gone = || format!("`{}` is not in the scene (renamed or deleted?)", f.item);
+    let owner = f.owner_in(scene).ok_or_else(gone)?;
     if f.named {
-        return Ok(None);
+        return Ok((owner, None));
     }
-    let owner = scene.draw_name(&f.owner).unwrap_or_default();
-    entity.set_paint(&owner, &f.item, &f.path)?;
-    Ok(Some(entity))
+    let mut entity = scene.get(&owner).ok_or_else(gone)?.clone();
+    entity.set_paint(&f.owner_name, &f.item, &f.path)?;
+    Ok((owner, Some(entity)))
 }
 
 /// A paint file written since a document's last save: what the save left and
@@ -2441,7 +2440,9 @@ impl App {
         self.doc.commit(true);
         let mut written = Vec::new();
         let mut refused = false;
-        for f in files {
+        for mut f in files {
+            // (The scene is the one painted: a changed one drops the stroke.)
+            f.owner_name = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
             // Someone else (an agent, `paint fill`) may have written the file
             // since the press: what they wrote is not painted over.
             let file = self.project.root.join(format!("{}.tpnt", f.path));
@@ -2455,8 +2456,8 @@ impl App {
                 refused = true;
                 continue;
             }
-            let named = match named_by(&self.doc.scene, &f) {
-                Ok(named) => named,
+            let (owner, named) = match named_by(&self.doc.scene, &f) {
+                Ok(found) => found,
                 Err(e) => {
                     self.log.toast(Level::Error, e);
                     refused = true;
@@ -2478,7 +2479,7 @@ impl App {
             }
             self.doc.unwritten.retain(|k| !k.same_instance(&f));
             if let Some(entity) = named
-                && let Some(slot) = self.doc.scene.get_mut(&f.owner)
+                && let Some(slot) = self.doc.scene.get_mut(&owner)
             {
                 *slot = entity;
             }
@@ -2514,17 +2515,25 @@ impl App {
         let (mut written, mut left, mut failed) = (Vec::new(), Vec::new(), None);
         for f in kept {
             let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            // (Undone, or written by someone else since.)
+            if there != f.was {
+                let why = format!(
+                    "{}.tpnt changed since: the stroke on `{}` that wasn't saved is dropped",
+                    f.path, f.item
+                );
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
             // (From the scene with the names given so far: parts of one
             // instance are named on one entity.)
-            let entity = match named_by(&self.open_doc(path)?.scene, &f) {
-                Ok(entity) if there == f.was => entity,
-                // (Undone, or written by someone else since.)
-                _ => {
-                    let why = format!(
-                        "{}.tpnt or `{}` changed since: the stroke that wasn't saved is dropped",
-                        f.path, f.item
-                    );
-                    self.log.toast(Level::Warn, why);
+            let (owner, entity) = match named_by(&self.open_doc(path)?.scene, &f) {
+                Ok(found) => found,
+                Err(e) => {
+                    failed.get_or_insert(format!(
+                        "{e}: the stroke that wasn't saved is kept. Undo that, or Revert to \
+                         drop it"
+                    ));
+                    left.push(f);
                     continue;
                 }
             };
@@ -2535,7 +2544,7 @@ impl App {
             }
             self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
             if let Some(entity) = entity
-                && let Some(slot) = self.open_doc(path)?.scene.get_mut(&f.owner)
+                && let Some(slot) = self.open_doc(path)?.scene.get_mut(&owner)
             {
                 *slot = entity;
             }
@@ -2595,13 +2604,6 @@ impl App {
         let of = self.unsaved_paint.entry(doc.to_path_buf()).or_default();
         let entry = of.entry(path.to_string());
         entry.or_insert((before, None)).1 = now;
-    }
-
-    /// The record of paint written since the last save follows its document.
-    fn move_paint(&mut self, from: &Path, to: &Path) {
-        if let Some(files) = self.unsaved_paint.remove(from) {
-            self.unsaved_paint.insert(to.to_path_buf(), files);
-        }
     }
 
     /// The paint files of the document at `doc` go back to what its last save
@@ -4209,14 +4211,11 @@ impl App {
                 let old = self.doc.path.clone();
                 self.doc.is_at(path.clone());
                 let named = std::mem::replace(&mut self.doc.scene.name, name);
-                // (What was painted since the last save is the copy's now.)
-                self.move_paint(&old, &path);
                 let kept = match self.save_front(Saving::Asked, &mut Vec::new()) {
                     Ok(kept) => kept,
                     Err(e) => {
                         self.doc.scene.name = named;
-                        self.doc.is_at(old.clone());
-                        self.move_paint(&path, &old);
+                        self.doc.is_at(old);
                         return Err(e);
                     }
                 };

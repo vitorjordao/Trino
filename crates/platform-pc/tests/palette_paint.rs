@@ -28,9 +28,9 @@ const DIRT_COLOR: [u8; 4] = [40, 200, 60, 255];
 /// Flat normal, fully rough, half high.
 const MAPS: [u8; 4] = [128, 128, 255, 128];
 const CORNERS: [[f32; 3]; 3] = [[-1.1, -0.9, 0.0], [0.0, 1.0, 0.0], [1.2, -0.8, 0.0]];
-/// The model's own surfaces: one entry, some dirt (which a mask that says
-/// the same must not lay on a second time).
-const OWN: [[u8; 4]; 3] = [[0, 128, 255, 0]; 3];
+/// The model's own surfaces: one entry, half occluded (which a mask that
+/// says the same must not darken a second time).
+const OWN: [[u8; 4]; 3] = [[0, 0, 128, 0]; 3];
 const MASK: u32 = 7;
 
 fn id() -> PaletteId {

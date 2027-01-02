@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use trino_core::{
-    BindDevice, BlobId, Button, Caps, DisplayInfo, DisplaySettings, GroupId, GroupTable, InputInfo,
-    LoadState, MemoryReport, Platform, PresetTable, QualityInfo, QualityPreset, QualitySettings,
-    SaveError,
+    BindDevice, BlobId, Button, Caps, DisplayInfo, DisplaySettings, GroupHolder, GroupId,
+    GroupTable, InputInfo, LoadState, MemoryReport, Platform, PresetTable, QualityInfo,
+    QualityPreset, QualitySettings, SaveError,
 };
 
 use crate::input::{BINDABLE, BINDINGS, InputRequest, PcInput};
@@ -496,6 +496,25 @@ impl PcPlatform {
     }
 }
 
+impl PcPlatform {
+    /// A group a packaging profile left out: say so, strict mode refusing.
+    fn tell_left_out(&mut self, group: GroupId) {
+        // Lenient tells once per group; strict refuses every time.
+        if !self.groups.knows(group)
+            && (self.strict_groups || !self.told_groups.contains(&group))
+            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
+            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
+        {
+            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
+            if self.strict_groups {
+                panic!("strict mode: {text}");
+            }
+            eprintln!("[trino] {text}");
+            self.told_groups.push(group);
+        }
+    }
+}
+
 impl Platform for PcPlatform {
     fn now_micros(&self) -> u64 {
         match self.clock {
@@ -590,29 +609,20 @@ impl Platform for PcPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
-        // Lenient tells once per group; strict refuses every time.
-        if !self.groups.knows(group)
-            && (self.strict_groups || !self.told_groups.contains(&group))
-            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
-            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
-        {
-            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
-            if self.strict_groups {
-                panic!("strict mode: {text}");
-            }
-            eprintln!("[trino] {text}");
-            self.told_groups.push(group);
-        }
-        self.groups.request_load(group)
-    }
-
-    fn load_group_first(&mut self, group: GroupId) -> LoadState {
-        self.load_group(group);
-        self.groups.request_load_first(group)
+        self.load_group_for(group, GroupHolder::Game)
     }
 
     fn unload_group(&mut self, group: GroupId) {
         self.groups.request_unload(group);
+    }
+
+    fn load_group_for(&mut self, group: GroupId, by: GroupHolder) -> LoadState {
+        self.tell_left_out(group);
+        self.groups.request_hold(group, by)
+    }
+
+    fn unload_group_for(&mut self, group: GroupId, by: GroupHolder) {
+        self.groups.release(group, by);
     }
 
     fn group_state(&self, group: GroupId) -> LoadState {

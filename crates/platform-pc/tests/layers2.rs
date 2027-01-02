@@ -328,6 +328,7 @@ impl Lit {
                 base: WHITE,
                 surface: Surface::NONE,
                 params: ModelParams::DEFAULT,
+                march: [255; 4],
             },
         }
     }
@@ -343,6 +344,7 @@ impl Lit {
             panel: 0,
             world,
             uv: Vec2::new(0.0, 0.0),
+            left: 1.0,
         };
         let out = match &self.scene.linear {
             Some(l) => {

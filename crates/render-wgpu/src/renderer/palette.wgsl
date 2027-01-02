@@ -64,10 +64,11 @@ fn pal_weights(corner: vec2<u32>) -> vec4<f32> {
     );
 }
 
-// A triangle's flat number: its corners' surfaces and the draw's tint set
-// (the instance's first color slot, its low bits).
+// A triangle's flat number: its corners' surfaces, the draw's tint set (the
+// instance's first color slot, its low bits) and, in bit 23, whether it is
+// of the strip of `relief_edges` (`surfaces`' bit 14).
 fn pal_flat(surfaces: u32, first_slot: u32) -> f32 {
-    return f32((surfaces & 4095u) | ((first_slot & 31u) << 12u));
+    return f32((surfaces & 4095u) | ((first_slot & 31u) << 12u) | (((surfaces >> 14u) & 1u) << 23u));
 }
 
 // A draw's share of a change of level (`cut_out`'s bits 8..13) over the flat
@@ -353,7 +354,9 @@ fn pal_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, w: vec4<f32>, flat_n
             heights.n = f.n;
             heights.mixed = mixed;
             pal_held(&heights, dx, dy);
-            surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+            // (Nothing on the strip of `relief_edges`: `pal_flat`.)
+            let left = 1.0 - f32((flat_number >> 23u) & 1u);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun, left);
             planar[0] = pal_planar_at(heights, p.uv);
             let moved = (p.uv - uv) / f.per_m;
             place += pal_plane(f.t * moved.x - f.b * moved.y, n);

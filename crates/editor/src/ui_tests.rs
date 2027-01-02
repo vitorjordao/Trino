@@ -7122,11 +7122,11 @@ fn story_tab_previews_panels_and_reloads() {
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Story));
     // The bake runs on a thread.
     wait(&mut h, "the bake", |a| {
-        a.story.loaded.is_some() || a.story.error.is_some()
+        a.story.loaded.is_some() || a.story.error().is_some()
     });
     h.run_steps(4);
     let story = &h.state().story;
-    assert_eq!(story.error, None);
+    assert_eq!(story.error(), None);
     assert_eq!(story.story().unwrap().panels, 3);
     // So does the check.
     wait(&mut h, "story check", |a| a.story.checked.is_some());
@@ -7138,7 +7138,7 @@ fn story_tab_previews_panels_and_reloads() {
         click_platform(&mut h, label);
         wait(&mut h, label, |a| a.story.story().is_some());
         h.run_steps(4);
-        assert_eq!(h.state().story.error, None, "{label}");
+        assert_eq!(h.state().story.error(), None, "{label}");
         evidence(&mut h, name);
     }
     assert!(h.state().story.preview.as_ref().unwrap().bottom.is_some());
@@ -7239,7 +7239,7 @@ fn wait(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) 
             story.files.len(),
             story.loaded.is_some(),
             story.checked.is_some(),
-            story.error,
+            story.error(),
             h.state().project.generation,
         );
         std::thread::sleep(std::time::Duration::from_millis(100));

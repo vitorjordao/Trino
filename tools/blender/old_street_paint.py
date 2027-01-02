@@ -185,7 +185,7 @@ def facades(textures, size=256):
             f.add(PARTS[name](), place)
         return f.done()
     here = lambda p: p
-    leaf = lambda p: (p[0] - 0.58, p[1] + 0.17, p[2] + 0.05)
+    leaf = lambda p: (p[0] - 0.605, p[1] + 0.17, p[2] + 0.05)
     quarters = {
         "low_upper": [look([("wall_a", here)]), look([("wall_window", here)]), look([("wall_b", here)]), look([("gable", here)], (0.0, 3.0, 0.0, 3.5))],
         "low_lower": [look([("wall_stone_a", here)]), look([("wall_stone_window", here)]), look([("wall_door", here), ("door_leaf", leaf)]),
@@ -201,6 +201,51 @@ def facades(textures, size=256):
     f.add(PARTS["roof_a"](), lay)
     out["low_tiles"] = shrink(f.done(), 8)
     return out
+
+
+# ---- fallen leaves ----
+
+LITTER = ((0.60, 0.44, 0.15), (0.38, 0.23, 0.10), (0.40, 0.40, 0.13), (0.54, 0.25, 0.09), (0.47, 0.33, 0.14))
+
+
+def litter(w=512, h=256, over=2):
+    """Dry leaves blown against a wall (the top of the sheet is the wall's side): many along the
+    top, thinning away from it, each with a little shadow. Soft alpha."""
+    ww, hh = w * over, h * over
+    pic, a = np.zeros((hh, ww, 3)), np.zeros((hh, ww))
+    for i in range(190):
+        r = spread(7.0, 13.0, 71, i, 3) * over
+        cx = r + rnd(71, i, 1) * (ww - 2 * r)
+        # Fewer towards the sheet's two ends, so that no piece of litter ends in a straight line.
+        if min(cx, ww - cx) / (0.18 * ww) < rnd(71, i, 7):
+            continue
+        cy = r + rnd(71, i, 2) ** 2.2 * (hh - 2 * r)
+        turn = spread(0, 2 * math.pi, 71, i, 4)
+        x0, x1, y0, y1 = int(max(0, cx - r * 1.4)), int(min(ww, cx + r * 1.4 + 1)), int(max(0, cy - r * 1.4)), int(min(hh, cy + r * 1.4 + 1))
+        y, x = np.mgrid[y0:y1, x0:x1]
+        dx, dy = (x + 0.5 - cx) / r, (y + 0.5 - cy) / r
+        c, s = math.cos(turn), math.sin(turn)
+        u, v = dx * c + dy * s, -dx * s + dy * c
+        # A pointed oval, its edge a little torn.
+        t = np.arctan2(v, u)
+        edge = (1.0 / np.sqrt((np.cos(t) / 1.0) ** 2 + (np.sin(t) / spread(0.42, 0.62, 71, i, 5)) ** 2)
+                * (1.0 + 0.10 * np.sin(7 * t + i)) + 0.16 * np.maximum(0, np.cos(t)) ** 12)
+        rr = np.hypot(u, v)
+        inside = rr < edge
+        below = (np.hypot(u - 0.18 * c - 0.22 * s, v + 0.18 * s - 0.22 * c) < edge) & ~inside
+        here, mask = pic[y0:y1, x0:x1], a[y0:y1, x0:x1]
+        here[below & (mask > 0.5)] *= 0.6
+        bare = below & (mask <= 0.5)
+        here[bare], mask[bare] = (0.07, 0.05, 0.03), 0.45
+        tone = np.array(LITTER[int(rnd(71, i, 6) * len(LITTER))]) * spread(0.75, 1.1, 71, i, 8)
+        rib = np.exp(-(v / 0.06) ** 2) * (u > -0.8) * 0.10
+        shade = 1.0 - 0.28 * rr / np.maximum(edge, 1e-3) + 0.12 * np.sign(v)
+        here[inside] = np.clip(tone[None, None] * shade[..., None] + rib[..., None], 0, 1)[inside]
+        mask[inside] = 1.0
+    m = shrink(a, over)[..., 0]
+    c = shrink(pic * a[..., None], over) / np.maximum(m, 1e-3)[..., None]
+    # (Clear texels keep a leaf's tone, so that a mip level fades to it and not to black.)
+    return np.where(m[..., None] > 0, c, np.array(LITTER[1])), m
 
 
 def load_textures(folder):
@@ -231,6 +276,12 @@ def paint(root):
         m = shrink(mask, k)[..., 0]
         c = shrink(color * mask[..., None], k) / np.maximum(m, 1e-3)[..., None]
         write_png(os.path.join(root, "assets", side, "old_street/leaf_color.png"), np.where(m[..., None] > 0, c, 0.3), (m > 0.42).astype(float))
+    color, mask = litter()
+    write_png(os.path.join(shared, "litter.png"), color, mask)
+    # (No console draws the marks: 16 x 8.)
+    for side in ("n64", "3ds"):
+        k = mask.shape[0] // 8
+        write_png(os.path.join(root, "assets", side, "old_street/litter.png"), shrink(color, k), (shrink(mask, k)[..., 0] > 0.42).astype(float))
     for name, pic in facades(load_textures(shared)).items():
         write_png(os.path.join(shared, f"{name}.png"), pic)
         write_png(os.path.join(root, "assets/n64/old_street", f"{name}.png"), shrink(pic, 4))

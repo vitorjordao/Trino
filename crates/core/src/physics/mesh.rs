@@ -1006,10 +1006,20 @@ impl MeshQuery<f32> for MeshInstance<'_> {
             if n.y < min_normal_y || n.y <= 0.0 || !rect_tri_xz(fmin, fmax, &t) {
                 return true;
             }
-            // The plane's highest point over the footprint, within the
-            // triangle's own height range.
-            let x = if n.x < 0.0 { fmax.x } else { fmin.x };
-            let z = if n.z < 0.0 { fmax.z } else { fmin.z };
+            // The plane's highest point over the footprint and the
+            // triangle's own XZ bounds (beyond them it is no floor: on
+            // cobbles the plane ran 4 cm over what is drawn), within the
+            // triangle's height range.
+            let x = if n.x < 0.0 {
+                fmax.x.min(t[0].x.max(t[1].x).max(t[2].x))
+            } else {
+                fmin.x.max(t[0].x.min(t[1].x).min(t[2].x))
+            };
+            let z = if n.z < 0.0 {
+                fmax.z.min(t[0].z.max(t[1].z).max(t[2].z))
+            } else {
+                fmin.z.max(t[0].z.min(t[1].z).min(t[2].z))
+            };
             let y = t[0].y - (n.x * (x - t[0].x) + n.z * (z - t[0].z)) / n.y;
             let top = t[0].y.max(t[1].y).max(t[2].y);
             let low = t[0].y.min(t[1].y).min(t[2].y);

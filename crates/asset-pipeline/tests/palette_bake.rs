@@ -1216,4 +1216,15 @@ fn a_relief_strip_keeps_a_palette_models_surfaces() {
         surfaces.iter().all(|s| s[2] == surfaces[0][2]),
         "{surfaces:?}"
     );
+    // And what each leaves the march: nothing on the strip, all on the face.
+    let tmdl = &model(&loaded, "corner").tmdl;
+    let mesh = trino_core::render3d::Mesh::from_tmdl(tmdl).expect("a mesh");
+    assert!(mesh.has_march_weights());
+    let weights: Vec<u8> = (0..mesh.vertex_count)
+        .map(|i| mesh.march_weight(i))
+        .collect();
+    assert!(
+        weights.contains(&0) && weights.contains(&255),
+        "{weights:?}"
+    );
 }

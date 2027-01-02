@@ -74,7 +74,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 theme::check(ui, &mut view.captions, "Captions");
                 theme::check(ui, &mut view.reduce_motion, "Reduced motion");
             });
-            if let Some(e) = &view.error {
+            if let Some(e) = view.error() {
                 ui.label(RichText::new(e).color(c::ERROR).size(12.0));
             }
             if let Some(p) = &view.preview

@@ -202,6 +202,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0135](adr/0135-sun-shadow-cascades.md) | The sun's map in up to four cascades on the PC and the Web: one atlas, maps kept while they hold, one map (the default) as before |
 | [0137](adr/0137-ambient-occlusion-under-msaa.md) | Under MSAA the ambient occlusion reads one single-sampled copy of the depth (its first sample) and leaves open pixels alone; a switch of MSAA forgets the old depth |
 | [0133](adr/0133-house-interiors.md) | Houses with interiors: the street as a cell, portals that open and shut with rooms loaded before their door does, cells turned about Y, an environment per cell, TSCN v22 chunks |
+| [0136](adr/0136-story-scenes.md) | Story scenes: painted panels with camera moves, captions, voice and music as `*.story.ron` (`TSTO`), timed by `dt` alone, covering an asset group's load; two layers on the N64 |
 
 ## Plans and history
 

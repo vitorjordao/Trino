@@ -653,7 +653,8 @@ fn run_job(
         let set = u32::from(set) << 12;
         for (s, flat) in out.surf[first..].iter_mut().zip(&scratch.flats) {
             if let Some(s) = s {
-                s.gloss = (flat | set) as f32;
+                // (`pal_flat`: the strip's bit 14 goes to 23.)
+                s.gloss = ((flat & 4095) | ((flat >> 14) & 1) << 23 | set) as f32;
                 s.palette = true;
             }
         }
@@ -741,7 +742,7 @@ fn run_job(
             let paint = out.paint.iter().skip(first).zip(&scratch.flats);
             for (t, (paint, flat)) in out.view[traced_from..].iter_mut().zip(paint) {
                 t.raw = *paint;
-                t.flat = flat | set;
+                t.flat = (flat & 4095) | ((flat >> 14) & 1) << 23 | set;
             }
         }
         debug_assert_eq!(out.view.len(), out.tris.len(), "a surface per triangle");

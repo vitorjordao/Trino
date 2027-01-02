@@ -993,6 +993,68 @@ fn a_palette_marches_by_its_surfaces_parallax() {
     assert_eq!(moved(&off, &straight), 0, "no march at the level Off");
 }
 
+/// A palette model with `relief_edges` (`RLFW`): the strip's triangles are
+/// the relief, so the parallax leaves them alone, and the others march, on
+/// both T&L paths and the same on both.
+#[test]
+fn a_palettes_parallax_leaves_the_relief_strip_alone() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    upload_bricks(&mut r);
+    let camera = at_a_slant();
+    let flat = ModelParams {
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    let deep = ModelParams {
+        layers: marching(&mut r, 200, 0),
+        ..flat
+    };
+    // The triangle as `relief_edges` writes it, with what each corner leaves
+    // the march.
+    let weighed = |weights: [u8; 3]| {
+        let mut out = mesh([0, 0, 0]);
+        out.extend_from_slice(b"RLFW");
+        out.extend_from_slice(&4u32.to_le_bytes());
+        out.extend_from_slice(&weights);
+        out.push(0);
+        out
+    };
+    let strip = model("models/on-the-strip");
+    r.upload_mesh(strip, weighed([0, 0, 255]));
+    let face = model("models/off-the-strip");
+    r.upload_mesh(face, weighed([0, 255, 255]));
+    let shoot = |r: &mut PcRenderer, id: ModelId, p: &ModelParams| {
+        frame(r, |r| {
+            r.set_camera(&camera);
+            r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, p);
+        })
+    };
+    let far = |a: &[u8], b: &[u8]| {
+        let pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
+        pairs.filter(|(a, b)| !near(*a, *b)).count()
+    };
+    let mut paths = Vec::new();
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let still = shoot(&mut r, strip, &flat);
+        let on_strip = shoot(&mut r, strip, &deep);
+        assert_eq!(r.stats().tnl.pc_gpu_draws > 0, hw);
+        let off_strip = shoot(&mut r, face, &deep);
+        let moved = far(&still, &off_strip);
+        assert!(moved > 300, "hardware {hw}: the face marches ({moved})");
+        let left = far(&still, &on_strip);
+        assert!(left < 30, "hardware {hw}: the strip marched ({left})");
+        paths.push([on_strip, off_strip]);
+    }
+    for (what, k) in [("strip", 0), ("face", 1)] {
+        let apart = far(&paths[0][k], &paths[1][k]);
+        assert!(apart < 300, "{what}: the paths differ in {apart}");
+    }
+}
+
 /// `write_depth` on a palette material: a plane behind the face, nearer than
 /// the mortar, shows in the joints.
 #[test]

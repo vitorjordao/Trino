@@ -356,6 +356,7 @@ impl Oracle {
                 base: sprite("sprites/none"),
                 surface: Surface::NONE,
                 params: lit_params(),
+                march: [255; 4],
             },
             table: table(),
             colors: core::array::from_fn(color_of),
@@ -480,6 +481,7 @@ impl Oracle {
             panel: 0,
             world: at.world,
             uv: at.uv,
+            left: 1.0,
         };
         Some(match &self.scene.linear {
             Some(l) => self

@@ -46,6 +46,8 @@ fn strict_mode_stops_a_group_past_the_consoles_ram() {
         upload_assets(&baked, &mut r, &mut audio, &mut platform, None).unwrap();
         let plan = memory::plan(&assets, Target::N64, tier).unwrap();
         let mut loader = GroupLoader::new(&baked, &r, &mut platform).with_plan(plan);
+        // Loads are counted in pumps here: none waits for the disk.
+        loader.set_budget(std::time::Duration::MAX);
 
         // A small group fits either tier.
         let level = GroupId::from_name("level");

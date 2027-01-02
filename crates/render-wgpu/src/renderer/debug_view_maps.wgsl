@@ -3,8 +3,9 @@
 // shows the shadow a height throws on itself, so the sun is left out.)
 
 fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead {
+    // (A view shows the march whole: its vertex stage has no weight.)
     ground_weight = paint.a;
-    let p = surf_pixel(in.uv, in.world, in.normal, paint.rgb, in.eye, vec3<f32>(0.0));
+    let p = surf_pixel(in.uv, in.world, in.normal, vec4<f32>(paint.rgb, 1.0), in.eye, vec3<f32>(0.0));
     var r: ViewRead;
     r.color = p.surf.rgb;
     r.alpha = p.base.a;

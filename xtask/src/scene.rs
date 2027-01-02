@@ -198,8 +198,9 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
     code
 }
 
-/// How many surfaces off their texel density target `scene check` lists per
-/// scene and platform (`scene budget --json` lists all).
+/// How many models off their texel density target `scene check` lists per
+/// scene and platform, a line each (`scene budget --json` lists every
+/// surface).
 const TEXEL_LISTED: usize = 10;
 
 /// The surfaces of the checked scenes outside `[art] texel_density` (issue
@@ -226,15 +227,15 @@ fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> V
                 continue;
             };
             let surfaces = art.scene(&scene, lib, &manifest);
-            let lines = surfaces.report_lines(TEXEL_LISTED, &|t| {
+            let lines = surfaces.model_lines(TEXEL_LISTED, &|t| {
                 periods.borrow_mut().get(&assets, &manifest, t, platform)
             });
-            let off = surfaces.off_target().len();
+            let off = surfaces.off_target_by_model().len();
             let at = format!("{}: [{}] texel density:", path.display(), platform.key());
             out.extend(lines.iter().map(|l| format!("{at} {l}")));
             if off > TEXEL_LISTED {
                 out.push(format!(
-                    "{at} ... and {} more (scene budget lists all)",
+                    "{at} ... and {} more models (scene budget lists all)",
                     off - TEXEL_LISTED
                 ));
             }
@@ -877,12 +878,12 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         // The scene as authored: its products have no row of their own.
         if let Some((_, Some(t))) = texel.get(n) {
             let platform = trino_asset_pipeline::Platform::of(b.target);
-            let lines = t.report_lines(usize::MAX, &|l| {
+            let lines = t.model_lines(usize::MAX, &|l| {
                 periods.borrow_mut().get(&assets, &manifest, l, platform)
             });
             println!(
                 "       texel density: {} of {} textured surfaces off target",
-                lines.len(),
+                t.off_target().len(),
                 t.surfaces.iter().filter(|s| s.verdict.is_some()).count()
             );
             for line in lines {

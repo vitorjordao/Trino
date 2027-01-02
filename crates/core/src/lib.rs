@@ -147,7 +147,7 @@ pub use entity::{Entity, EntityId, EntityStore};
 pub use fixed_step::{FixedStep, Steps};
 pub use game::Game;
 pub use gradient::{AlphaKey, ColorKey, Gradient, GradientMode};
-pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
+pub use group::{GroupHolder, GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;

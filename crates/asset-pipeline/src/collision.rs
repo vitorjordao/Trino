@@ -1,7 +1,11 @@
 //! Collision meshes (issue #66 phase 3): a manifest model's `collision` key
 //! bakes a `TCOL` blob (`trino_core::physics::MeshCollider`: triangles and
-//! a BVH) at `collision/<name>`, on every target — collision is gameplay,
-//! so a model's per-platform variants never change it.
+//! a BVH) at `collision/<name>` on every target — collision is gameplay, so
+//! neither a model's `platforms` (a proxy kept out of a console's picture
+//! still holds a body there) nor its per-platform variants change it. On the
+//! consoles the blob rides its model's asset groups, as an animation graph
+//! does: a grouped model's is read with `Platform::group_blob` once the group
+//! is loaded, and `Platform::blob` reads only the boot ones.
 //!
 //! ```toml
 //! [models.castle]
@@ -14,7 +18,9 @@
 //! The project's layer matrix (`assets/physics.ron`) bakes beside them as
 //! `physics/layers`. Both go out with the UI blobs ([`crate::ui::bake`]).
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use trino_core::Vec3;
 use trino_core::physics::{MeshCollider, tcol_bytes, write_tcol};
@@ -312,14 +318,40 @@ pub fn bake_all(
     }
 }
 
+/// The `TCOL` of every model with a `collision` key, by the id of its
+/// `collision/<name>` blob: what a scene's runs stand on
+/// (`trino_scene::Library::collision`). The PC's, so that a run stands the
+/// same on every target. A model that fails is left out: its bake says why.
+pub fn ground_meshes(assets_root: &Path) -> BTreeMap<u32, Arc<[u8]>> {
+    let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
+        return BTreeMap::new();
+    };
+    manifest
+        .models
+        .iter()
+        .filter_map(|(name, decl)| {
+            let m = bake_model(assets_root, Platform::Pc, name, decl).ok()??;
+            Some((trino_core::asset_id(&m.logical), m.bytes.into()))
+        })
+        .collect()
+}
+
 /// The collision blobs and the layer matrix for [`crate::ui::bake`].
 pub fn blobs(
     root: &Path,
     manifest: &Manifest,
     platform: Platform,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
-    blobs_through(root, manifest, platform, None)
+    let blobs = blobs_through(root, manifest, platform, None)?;
+    Ok(blobs
+        .into_iter()
+        .map(|(logical, bytes, _)| (logical, bytes))
+        .collect())
 }
+
+/// A collision blob or the layer matrix, and the grouped model it goes with
+/// (`None`: resident from boot).
+pub(crate) type FollowedBlob = (String, Vec<u8>, Option<String>);
 
 /// [`blobs`], keeping the meshes the bake record vouches for.
 pub(crate) fn blobs_through(
@@ -327,16 +359,21 @@ pub(crate) fn blobs_through(
     manifest: &Manifest,
     platform: Platform,
     session: Option<&Session>,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<Vec<FollowedBlob>, String> {
     let assets = root.join("assets");
-    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut out: Vec<FollowedBlob> = Vec::new();
     let mut errors = Vec::new();
     for (name, decl) in &manifest.models {
         let Some(key) = &decl.collision else {
             continue;
         };
+        // No `platforms` filter: a collision-only proxy is kept out of a
+        // console's picture (`platforms = ["pc"]`, the Unity importer's) and
+        // must still hold a body there.
+        let model = format!("models/{name}");
+        let follows = (!manifest.bundles_of(&model).is_empty()).then(|| model.clone());
         let make = || Ok(bake_model(&assets, platform, name, decl)?.map(|m| m.bytes));
-        let logical = trino_scene::collision_blob_path(&format!("models/{name}"));
+        let logical = trino_scene::collision_blob_path(&model);
         let blob = match session {
             None => make(),
             Some(s) => {
@@ -350,7 +387,7 @@ pub(crate) fn blobs_through(
             }
         };
         match blob {
-            Ok(Some(bytes)) => out.push((logical, bytes)),
+            Ok(Some(bytes)) => out.push((logical, bytes, follows)),
             Ok(None) => {}
             Err(e) => errors.push(e),
         }
@@ -363,6 +400,7 @@ pub(crate) fn blobs_through(
         out.push((
             trino_scene::physics::LAYERS_BLOB_PATH.to_string(),
             s.to_blob(),
+            None,
         ));
     }
     Ok(out)
@@ -432,5 +470,26 @@ mod tests {
             CollisionSource::parse("models/x_col.glb"),
             CollisionSource::File("models/x_col.glb".into())
         );
+    }
+
+    #[test]
+    fn a_runs_ground_has_the_models_with_a_collision_key() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("shared")).unwrap();
+        std::fs::write(
+            dir.path().join("shared/hill.prim.ron"),
+            "(shape: Box(size: (2.0, 1.0, 2.0)), color: (255, 255, 255, 255))",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("manifest.toml"),
+            "version = 1\n[models.hill]\nfile = \"hill.prim.ron\"\ncollision = \"visual\"\n\
+             [models.plain]\nfile = \"hill.prim.ron\"\n",
+        )
+        .unwrap();
+        let meshes = ground_meshes(dir.path());
+        assert_eq!(meshes.len(), 1);
+        let tcol = &meshes[&trino_core::asset_id("collision/hill")];
+        assert_eq!(MeshCollider::parse(tcol).unwrap().triangle_count(), 12);
     }
 }

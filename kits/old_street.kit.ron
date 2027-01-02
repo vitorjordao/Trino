@@ -1,0 +1,79 @@
+// The old street's kit (issue #361, ADR 0126): the parts its seven houses are made of, and
+// its two walls as runs. Built by tools/blender/old_street_kit.py, their prefabs written by
+// tools/blender/old_street_scene.py; checked by `cargo xtask kit check old_street`.
+(
+    footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 3.5,
+    // A storey's band is 0.3 m high and a roof rises 3.5 m.
+    socket_grid: 0.05,
+    // The consoles draw a light copy of each house (ADR 0118).
+    platforms: ["pc", "web"],
+    // `kit check` warns of four parts that no join reaches, and they stay so:
+    // - chimney: it stands anywhere along a ridge or beside it, at no socket;
+    // - stair: one flight a garden, standing on the slope; no flight joins another;
+    // - retaining_pier and garden_pier: a pier stands where a run ends, and a run's segments
+    //   are not parts, so no join can name them.
+    parts: [
+        (name: "wall", kind: "wall", prefabs: ["prefabs/old-street/parts/wall_a", "prefabs/old-street/parts/wall_b", "prefabs/old-street/parts/wall_c"]),
+        (name: "wall_window", kind: "wall", prefabs: ["prefabs/old-street/parts/wall_window"]),
+        (name: "stone_wall", kind: "stone_wall", prefabs: ["prefabs/old-street/parts/wall_stone_a", "prefabs/old-street/parts/wall_stone_b"]),
+        (name: "stone_window", kind: "stone_wall", prefabs: ["prefabs/old-street/parts/wall_stone_window"]),
+        (name: "stone_door", kind: "stone_wall", prefabs: ["prefabs/old-street/parts/wall_door"], overhang: 0.15),
+        (name: "corner_stone", kind: "corner", prefabs: ["prefabs/old-street/parts/corner_stone"], overhang: 0.1),
+        (name: "corner_timber", kind: "corner", prefabs: ["prefabs/old-street/parts/corner_timber"], overhang: 0.4),
+        (name: "footing", kind: "foundation", prefabs: ["prefabs/old-street/parts/foundation"]),
+        (name: "footing_corner", kind: "foundation", prefabs: ["prefabs/old-street/parts/foundation_corner"]),
+        (name: "band", kind: "band", prefabs: ["prefabs/old-street/parts/band"]),
+        (name: "beams", kind: "beams", prefabs: ["prefabs/old-street/parts/beams"]),
+        (name: "floor", kind: "floor", prefabs: ["prefabs/old-street/parts/floor"], overhang: 0.25),
+        (name: "gable", kind: "gable", prefabs: ["prefabs/old-street/parts/gable"], cells: (2, 2, 1), overhang: 0.1),
+        (name: "roof", kind: "roof", prefabs: ["prefabs/old-street/parts/roof_a", "prefabs/old-street/parts/roof_b"], cells: (1, 2, 2), overhang: 0.6),
+        (name: "roof_edge", kind: "eave", prefabs: ["prefabs/old-street/parts/roof_edge"], cells: (1, 2, 2), overhang: 0.7),
+        (name: "verge_right", kind: "verge", prefabs: ["prefabs/old-street/parts/roof_verge_a"], cells: (1, 2, 2), overhang: 0.7, end_piece: true),
+        (name: "verge_left", kind: "verge", prefabs: ["prefabs/old-street/parts/roof_verge_b"], cells: (1, 2, 2), overhang: 0.7, end_piece: true),
+        (name: "ridge", kind: "ridge", prefabs: ["prefabs/old-street/parts/roof_ridge"], overhang: 0.2),
+        (name: "ridge_right", kind: "ridge_end", prefabs: ["prefabs/old-street/parts/ridge_end_a"], overhang: 0.5, end_piece: true),
+        (name: "ridge_left", kind: "ridge_end", prefabs: ["prefabs/old-street/parts/ridge_end_b"], overhang: 0.5, end_piece: true),
+        (name: "chimney", kind: "chimney", prefabs: ["prefabs/old-street/parts/chimney"], cells: (1, 2, 1), overhang: 1.4),
+        (name: "stair", kind: "stair", prefabs: ["prefabs/old-street/parts/stair"], cells: (1, 1, 2), overhang: 0.9),
+        (name: "kerb", kind: "kerb", prefabs: ["prefabs/old-street/parts/kerb"], overhang: 0.15),
+        (name: "retaining_pier", kind: "post", prefabs: ["prefabs/old-street/parts/retaining_end"], overhang: 1.3),
+        (name: "garden_pier", kind: "post", prefabs: ["prefabs/old-street/parts/garden_corner"], overhang: 0.8),
+    ],
+    // Left to right along a row, and bottom to top. A corner lies over the walls' ends and a
+    // pier stands at a run's, so neither joins a side.
+    joins: [
+        ("wall.right", "wall.left"),
+        ("stone_wall.right", "stone_wall.left"),
+        ("stone_wall.top", "band.bottom"),
+        ("wall.top", "band.bottom"),
+        ("band.top", "wall.bottom"),
+        ("corner.top", "corner.bottom"),
+        ("footing.right", "footing.left"),
+        ("footing.top", "stone_wall.bottom"),
+        ("footing_corner.top", "corner_stone.bottom"),
+        ("band.right", "band.left"),
+        ("stone_wall.top", "beams.bottom"),
+        ("beams.top", "wall.bottom"),
+        ("beams.right", "beams.left"),
+        ("floor.right", "floor.left"),
+        ("floor.back", "floor.front"),
+        ("wall.top", "roof.eave"),
+        ("wall.top", "gable.bottom"),
+        ("wall.top", "eave.eave"),
+        ("roof.right", "roof.left"),
+        ("roof.right", "verge_right.left"),
+        ("verge_left.right", "roof.left"),
+        ("eave.right", "eave.left"),
+        ("roof.ridge", "ridge.bottom"),
+        ("ridge.right", "ridge.left"),
+        ("ridge.right", "ridge_right.left"),
+        ("ridge_left.right", "ridge.left"),
+        ("kerb.right", "kerb.left"),
+    ],
+    runs: [
+        (name: "retaining_wall",
+         segments: ["prefabs/old-street/parts/retaining_a", "prefabs/old-street/parts/retaining_b"],
+         cap: "prefabs/old-street/parts/retaining_cap", length: 1.5),
+        (name: "garden_wall", segments: ["prefabs/old-street/parts/garden_wall"]),
+    ],
+)

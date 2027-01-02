@@ -8,7 +8,7 @@
 // that surface's tiling.
 
 fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead {
-    let flat_number = u32(in.tex.x + 0.5);
+    let flat_number = u32(round(in.tex.x));
     let p = pal_pixel(in.uv, in.world, in.normal, in.raw, flat_number, in.eye, vec3<f32>(0.0));
     var r: ViewRead;
     r.color = p.surf.rgb;

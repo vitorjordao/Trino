@@ -7,9 +7,9 @@ use trino_core::save;
 
 use trino_core::mem::HeapStats;
 use trino_core::{
-    BindDevice, BlobId, Button, Caps, DisplayInfo, DisplaySettings, GamepadStatus, GroupId,
-    InputInfo, LoadState, MemoryReport, Platform, QualityInfo, QualityPreset, QualitySettings,
-    SaveError,
+    BindDevice, BlobId, Button, Caps, DisplayInfo, DisplaySettings, GamepadStatus, GroupHolder,
+    GroupId, InputInfo, LoadState, MemoryReport, Platform, QualityInfo, QualityPreset,
+    QualitySettings, SaveError,
 };
 use trino_render_wgpu::quality::HostedQuality;
 
@@ -175,6 +175,26 @@ impl WebPlatform {
     }
 }
 
+impl WebPlatform {
+    /// A group a packaging profile left out: say so, `?strict` refusing.
+    fn tell_left_out(&mut self, group: GroupId) {
+        if !self.groups.bundles.table.knows(group)
+            && !self.told_groups.contains(&group)
+            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
+            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
+        {
+            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
+            // `?strict`: the page's `TRINO_STRICT=1`.
+            if crate::runtime::Query::from_location().has("strict") {
+                panic!("strict mode: {text}");
+            }
+            crate::js::log(&format!("[trino] {text}"));
+            // Once: a game may ask every frame (`CellGroups::stream`).
+            self.told_groups.push(group);
+        }
+    }
+}
+
 impl Platform for WebPlatform {
     fn now_micros(&self) -> u64 {
         self.performance
@@ -264,30 +284,20 @@ impl Platform for WebPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
-        if !self.groups.bundles.table.knows(group)
-            && !self.told_groups.contains(&group)
-            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
-            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
-        {
-            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
-            // `?strict`: the page's `TRINO_STRICT=1`.
-            if crate::runtime::Query::from_location().has("strict") {
-                panic!("strict mode: {text}");
-            }
-            crate::js::log(&format!("[trino] {text}"));
-            // Once: a game may ask every frame (`CellGroups::stream`).
-            self.told_groups.push(group);
-        }
-        self.groups.load(group)
-    }
-
-    fn load_group_first(&mut self, group: GroupId) -> LoadState {
-        self.load_group(group);
-        self.groups.bundles.table.request_load_first(group)
+        self.load_group_for(group, GroupHolder::Game)
     }
 
     fn unload_group(&mut self, group: GroupId) {
         self.groups.bundles.unload(group);
+    }
+
+    fn load_group_for(&mut self, group: GroupId, by: GroupHolder) -> LoadState {
+        self.tell_left_out(group);
+        self.groups.load(group, by)
+    }
+
+    fn unload_group_for(&mut self, group: GroupId, by: GroupHolder) {
+        self.groups.bundles.release(group, by);
     }
 
     fn group_state(&self, group: GroupId) -> LoadState {

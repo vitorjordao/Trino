@@ -174,3 +174,33 @@ fn the_manifest_refuses_broken_captions_and_icons() {
         assert!(e.contains(want), "{want}: {e}");
     }
 }
+
+#[test]
+fn a_data_map_is_asked_for_no_color_vision_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let sprites = dir.path().join("assets/shared/sprites");
+    std::fs::create_dir_all(&sprites).unwrap();
+    // Both PNGs are the team's red: the color sprite is a hint, the map none.
+    for name in ["kit", "kit_n"] {
+        let file = std::fs::File::create(sprites.join(format!("{name}.png"))).unwrap();
+        let mut png = png::Encoder::new(file, 4, 4);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        let texels = [200u8, 40, 40, 255].repeat(16);
+        png.write_header()
+            .unwrap()
+            .write_image_data(&texels)
+            .unwrap();
+    }
+    std::fs::write(
+        dir.path().join("assets/manifest.toml"),
+        "version = 1\n[sprites.kit]\nfile = \"sprites/kit.png\"\n\
+         [sprites.kit_n]\nfile = \"sprites/kit_n.png\"\nkind = \"normal\"\n",
+    )
+    .unwrap();
+    let m = Manifest::load(&dir.path().join("assets/manifest.toml")).unwrap();
+    let palettes = trino_scene::access::PalettesDef::from_ron(PALETTES).unwrap();
+    let hints = access::icon_hints(dir.path(), &m, &palettes).unwrap();
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert_eq!(hints[0].subject, "sprites/kit");
+}

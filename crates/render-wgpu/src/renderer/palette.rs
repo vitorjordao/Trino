@@ -389,7 +389,16 @@ fn surfaces<'a>(mesh: &'a Mesh, painted: Option<&'a [[u8; 4]]>) -> impl Fn(usize
 fn triangle(mesh: &Mesh, surf: &impl Fn(usize) -> [u8; 4], t: usize) -> ([usize; 3], u32) {
     let at = [0, 1, 2].map(|k| mesh.index(t * 3 + k) as usize);
     let e = at.map(|i| u32::from(surf(i)[0] & 15));
-    (at, e[0] | e[1] << 4 | e[2] << 8)
+    // Mostly on the strip of `relief_edges`, whose triangles are the relief:
+    // the parallax leaves it alone. A triangle's yes or no (bit 14): a
+    // palette draw's weights have no room for the share at each vertex.
+    let strip = mesh.has_march_weights()
+        && at
+            .map(|i| u32::from(mesh.march_weight(i)))
+            .iter()
+            .sum::<u32>()
+            < 3 * 128;
+    (at, e[0] | e[1] << 4 | e[2] << 8 | u32::from(strip) << 14)
 }
 
 /// The stream of `mesh`, one entry per corner in `gpu_tnl::mesh_vertices`'

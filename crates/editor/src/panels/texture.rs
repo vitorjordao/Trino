@@ -42,8 +42,11 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     }
     let measuring = app.textures.measuring();
     // The color-vision icon (issue #96), for sprites.
-    let icon_row = logical.starts_with("sprites/").then(|| {
-        let icon = app.textures.icon(&assets, logical, key);
+    let color_icon = logical
+        .starts_with("sprites/")
+        .then(|| app.textures.icon(&assets, logical, key))
+        .flatten();
+    let icon_row = color_icon.map(|icon| {
         let sprites: Vec<String> = app
             .project
             .sprites

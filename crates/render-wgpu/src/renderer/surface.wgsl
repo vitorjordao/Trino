@@ -203,12 +203,15 @@ fn surf_height_at(h: SurfHeights, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -
 }
 
 // Everything the maps say of a pixel. `n`: the interpolated normal, any
-// length (zero for an unlit draw); `weights`: the vertex color that weighs
-// the layers. `eye` and `to_sun` are for the parallax.
+// length (zero for an unlit draw); `paint`: the vertex color that weighs
+// the layers, and in its alpha the share of the parallax's depth left to the
+// march (1 but along the strip of `relief_edges`, ADR 0124). `eye` and `to_sun` (toward the sun, any length) are for the
+// parallax.
 //
 // Derivatives first, of the coordinates as they come: call it at the top of
 // the fragment. Every texture is then read with them.
-fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>, eye: vec3<f32>, to_sun: vec3<f32>) -> SurfPixel {
+fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, paint: vec4<f32>, eye: vec3<f32>, to_sun: vec3<f32>) -> SurfPixel {
+    let weights = paint.rgb;
     let dpx = dpdx(world);
     let dpy = dpdy(world);
     let dx = dpdx(uv);
@@ -229,7 +232,7 @@ fn surf_pixel(uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, weights: vec3<f32>,
         faded = surf_fade(length(eye - world));
         if faded < 1.0 {
             heights = surf_heights(uv, dx, dy, weights);
-            surf_parallax(&p, heights, dx, dy, f, eye, to_sun);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun, paint.a);
         }
     }
     //#end

@@ -1437,7 +1437,7 @@ fn cut_limits(scene: &Scene, lib: &Library, found: &mut FileProblems) {
 /// stand on and nothing is said.
 fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     use trino_scene::kit::ground::{FLOAT, corners};
-    use trino_scene::kit::scene::{ground_solids, height, lowest_drawn};
+    use trino_scene::kit::scene::{ground_of, height, lowest_drawn};
     let mut ground = None;
     // (A part inside a prefab too: a house is a prefab of kit parts.)
     for (at, item) in r.items.iter().enumerate() {
@@ -1459,7 +1459,7 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
         if part.kind != "foundation" {
             continue;
         }
-        let ground = ground.get_or_insert_with(|| ground_solids(lib, &r.items));
+        let ground = ground.get_or_insert_with(|| ground_of(lib, &r.items));
         // (Nothing to float over; the other kit parts are still looked at.)
         if ground.is_empty() {
             continue;
@@ -1557,8 +1557,8 @@ fn plant_problems(root: &Path, lib: &Library, r: &Resolved, found: &mut FileProb
 }
 
 /// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there). Returns the resolves that make
-/// products, for [`product_problems`].
+/// draw would silently show nothing there). Returns the resolves that make products, for
+/// [`product_problems`].
 fn platform_problems(
     scene: &Scene,
     lib: &Library,

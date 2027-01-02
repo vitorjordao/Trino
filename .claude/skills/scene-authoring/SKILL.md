@@ -698,6 +698,37 @@ An entity scatters them (scene v18; the editor's Inspector › Add component ›
 - `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
   `scene check` fails past the ceiling.
 
+**Painting by hand** (ADR 0130 §11): a lawn with `paint: Some("paint/<scene>/<entity>")`
+reads `<that>.plants.ron` beside the scene: `density` rows (two hex digits a cell, in the
+entity's own x and z, `00` bare to `ff` full) and `out` holes (single plants). It survives a
+new seed, rule or wall. Don't hand-write the numbers; use the strokes (world x and z, and
+`--json`):
+
+```
+cargo xtask foliage info <scene> <entity>                            # the lawn and its file
+cargo xtask foliage paint <scene> <entity> --at "0,2; 3,2" --radius 1.5 --value 0   # bare a path
+cargo xtask foliage paint <scene> <entity> --at "0,2" --tool erase   # or --tool smooth
+cargo xtask foliage take <scene> <entity> --at "1.4,2.1"             # the one plant there
+```
+
+`paint` writes the file and the scene's `paint:` line (comments kept).
+
+**Wind** (TSCN v29): `environment: (wind: Some((direction: (1, 0), strength: 0.25,
+gust: 0.6)))`, strength 0..=4, gust 0..=1. Plants move on the PC and the Web; without it they
+stand still. A game on a baked scene:
+
+```rust
+// update: the blobs (render has no platform); then each frame in render
+r.set_wind(time, scene.wind().as_ref());
+let view = trino_core::foliage::FoliageView::new(camera.eye);
+scene.draw_plants(r, &view, visible, |id| self.blob(id));   // after draw_nodes
+```
+
+Exported code names its plants instead (`pub static PLANTS: PlantList`, only for a scene
+with plants): `trino_core::foliage::draw_plants(r, &view, &PLANTS, visible, |id| self.blob(id))`.
+The scene stays declared in `[scenes.*]` (`blob = false`): its bake writes the plant blobs.
+The editor's export has no `PLANTS`; use `cargo xtask scene export`.
+
 ## Prefab
 
 ```ron

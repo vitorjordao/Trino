@@ -37,6 +37,10 @@ the canonical reference; this file covers what is specific to game code.
 - **Levels**:
   - from code: `scene export`;
   - from data: `BakedScene::parse(blob)`;
+  - a baked scene's plants (PC and Web): take its blobs in `update`, then in `render`
+    `renderer.set_wind(time, scene.wind().as_ref())` and
+    `scene.draw_plants(renderer, &FoliageView::new(eye), u64::MAX, lookup)`
+    (exported code: `trino_core::foliage::draw_plants(renderer, &view, &PLANTS, u64::MAX, lookup)`);
   - live objects: `EntityStore<N>` (spawn, query by tag, `draw`).
 - **Collision**: `trino_core::physics` (`move_aabb`, `raycast`, triggers), using the
   colliders authored in the editor.

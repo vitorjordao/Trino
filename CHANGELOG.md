@@ -396,6 +396,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   file over a box, a mesh or a density map: the PC and the Web draw them instanced and
   thin them with distance (the quality presets have a new `foliage_density`), the consoles
   get merged patches. `Caps` also has `max_foliage_tris`.
+- **Painted plants, wind in the scene, a game's plants** (issue #374, ADR 0130). A lawn's
+  `paint` names a `.plants.ron` of painted density and single plants taken out, painted with
+  the editor's brush or `cargo xtask foliage paint|take`; it survives a new scatter.
+  `environment.wind` moves the plants (TSCN v29, written only when set). A game draws a
+  baked scene's plants with `BakedScene::draw_plants`, and an exported scene's (`scene
+  export` writes `PLANTS`) with `trino_core::foliage::draw_plants`. `FoliageDef` has a new field,
+  `paint`, and `Environment` a new field, `wind`: Rust code that builds either in full sets
+  them. A model's `_FLUTTER` vertex attribute says which of its leaves shake (TMDL `FLUT`,
+  PC and Web).
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

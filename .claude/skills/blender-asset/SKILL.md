@@ -397,6 +397,11 @@ The engine's grass, fern, ivy and bush are that script's; a rules file
   thousands. Draw them double-sided.
 - Root at the origin: the wind bends a vertex by its height above it.
 - Custom normals that lean up, so both sides of a blade are lit alike.
+- **Leaf flutter** (PC and Web): a float vertex attribute `_FLUTTER` (point domain, 0..1,
+  exported with `export_attributes=True`) says what shakes: 0 a stiff stem or a fruit, 1 a
+  leaf's tip. It masks the shake only; the lean is still the height's. Without it a vertex
+  shakes by its height (all of it above 25 cm). Paint every part of a model that has it: a
+  part without the attribute shakes fully. Not for skinned models (they don't sway).
 - Ivy and other covers grow flat, their up axis out of the surface (`align: 1`).
 - A closed core under a bush's leaf cards hides the gaps between them.
 - Manifest: `topology = { allow = ["open-borders", "islands"], reason = .. }`, its own

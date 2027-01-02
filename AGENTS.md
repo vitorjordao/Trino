@@ -2458,8 +2458,17 @@ since #122.
     (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
     component; self-test step `foliage` (PC, Web).
   - **Baked scenes:** TSCN v26 names the blobs in the `FOLI` chunk
-    (`trino_core::foliage::foli_ids`); the game draws them.
-  - **Not yet:** plants in exported Rust code, the editor's brush, impostors far away.
+    (`trino_core::foliage::foli_ids`); a game draws them with `BakedScene::draw_plants`
+    (the showcase, for the scene the editor has it play). Exported code names the same blobs
+    (`PLANTS`), drawn by `trino_core::foliage::draw_plants`.
+  - **Painted by hand:** a lawn's `paint:` names `<paint>.plants.ron` (density grid in the
+    entity's x and z, and single plants taken out), which only takes plants away, so it
+    survives a new scatter; the editor's paint brush and `cargo xtask foliage paint|take|info`.
+  - **Wind in the scene:** `environment.wind` (TSCN v29, written only when set; `WIND` in
+    exported code); PC and Web.
+  - **Flutter masks:** a model's `_FLUTTER` attribute → TMDL `FLUT`, in the second-skin
+    bytes of the GPU vertex (no new stream location).
+  - **Not yet:** plants in exported Rust code, impostors far away (measured, ADR 0130 §13).
 - **Story scenes (2027-01-01, ADR 0136, GitHub #380, the `ui-authoring` skill):** painted
   panels with camera moves, captions, voice and music as `stories/<name>.story.ron` →
   `stories/<name>` (`TSTO`) blobs on every target (they ride `ui::bake_through`, no

@@ -637,14 +637,30 @@ pub fn sprite_platform(renderer: &PcRenderer) -> trino_asset_pipeline::Platform 
     }
 }
 
-/// The mesh a profile draws of a baked model: its console-graded twin on
-/// the console profiles (the consoles' bake grades its colors, issue #64),
-/// else the model as baked.
-pub fn model_for(renderer: &PcRenderer, model: trino_asset_pipeline::LoadedModel) -> Vec<u8> {
-    match (renderer.profile(), model.graded) {
-        (SimProfile::N64 | SimProfile::N3ds, Some(graded)) => graded,
-        _ => model.tmdl,
+/// `[art] texel_density` of the project's assets for the PC: what the
+/// `density` view holds surfaces to (`TRINO_VIEW=density`). Nothing without
+/// it, and the view takes its default.
+pub fn art_density(assets_root: &std::path::Path, renderer: &mut PcRenderer) {
+    use trino_asset_pipeline::{Manifest, Platform};
+    let Ok(manifest) = Manifest::load(&assets_root.join("manifest.toml")) else {
+        return;
+    };
+    let Some(art) = manifest.art else { return };
+    if let Some(target) = art.texel_density.as_ref().and_then(|t| t.get(Platform::Pc)) {
+        renderer.set_project_density(target, art.tolerance());
     }
+}
+
+/// The mesh a profile draws of a baked model: on a console profile the twin
+/// that console's bake differs by (its graded colors, issue #64; its relief
+/// strip, issue #368), else the model as baked.
+pub fn model_for(renderer: &PcRenderer, model: trino_asset_pipeline::LoadedModel) -> Vec<u8> {
+    let twin = match renderer.profile() {
+        SimProfile::N64 => model.graded,
+        SimProfile::N3ds => model.graded_3ds.or(model.graded),
+        _ => None,
+    };
+    twin.unwrap_or(model.tmdl)
 }
 
 /// Linear-interpolation resampler (load-time, dev quality).
@@ -1238,6 +1254,7 @@ impl Host {
                 &cfg.baked_dir(),
             )
             .unwrap_or_else(|e| panic!("asset bake failed: {e}"));
+            art_density(&cfg.assets_dir(), &mut renderer);
         }
         let play = play::PlayHost::of(cfg);
         upload_assets(

@@ -1150,7 +1150,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
         // panel's group chips, the scene settings' Asset groups.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
         h.run_steps(3);
-        wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+        wait_for_plans(&mut h);
         crate::layout_audit::assert_clean(&mut h, size, true, &what("Memory tab"));
         // The Accessibility tab (issue #60): simulation, colors, checklist.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Accessibility));
@@ -1762,7 +1762,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     // The Memory tab: every console tier, the scene's groups ticked.
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
     h.run_steps(3);
-    wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+    wait_for_plans(&mut h);
     for tier in ["N64 base", "N64 expanded", "3DS base", "3DS expanded"] {
         assert!(h.query_by_label(tier).is_some(), "{tier}");
     }
@@ -3587,6 +3587,80 @@ fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
     leave_temp_project(&repo);
 }
 
+/// Model › Relief edges (issue #368): with a material that has a height the
+/// section cuts the model's edges (the manifest's `relief_edges`, the watcher
+/// rebakes), says what the strip added, and takes it away again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn relief_edges_are_cut_and_removed_from_the_inspector() {
+    use crate::app::{AssetSel, Cmd};
+    let setup = |_: &std::path::Path, project: &std::path::Path| {
+        let assets = project.join("assets");
+        let file = std::fs::File::create(assets.join("shared/sprites/stone_h.png")).unwrap();
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 32, 32);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[64; 32 * 32]).unwrap();
+        drop(writer);
+        std::fs::write(
+            assets.join("materials/stone_edges.material.ron"),
+            "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 40))",
+        )
+        .unwrap();
+        let manifest = assets.join("manifest.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap()
+            + "\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n";
+        std::fs::write(&manifest, text).unwrap();
+    };
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 1000.0), setup) else {
+        return;
+    };
+    let model = "models/crate";
+    let table = || {
+        let manifest = std::fs::read_to_string("assets/manifest.toml").unwrap();
+        let of_it = manifest.split("[models.crate]").nth(1).unwrap();
+        of_it.split("\n[").next().unwrap().to_string()
+    };
+    let wait = |h: &mut Harness<'_, App>, what: &str, until: &dyn Fn(&App) -> bool| {
+        let start = std::time::Instant::now();
+        while !until(h.state()) {
+            assert!(start.elapsed().as_secs() < 60, "{what}");
+            h.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        h.run_steps(3);
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectAsset(AssetSel::Model(model.into())));
+    h.run_steps(3);
+    let plain = h.state().project.models[model].tris;
+    h.get_by_label_contains("Cut relief edges")
+        .click_accesskit();
+    h.run_steps(3);
+    assert!(
+        table().contains("relief_edges = { material = \"materials/stone_edges\""),
+        "{}",
+        table()
+    );
+    wait(&mut h, "the watcher cuts the edges", &|app| {
+        app.project.models[model].relief_triangles > 0
+    });
+    let m = &h.state().project.models[model];
+    assert_eq!(m.tris, plain + m.relief_triangles);
+    let said = format!("The strip adds {} triangles", m.relief_triangles);
+    assert!(h.query_by_label_contains(&said).is_some(), "{said}");
+
+    h.get_by_label_contains("Remove").click_accesskit();
+    h.run_steps(3);
+    assert!(!table().contains("relief_edges"), "{}", table());
+    wait(&mut h, "the strip goes", &|app| {
+        app.project.models[model].tris == plain
+    });
+    leave_temp_project(&repo);
+}
+
 /// Stereo 3D from the editor (issue #63): the scene's Stereo 3D section
 /// (on, tuned, saved to the file, undoable), the Game view's Stereo menu
 /// and 3D slider on the 3DS reaching its renderer (two eyes drawn, the
@@ -3939,8 +4013,19 @@ pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(
     wait_up_to(h, 30, what, done);
 }
 
+/// Wait for the Memory tab's plans. The first ones of a process measure every
+/// texture for both consoles (25 s of a processor's time); later ones remember.
+pub(crate) fn wait_for_plans(h: &mut Harness<'static, App>) {
+    wait_up_to(h, 240, "the memory plans", |a| a.groups.measured());
+}
+
 /// [`wait_for`] with a limit of its own, in seconds.
-fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait_up_to(
+    h: &mut Harness<'static, App>,
+    limit: u64,
+    what: &str,
+    done: impl Fn(&App) -> bool,
+) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(
@@ -6952,9 +7037,12 @@ fn animation_helpers_and_springs_controls_and_layout() {
             proxy: None,
             ao: None,
             lods: None,
+            relief: None,
+            relief_triangles: 0,
             grading: None,
             slot_textures: Vec::new(),
             graded: None,
+            graded_3ds: None,
             root_motion: Vec::new(),
             events: Default::default(),
             thumb: None,

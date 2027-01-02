@@ -194,7 +194,11 @@ fn what_is_wrong_is_said_by_its_name() {
         height: "sprites/h".into(),
         ..of.clone()
     };
-    says(&maps(both), "maps.relief_mm does nothing with maps.normal");
+    // Not the material's to say: a model's `relief_edges` may read that
+    // relief (`scene check` asks the manifest).
+    let both = maps(both);
+    assert!(both.problems().is_empty(), "{:?}", both.problems());
+    assert!(both.maps.unwrap().relief_beside_normal());
     let unlit = MaterialDef {
         shading: ShadingDef::Unlit,
         ..maps(of.clone())

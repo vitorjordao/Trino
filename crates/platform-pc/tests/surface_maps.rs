@@ -326,7 +326,7 @@ fn the_gpu_matches_the_reference() {
 }
 
 /// The views whose value is the surface's own, with what each may be off by.
-const VIEWS: [(DebugView, f32); 7] = [
+const VIEWS: [(DebugView, f32); 8] = [
     (DebugView::Base, 2.0 / 255.0),
     (DebugView::Normals, 0.012),
     (DebugView::Depth, 0.004),
@@ -334,6 +334,8 @@ const VIEWS: [(DebugView, f32); 7] = [
     (DebugView::Metal, 2.0 / 255.0),
     (DebugView::Occlusion, 2.0 / 255.0),
     (DebugView::Masks, 2.0 / 255.0),
+    // (A share of the density, which is a number of texels.)
+    (DebugView::Density, 0.004),
 ];
 
 /// Every third pixel of the last frame against what the core says `view` has
@@ -358,6 +360,9 @@ fn held(r: &PcRenderer, scene: &RefScene, view: DebugView, most: f32) -> (usize,
             let off = if view == DebugView::Depth {
                 let meters = |v: [f32; 4]| depth_of([v[0], v[1], v[2]]);
                 (meters(got) - meters(want)).abs()
+            } else if view == DebugView::Density {
+                assert_eq!(got[1], want[1], "a texture at {x},{y}");
+                (got[0] - want[0]).abs() / want[0].max(1.0)
             } else {
                 (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f))
             };
@@ -1188,6 +1193,90 @@ fn occlusion_darkens_the_ambient_only() {
     }
 }
 
+/// One model of two submeshes, each panel of `scene` one of them.
+fn two_in_one(r: &mut PcRenderer, scene: &RefScene) -> ModelId {
+    let both = model("models/both");
+    let mut blob = blob_of(&scene.panels);
+    let mut ranges = 2u32.to_le_bytes().to_vec();
+    for (i, x) in [(0u32, -1.05f32), (1, 1.05)] {
+        for w in [i * 6, 6, sprite(BASE).0, i, 1] {
+            ranges.extend_from_slice(&w.to_le_bytes());
+        }
+        for f in [x, 1.0, 0.6, 1.5] {
+            ranges.extend_from_slice(&f.to_le_bytes());
+        }
+    }
+    blob.extend_from_slice(b"SUBM");
+    blob.extend_from_slice(&(ranges.len() as u32).to_le_bytes());
+    blob.extend_from_slice(&ranges);
+    r.upload_mesh(both, blob);
+    both
+}
+
+/// The density view (issue #363) reads each submesh's own texture: a
+/// material of its own on each, of textures of two sizes, and a normal map on
+/// one, at the core's texels per meter on both T&L paths.
+#[test]
+fn the_density_view_reads_each_submeshs_own_texture() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    let [rough, .., layered, _] = &surfaces()[..] else {
+        unreachable!()
+    };
+    let at = |x: f32| Vec3::new(x, 0.0, 0.6);
+    let mut scene = one(rough.1, UPRIGHT);
+    scene.panels = vec![
+        panel("models/left", at(-1.05), 0.2, 0.0, UPRIGHT, rough.1),
+        panel("models/right", at(1.05), -0.2, 0.0, UPRIGHT, layered.1),
+    ];
+    // The right one's texture is a quarter of the left's, so its density is
+    // half as much.
+    let small = SpriteId(0x0dd5);
+    let half = scene.pictures[&sprite(BASE)].side / 2;
+    scene
+        .pictures
+        .insert(small, Picture::of(half, |u, v| [u, v, 0.5, 1.0]));
+    scene.panels[1].base = small;
+    scene.upload(&mut r);
+    let both = two_in_one(&mut r, &scene);
+    assert!(r.set_debug_view(DebugView::Density));
+    r.set_debug_view_density(50.0, 0.25);
+    for linear in [None, Some(linear())] {
+        scene.linear = linear;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            scene.draw_by(&mut r, |r| {
+                let of = [0, 1].map(|i| SubmeshSurface::of(&scene.panels[i].params_in(r)));
+                let kind = Material::VertexLit;
+                r.draw_model_submeshes(both, &Mat34::IDENTITY, kind, &ModelParams::DEFAULT, &of);
+            });
+            let size = r.internal_size();
+            let values = r.read_view_values().unwrap();
+            let mut seen = [0usize; 2];
+            let mut densities = [0.0f32; 2];
+            for y in (1..size.1 - 1).step_by(3) {
+                for x in (1..size.0 - 1).step_by(3) {
+                    let Some(want) = scene.sample(size, (x, y)) else {
+                        continue;
+                    };
+                    let i = usize::from(scene.panel_at(size, (x, y)).unwrap());
+                    let got = values[(y * size.0 + x) as usize];
+                    let px = want.texels_per_m.unwrap();
+                    assert_eq!(got[1..], [1.0, 0.0, 1.0], "{x},{y}: {got:?}");
+                    let off = (got[0] - px).abs() / px;
+                    assert!(off <= 0.004, "panel {i} at {x},{y}: {} not {px}", got[0]);
+                    (seen[i], densities[i]) = (seen[i] + 1, px);
+                }
+            }
+            assert!(seen[0] > 500 && seen[1] > 500, "{seen:?}");
+            let ratio = densities[0] / densities[1];
+            assert!((ratio - 2.0).abs() < 0.2, "{densities:?}");
+        }
+    }
+}
+
 /// Two panels side by side, each with its own set: one model of two submeshes
 /// draws what two models draw.
 #[test]
@@ -1206,21 +1295,7 @@ fn two_submeshes_two_sets() {
         panel("models/right", at(1.05), -0.2, 0.0, UPRIGHT, layered.1),
     ];
     scene.upload(&mut r);
-    let both = model("models/both");
-    let mut blob = blob_of(&scene.panels);
-    let mut ranges = 2u32.to_le_bytes().to_vec();
-    for (i, x) in [(0u32, -1.05f32), (1, 1.05)] {
-        for w in [i * 6, 6, sprite(BASE).0, i, 1] {
-            ranges.extend_from_slice(&w.to_le_bytes());
-        }
-        for f in [x, 1.0, 0.6, 1.5] {
-            ranges.extend_from_slice(&f.to_le_bytes());
-        }
-    }
-    blob.extend_from_slice(b"SUBM");
-    blob.extend_from_slice(&(ranges.len() as u32).to_le_bytes());
-    blob.extend_from_slice(&ranges);
-    r.upload_mesh(both, blob);
+    let both = two_in_one(&mut r, &scene);
     for linear in [None, Some(linear())] {
         scene.linear = linear;
         for hw in [true, false] {

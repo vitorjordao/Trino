@@ -207,7 +207,52 @@ fn smoke(root: &Path, blender: &Path, render: bool) -> Result<SmokeReport, Strin
             .failed
             .push("the engine's bake lost the custom normals".into());
     }
+    kit_parts(root, &runs[0], &mut report)?;
     Ok(report)
+}
+
+/// The walls the run aged are parts of a kit (issue #371): `kit check` joins
+/// the pair aged with its borders locked and refuses the one aged with nothing
+/// locked. The project around them is the test's (`xtask/tests/kit.rs`).
+fn kit_parts(root: &Path, run: &Path, report: &mut SmokeReport) -> Result<(), String> {
+    let from = root.join("xtask/tests/data/kit_aged");
+    let project = run.join("kit_project");
+    for file in files(&from)? {
+        let to = project.join(&file);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        // (This run's export in place of the committed one.)
+        let fresh = file.extension().is_some_and(|e| e == "glb");
+        let source = match file.file_name().filter(|_| fresh) {
+            Some(name) => run.join(name),
+            None => from.join(&file),
+        };
+        std::fs::copy(&source, &to).map_err(|e| format!("{}: {e}", source.display()))?;
+    }
+    let joined = crate::kit::errors_of(&project, "aged")?;
+    let open = crate::kit::errors_of(&project, "open")?;
+    // (Bent off the socket's plane, the ends reach into each other.)
+    let refused = open
+        .iter()
+        .any(|m| m.contains("where `wall.side` meets `wall.side`"));
+    report.models.insert(
+        "aged kit parts".into(),
+        format!(
+            "kit check: {} error(s) with borders locked, {} with nothing locked",
+            joined.len(),
+            open.len()
+        ),
+    );
+    report
+        .failed
+        .extend(joined.iter().map(|m| format!("aged kit parts: {m}")));
+    if !refused {
+        report
+            .failed
+            .push("`kit check` joins the walls aged with nothing locked".into());
+    }
+    Ok(())
 }
 
 /// Every file of run `a` has the same bytes in run `b`.

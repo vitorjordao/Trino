@@ -272,6 +272,8 @@ Limits to plan for:
 | Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model: `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
 | Empties used as sockets | Baked as named markers on their joint (`MRKR`): `Renderer::marker_world(model, name, anim, &matrix)`; per-part boxes with `joint_bounds = true` (ADR 0057) | Name the empty after the Unity transform and keep it a leaf under its bone |
 | Blend shapes | None | Bake to clips, or drop |
+| Static batching (the `Static` checkbox), `Mesh.CombineMeshes` | `static: true` on the entity, inherited: the bake merges the pieces per platform ([ADR 0134](../adr/0134-static-merging-and-proxies.md)) | Mark what never moves, hides or is looked up; `cargo xtask scene budget` shows the draws before and after |
+| HLOD, `LODGroup` on a parent | `proxy: Auto`, `At(meters)` or `Model("models/x", meters)` on the building's root | Mark the building `static` and give its root the proxy |
 
 ### 3.4 Animation
 

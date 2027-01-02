@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui;
 use trino_asset_pipeline::products::{
-    self, Edit, GenModel, MapMeshes, MeshSource, Products, Request, SourceMeshes, Stages,
+    self, Edit, GenModel, GenNode, Kind, MapMeshes, MeshSource, Products, Request, SourceMeshes,
+    Stages,
 };
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_scene::{DrawItem, Library, Resolved, Target};
@@ -89,9 +90,12 @@ pub struct Overlay {
     pub hidden: BTreeSet<usize>,
     /// The generated nodes, and the items that draw another model.
     pub extra: Vec<DrawItem>,
-    /// The item each of the first [`Overlay::extra`] is a copy of: one that
-    /// draws another model (a burned decal's).
+    /// The item each of the first [`Overlay::extra`] is a copy of, ascending:
+    /// one that draws another model (a burned decal's) or leaves for a proxy.
     pub copies: Vec<usize>,
+    /// The items of [`Overlay::hidden`] that a cluster draws for (and any
+    /// other the products took a model from), not those a copy stands for.
+    pub merged: BTreeSet<usize>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
     /// The painted mask an item draws over its model, by item (issue #372).
@@ -104,34 +108,44 @@ pub struct Overlay {
     pub foliage: Vec<Vec<u8>>,
     /// What the bake would refuse.
     pub problems: Vec<String>,
+    /// The box of each merged cluster, for the view to outline.
+    pub clusters: Vec<trino_core::Aabb>,
 }
 
 impl Overlay {
     /// The overlay of `made` over the items it was made from.
     fn new(resolved: &Resolved, made: Products) -> Overlay {
         let mut hidden = BTreeSet::new();
-        let mut extra = Vec::new();
-        let mut copies = Vec::new();
+        let mut merged = BTreeSet::new();
+        // (An item with two edits is drawn once, with both.)
+        let mut changed: BTreeMap<usize, DrawItem> = BTreeMap::new();
         let mut masks = BTreeMap::new();
         for (index, edit) in &made.edits {
             let i = *index as usize;
-            let Some(item) = resolved.items.get(i) else {
+            let Some(original) = resolved.items.get(i) else {
                 continue;
             };
             match edit {
                 Edit::Drop | Edit::NoModel => {
+                    if original.model.is_some() {
+                        merged.insert(i);
+                    }
                     hidden.insert(i);
+                    changed.remove(&i);
                 }
                 Edit::Model { model, lod } => {
                     let Some(m) = made.models.get(*model) else {
                         continue;
                     };
-                    let mut item = item.clone();
+                    let item = changed.entry(i).or_insert_with(|| original.clone());
                     item.model = Some((m.id, m.name.clone()));
                     item.lod.clone_from(lod);
                     hidden.insert(i);
-                    copies.push(i);
-                    extra.push(item);
+                }
+                Edit::Cull { distance, reach } => {
+                    let item = changed.entry(i).or_insert_with(|| original.clone());
+                    products::cull_at(&mut item.lod, *distance, *reach);
+                    hidden.insert(i);
                 }
                 Edit::Mask { blob } => {
                     if let Some(b) = made.blobs.get(*blob) {
@@ -140,6 +154,7 @@ impl Overlay {
                 }
             }
         }
+        let (copies, mut extra): (Vec<usize>, Vec<DrawItem>) = changed.into_iter().unzip();
         let mut nodes = Resolved::default();
         let node_masks = products::apply_with_masks(
             &mut nodes,
@@ -148,10 +163,17 @@ impl Overlay {
                 ..made.clone()
             },
         );
-        // (A replaced item's copy has its colors in its vertices.)
-        let mut extra_masks = vec![None; extra.len()];
+        // A copy that is only culled keeps its item's mask; a replaced one has
+        // its colors in its vertices (and no mask edit).
+        let mut extra_masks: Vec<Option<u32>> =
+            copies.iter().map(|i| masks.get(i).copied()).collect();
         extra_masks.extend(node_masks);
         extra.append(&mut nodes.items);
+        let clusters = made
+            .nodes
+            .iter()
+            .filter_map(|node| cluster_box(node, &made.models));
+        let clusters = clusters.collect();
         let mask_blobs = (made.blobs.iter())
             .filter(|b| b.format == "TPNM")
             .map(|b| (b.id, b.bytes.clone()))
@@ -161,6 +183,7 @@ impl Overlay {
             hidden,
             extra,
             copies,
+            merged,
             models: made.models,
             masks,
             extra_masks,
@@ -177,8 +200,30 @@ impl Overlay {
                 .chain(made.warnings)
                 .map(|p| p.message)
                 .collect(),
+            clusters,
         }
     }
+}
+
+impl Overlay {
+    /// Whether `item` is a merged cluster's node.
+    pub fn is_cluster(&self, item: &DrawItem) -> bool {
+        let id = item.model.as_ref().map(|m| m.0);
+        (self.models.iter()).any(|m| m.kind == Kind::Cluster && Some(m.id) == id)
+    }
+}
+
+/// The world box of a cluster's node (its matrix is a translation).
+fn cluster_box(node: &GenNode, models: &[GenModel]) -> Option<trino_core::Aabb> {
+    let model = models.get(node.model?)?;
+    if model.kind != Kind::Cluster {
+        return None;
+    }
+    let (lo, hi) = trino_core::Mesh::from_tmdl(&model.tmdl).ok()?.aabb()?;
+    Some(trino_core::Aabb {
+        min: node.matrix.transform_point(lo),
+        max: node.matrix.transform_point(hi),
+    })
 }
 
 /// What the job reads besides the resolved scene, handed to its thread.

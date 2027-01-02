@@ -469,6 +469,30 @@ pub struct SurfFacts {
     pub between: usize,
 }
 
+/// The first section of a TMDL that is not one of `kept`, or `None` when all
+/// are, or the header is short. [`MeshData::from_tmdl`] drops what it does not
+/// read, so whoever writes a mesh again from it says here what it may drop.
+pub fn lost_section(tmdl: &[u8], kept: &[&[u8]]) -> Option<[u8; 4]> {
+    let word = |at: usize| {
+        let b = tmdl.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(u32::from_le_bytes(b) as usize)
+    };
+    // Positions, normals and colors, then the indices.
+    let (v, i) = (word(4)?, word(8)?);
+    let mut at = v
+        .checked_mul(28)?
+        .checked_add(i.checked_mul(2)?)?
+        .checked_add(12)?;
+    while let (Some(tag), Some(len)) = (tmdl.get(at..at.checked_add(4)?), word(at + 4)) {
+        let tag: [u8; 4] = tag.try_into().ok()?;
+        if !kept.contains(&tag.as_slice()) {
+            return Some(tag);
+        }
+        at = at.checked_add(8)?.checked_add(len)?;
+    }
+    None
+}
+
 /// One submesh of a [`MeshData`]: the triangles of one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubmeshData {

@@ -996,6 +996,10 @@ impl SurfaceSource {
     }
 }
 
+/// The two T&L paths' modules of one tier, by [`Fill`], then without or with
+/// the march.
+type TierModules = [[Option<[wgpu::ShaderModule; 2]>; 2]; Fill::ALL.len()];
+
 /// What the renderer keeps to draw surfaces, from the first one on.
 pub(super) struct SurfaceGpu {
     /// The layout of a surface's textures ([`surf_bgl`]).
@@ -1005,7 +1009,7 @@ pub(super) struct SurfaceGpu {
     source: SurfaceSource,
     /// By tier, then plain or returning linear color, then [`Fill`], then
     /// without or with the march.
-    shaders: [[[[Option<[wgpu::ShaderModule; 2]>; 2]; 3]; 2]; TIERS],
+    shaders: [[TierModules; 2]; TIERS],
     pipes: [Option<SurfacePipes>; Variant::COUNT],
 }
 

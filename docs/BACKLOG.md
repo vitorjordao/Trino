@@ -53,7 +53,8 @@ shipping a 3D game first**, then by cost:
      - ~~**(d)** An RSP term in `N64_COST`~~: **done** (#69, ADR 0018 §7): RSP triangles,
        water surfaces priced apart (`RspWork`), and the RSP draws' CPU side in
        `scene budget`.
-     - **(e)** Merge the hub's static blocks (2b), deferred.
+     - **(e)** Merge the hub's static blocks (2b): authored scenes merge their `static` pieces since
+       #378 (ADR 0134); castle64's hub is Rust data, so it is left as it is.
 2. **Freeze `TSCN` v1 at the first release** (S). Until then the layout may still grow.
    Afterwards, every change bumps the version and adds a migration (ADR 0005 §3).
 
@@ -443,6 +444,18 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — static merging and proxies (2027-01-01, branch `env/merge`, GitHub #378, part of #381, ADR 0134)
+
+`static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
+building from its distance with one mesh of what can be seen of it.
+
+Follow-ups: the street (#361) marked `static` and `proxy`, with its times in Azahar; N64 cells that
+split a cluster near the camera (the bake cannot know the near plane); textured meshes on the 3DS's
+GPU path (every draw of the street is textured, so it all runs on the CPU);
+the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
+budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 
 ## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
 

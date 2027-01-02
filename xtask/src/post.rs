@@ -902,7 +902,10 @@ pub fn shot_scenes(
             }
             stats.glows = 0;
             for (index, item) in resolved.items.iter().enumerate() {
-                if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
+                // (A doorway's card hides a room that is not loaded; here all is.)
+                if item.stand_in()
+                    || through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds))
+                {
                     continue;
                 }
                 // (The level, a material per part, maps, layers and its liquid, as

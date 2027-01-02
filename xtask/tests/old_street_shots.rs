@@ -9,9 +9,11 @@
 //! - `pictures`: the scene's six cameras on the PC's native profile and on its
 //!   N64 and 3DS looks (`<platform>_<camera>.png`), and `draws.md`: draws and
 //!   triangles. For one picture while working: `TRINO_STREET=pc:street,wall`
-//!   and `TRINO_STREET_SIZE=960x540`. It prints the textures' bytes and how
+//!   and `TRINO_STREET_SIZE=960x540`. `TRINO_STREET` takes any camera of the
+//!   scene, a new house's own too. It prints the textures' bytes and how
 //!   long the bake and the load took;
-//! - `numbers`: `times.md`, the frame's time at 1080p on the High preset;
+//! - `numbers`: `times.md`, the frame's time at 1080p on the High preset, of
+//!   the six cameras or of `TRINO_STREET=pc:street,<camera>`;
 //! - `bake_cost`: `bakes.md`, the CPU time and the bytes of a clean bake with
 //!   the street and without it, for the PC and the Web (minutes of CPU).
 //!
@@ -339,23 +341,39 @@ fn parse_size(s: &str) -> (u32, u32) {
     (w.parse().unwrap(), h.parse().unwrap())
 }
 
-/// What `TRINO_STREET` asks for: `pc`, `pc:street,wall`, or everything.
-fn wanted(look: &Look) -> Vec<&'static str> {
-    let Ok(ask) = std::env::var("TRINO_STREET") else {
-        return CAMERAS.to_vec();
+/// What `TRINO_STREET` asks for: `pc`, `pc:street,wall`, or everything. A
+/// camera named there may be any of the scene's.
+fn wanted(look: &Look) -> Vec<String> {
+    asked(std::env::var("TRINO_STREET").ok().as_deref(), look.name)
+}
+
+fn asked(ask: Option<&str>, look: &str) -> Vec<String> {
+    let all = || CAMERAS.map(String::from).to_vec();
+    let Some(ask) = ask.filter(|a| !a.is_empty()) else {
+        return all();
     };
     let mut out = Vec::new();
     for part in ask.split(';') {
-        let (name, cameras) = part.split_once(':').unwrap_or((part, ""));
-        if name == look.name {
-            out.extend(
-                CAMERAS
-                    .iter()
-                    .filter(|c| cameras.is_empty() || cameras.split(',').any(|x| x == **c)),
-            );
+        match part.split_once(':').unwrap_or((part, "")) {
+            (name, "") if name == look => out.extend(all()),
+            (name, cameras) if name == look => {
+                out.extend(cameras.split(',').map(String::from));
+            }
+            _ => {}
         }
     }
     out
+}
+
+#[test]
+fn trino_street_names_the_cameras() {
+    assert_eq!(asked(None, "pc"), CAMERAS);
+    assert_eq!(asked(Some("pc"), "pc"), CAMERAS);
+    assert!(asked(Some("pc"), "n64").is_empty());
+    assert_eq!(
+        asked(Some("pc:street,candle-door;n64:street"), "pc"),
+        ["street", "candle-door"]
+    );
 }
 
 /// Every picture of `docs/OLD_STREET.md`, and the draws behind each.
@@ -379,7 +397,7 @@ fn pictures() {
         let Some(mut street) = Street::open(look, size) else {
             return;
         };
-        for camera in cameras {
+        for camera in &cameras {
             let (w, h, rgba) = street.picture(camera);
             let file = dir.join(format!("{}_{camera}.png", look.name));
             trino_runner_pc::write_png(&file, w, h, &rgba).unwrap();
@@ -484,7 +502,7 @@ fn numbers() {
         "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it | GPU ms, median | GPU MHz |\n|---|---|---|---|---|---|\n",
         street.r.adapter_info()
     );
-    for camera in CAMERAS {
+    for camera in &wanted(&LOOKS[0]) {
         for _ in 0..20 {
             street.frame(&resolved, camera);
             street.r.wait_gpu();

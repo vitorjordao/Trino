@@ -357,17 +357,33 @@ fn a_change_of_level_shares_the_pixels_with_a_palette_draw() {
         double_sided: true,
         ..ModelParams::DEFAULT
     };
+    // A texture of soft alpha on the level that goes: a palette's surfaces
+    // stand for it, so the draw dissolves and does not fade.
+    let soft = trino_core::SpriteId(6002);
+    r.upload_sprite(
+        soft,
+        SIDE,
+        SIDE,
+        &[255, 255, 255, 128].repeat((SIDE * SIDE) as usize),
+    );
     for (hw, linear) in [(false, false), (true, false), (false, true), (true, true)] {
         r.set_hw_tnl(hw);
         let light = linear.then_some(LinearLight::DEFAULT);
         for to in ["a palette", "no palette", "an impostor"] {
-            for instanced in [false, true] {
+            for (instanced, skin) in [
+                (false, None),
+                (true, None),
+                (false, Some(soft)),
+                (true, Some(soft)),
+            ] {
                 // The palette draw is the level that goes, `to` the one that
                 // comes; `None` is no change, each level alone.
                 let mut shot = |go: Option<LodFade>, come: Option<LodFade>| {
                     frame(&mut r, |r| {
                         r.set_linear_light(light.as_ref());
                         let put = |r: &mut PcRenderer, id: ModelId| {
+                            let texture = skin.filter(|_| id == tri);
+                            let lit = ModelParams { texture, ..lit };
                             if instanced {
                                 let one = [Instance::new(Mat34::IDENTITY)];
                                 r.draw_model_instances_with(id, &one, &[], &lit);
@@ -406,7 +422,7 @@ fn a_change_of_level_shares_the_pixels_with_a_palette_draw() {
                         assert!(
                             near(&got[..3], &want[..3]),
                             "hw {hw}, linear {linear}, to {to}, instanced {instanced}, \
-                             amount {amount} at ({x}, {y}): {got:?} for {want:?}"
+                             skin {skin:?}, amount {amount} at ({x}, {y}): {got:?} for {want:?}"
                         );
                         counts[usize::from(comes)] += 1;
                     }
@@ -1142,6 +1158,86 @@ fn a_warm_up_from_before_the_palette_builds_what_frames_draw() {
     let all = total(&r) - before;
     eprintln!("a palette after its warm-up: {late} pipelines of {all}");
     assert!(late > 0 && late < all, "{late} of {all}");
+}
+
+/// A warm-up from before the first ground builds what frames draw with, as
+/// one from before the first palette does; asked again, all of it.
+#[test]
+fn a_warm_up_from_before_the_first_ground_builds_what_frames_draw() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let total = |r: &PcRenderer| {
+        let c = r.pipeline_counts();
+        c.render_thread + c.precompiled
+    };
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    frame(&mut r, |_| {});
+    let before = total(&r);
+    let slot = trino_core::SurfaceLayer::new(
+        trino_core::SpriteId(8001),
+        1.0,
+        trino_core::LayerBlend::Multiply,
+    );
+    let soot = trino_core::SurfaceLayers::new(trino_core::SpriteId(8002), 1.0).with(0, slot);
+    r.surface(&Surface::NONE.with_layers(soot.with(3, slot)));
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        frame(&mut r, |_| {});
+    }
+    let late = total(&r) - before;
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let all = total(&r) - before;
+    eprintln!("a ground after its warm-up: {late} pipelines of {all}");
+    assert!(late > 0 && late < all, "{late} of {all}");
+}
+
+/// A palette draw with no light set left draws its own texture, and is cut by
+/// it, alone or as a copy.
+#[test]
+fn a_refused_palette_draw_keeps_its_textures_holes() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    r.set_hw_tnl(true);
+    let [tri, two] = ["models/tri", "models/two"].map(model);
+    r.upload_mesh(tri, mesh([2, 2, 2]));
+    r.upload_mesh(two, two_parts([1, 0]));
+    // Holes in its left half.
+    let masked = trino_core::SpriteId(6001);
+    let texels: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|i| [255, 255, 255, if i % SIDE < SIDE / 2 { 0 } else { 255 }])
+        .collect();
+    r.upload_sprite(masked, SIDE, SIDE, &texels);
+    let skin = ModelParams {
+        texture: Some(masked),
+        ..params()
+    };
+    for instanced in [false, true] {
+        let f = frame(&mut r, |r| {
+            run_out_of_light_sets(r, two);
+            if instanced {
+                let one = [Instance::new(Mat34::IDENTITY)];
+                r.draw_model_instances_with(tri, &one, &[], &skin);
+            } else {
+                r.draw_model_matrix(tri, &Mat34::IDENTITY, Material::VertexLit, &skin);
+            }
+        });
+        assert!(r.frame_times().light_refused > 0, "no set ran out");
+        // (What stands behind it is at the same pixels: the holes show the
+        // parts drawn to run out of sets, of another color.)
+        let mut counts = [0, 0];
+        for (x, y, _) in inside() {
+            let got = px(&f, SIZE.0, x, y);
+            counts[usize::from(near(&got[..3], &COLORS[2]))] += 1;
+        }
+        let [holes, solid] = counts;
+        assert!(holes > 0 && solid > 0, "instanced {instanced}: {counts:?}");
+    }
 }
 
 /// Every pipeline of the surface family a warm-up can name, for maps and

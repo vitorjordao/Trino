@@ -4378,6 +4378,18 @@ impl PcRenderer {
         self.replay_asked();
     }
 
+    /// [`ask_surfaces`](Self::ask_surfaces) for the first surface of `fill`:
+    /// the warm-ups asked before it are narrowed to what frames draw with.
+    fn ask_for_a_new_fill(&mut self, fill: surface::Fill) {
+        // (Before they are copied: `precompile_plan` finds a request
+        // unchanged in the copy.)
+        for asked in &mut self.asked {
+            asked.surfaces = true;
+        }
+        self.before[fill as usize] = self.asked.clone();
+        self.ask_surfaces();
+    }
+
     /// The pipelines the surfaces seen so far take, by [`surface::Fill`] and
     /// [`surface::Relief`]: the flat maps' always, a palette's flat ones once
     /// a palette is loaded, the others once a surface takes them. (A depth
@@ -7095,11 +7107,7 @@ impl PcRenderer {
         // (`precompile_plan`).
         if first {
             self.data_maps = true;
-            for asked in &mut self.asked {
-                asked.surfaces = true;
-            }
-            self.before[surface::Fill::Palette as usize] = self.asked.clone();
-            self.ask_surfaces();
+            self.ask_for_a_new_fill(surface::Fill::Palette);
             self.finish_if_blocking();
         }
         Ok(())
@@ -12431,10 +12439,10 @@ impl Renderer for PcRenderer {
                 {
                     let ground = surface::Fill::Ground;
                     let first_ground = new.0 == ground && !(0..i).any(|j| kind(j).0 == ground);
-                    if first_ground {
-                        self.before[ground as usize] = self.asked.clone();
+                    match first_ground {
+                        true => self.ask_for_a_new_fill(ground),
+                        false => self.ask_surfaces(),
                     }
-                    self.ask_surfaces();
                 }
                 i
             }
@@ -13791,6 +13799,7 @@ impl Renderer for PcRenderer {
                     };
                     // The light set it reads. With none left (`lights::MAX_SETS`) it is
                     // lit per vertex by its own light, never by another draw's.
+                    let refused_before = self.times.light_refused;
                     let lit_set = match linear {
                         Some(s) => Some(s.set),
                         None if per_pixel
@@ -13817,9 +13826,26 @@ impl Renderer for PcRenderer {
                     };
                     let lit = lit_set.is_some();
                     let mapped = surface.is_some() || palette.is_some();
-                    self.times.surface_refused += (mapped && !lit) as u32;
                     let surface = surface.filter(|_| lit);
                     let palette = palette.filter(|_| lit);
+                    // A copy its palette can't shade draws its own texture,
+                    // and is cut by it: where that one shows through, the
+                    // copy's own draw decides how.
+                    let own_shows_through = own_texture
+                        .and_then(|t| self.sprites.get(&t.0))
+                        .is_some_and(|e| e.cutout || e.alpha);
+                    if palette_id.is_some() && palette.is_none() && own_shows_through {
+                        if p.shadow.casts() {
+                            cast.pop();
+                        }
+                        // (Its own draw counts it.)
+                        self.times.light_refused = refused_before - counted as u32;
+                        self.base_lit -=
+                            (linear.is_none() && !unlit && self.receives(pass, &p)) as u32;
+                        rest.push((i.matrix, i.params(params, palettes)));
+                        continue;
+                    }
+                    self.times.surface_refused += (mapped && !lit) as u32;
                     if surface.is_some_and(|s| s.orm) {
                         // (As `draw_model_matrix` has it.)
                         p.metal = 0;

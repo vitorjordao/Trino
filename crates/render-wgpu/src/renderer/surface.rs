@@ -1282,6 +1282,25 @@ mod tests {
     }
 
     #[test]
+    fn the_march_is_cut_between_its_markers_alone() {
+        let cut = |s: &str| without_march(s.to_string());
+        assert_eq!(cut("a\nb\n"), "a\nb\n");
+        assert_eq!(
+            cut("a\n  //#march\nb\n  //#end\nc\n//#march\nd\n//#end\n"),
+            "a\nc\n"
+        );
+        for bad in [
+            "//#march\n//#march\n//#end\n//#end\n",
+            "//#march\na\n",
+            "a\n//#end\n",
+            "a //#march\nb\n//#end\n",
+            "//#marsh\n",
+        ] {
+            assert!(std::panic::catch_unwind(|| cut(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn the_variants_have_a_slot_each() {
         for (i, v) in Variant::all().enumerate() {
             assert_eq!(v.slot(), i, "{v:?}");

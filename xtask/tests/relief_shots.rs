@@ -232,8 +232,48 @@ fn outline((w, h, rgba): &(u32, u32, Vec<u8>), columns: std::ops::Range<u32>) ->
         .collect()
 }
 
+/// The first column of each row of `rows` that is not the sky.
+fn left_outline((w, _h, rgba): &(u32, u32, Vec<u8>), rows: std::ops::Range<u32>) -> Vec<u32> {
+    rows.map(|y| {
+        (0..*w)
+            .find(|x| {
+                let p = &rgba[((y * w + x) * 4) as usize..][..3];
+                p.iter().zip(CLEAR).any(|(&a, b)| a.abs_diff(b) > 4)
+            })
+            .unwrap_or(*w)
+    })
+    .collect()
+}
+
 fn spread(rows: &[u32]) -> u32 {
     rows.iter().max().unwrap() - rows.iter().min().unwrap()
+}
+
+/// Peak-to-peak spread of `xs` around their least-squares straight line: at
+/// most ~1 pixel on a rasterized ruler-straight edge (tilted or upright), and
+/// several pixels where stones notch the silhouette.
+fn line_spread(xs: &[u32], limit: u32) -> f32 {
+    assert!(
+        xs.iter().all(|&x| x < limit),
+        "a row missed the silhouette: {xs:?}"
+    );
+    let n = xs.len() as f64;
+    let mx = (n - 1.0) * 0.5;
+    let my = xs.iter().map(|&v| v as f64).sum::<f64>() / n;
+    let (mut num, mut den) = (0.0, 0.0);
+    for (i, &v) in xs.iter().enumerate() {
+        let dx = i as f64 - mx;
+        num += dx * (v as f64 - my);
+        den += dx * dx;
+    }
+    let slope = if den > 0.0 { num / den } else { 0.0 };
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (i, &v) in xs.iter().enumerate() {
+        let r = v as f64 - (my + slope * (i as f64 - mx));
+        lo = lo.min(r);
+        hi = hi.max(r);
+    }
+    (hi - lo) as f32
 }
 
 fn differing(a: &(u32, u32, Vec<u8>), b: &(u32, u32, Vec<u8>)) -> usize {
@@ -334,6 +374,30 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
         let moved = differing(&with, &flat);
         assert!(moved > 300, "{name}: only {moved} pixels differ");
         match *name {
+            // The upright outer corner against the sky: one tilted straight
+            // edge without the strip, notched by the courses with it.
+            "corner" => {
+                let rows = 135..275;
+                let (a, b) = (
+                    line_spread(&left_outline(&with, rows.clone()), W),
+                    line_spread(&left_outline(&flat, rows), W),
+                );
+                assert!(b <= 1.2, "the flat corner is not straight: {b:.2} px");
+                assert!(a >= 4.0, "the corner's outline is not broken: {a:.2} px");
+            }
+            // The upright column side against the sky (camera level at y = 1.5).
+            "column" => {
+                let rows = H / 3..2 * H / 3;
+                let (with_x, flat_x) =
+                    (left_outline(&with, rows.clone()), left_outline(&flat, rows));
+                let (a, b) = (line_spread(&with_x, W), line_spread(&flat_x, W));
+                assert!(
+                    spread(&flat_x) <= 1 && b <= 1.2,
+                    "the flat column is not straight: {} cols ({b:.2} px)",
+                    spread(&flat_x)
+                );
+                assert!(a >= 3.0, "the column's outline is not broken: {a:.2} px");
+            }
             // The top edge against the sky: a ruler without the strip.
             "wall-top" => {
                 let columns = W / 3..2 * W / 3;
@@ -444,4 +508,39 @@ fn model_inspect_counts_the_strip() {
     // A closed box with no socket: `model inspect` says its ends move in.
     let warnings = r["warnings"].to_string();
     assert!(warnings.contains("groove"), "{warnings}");
+}
+
+/// A skinned model's strip carries no march weights (ADR 0124 §6): `model
+/// inspect` says it tears when the material that moves it has a `parallax`,
+/// and says nothing for one without.
+#[test]
+fn model_inspect_warns_of_a_skinned_strip_under_a_parallax() {
+    let dir = project("relief-skinned");
+    let body = "assets/shared/models/lamplighter/lamplighter.glb";
+    std::fs::copy(root().join(body), dir.join("assets/shared/models/body.glb")).unwrap();
+    let manifest = dir.join("assets/manifest.toml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    for (name, material) in [("deep", "deep"), ("plain", "stone")] {
+        text += &format!(
+            "\n[models.body_{name}]\nfile = \"models/body.glb\"\ntexture = \"sprites/stone_c\"\n\
+             platforms = [\"pc\"]\nskinning = \"smooth4\"\n\
+             relief_edges = {{ material = \"materials/{material}\", width = 0.01, divisions = 1 }}\n"
+        );
+    }
+    std::fs::write(&manifest, text).unwrap();
+    let warned = |model: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["model", "inspect", model, "--json", "--project"])
+            .arg(&dir)
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .expect("spawn xtask");
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)));
+        assert!(!v["relief_edges"].is_null(), "{model} has no strip: {v}");
+        v["warnings"].to_string().contains("no march weights")
+    };
+    assert!(warned("models/body_deep"));
+    assert!(!warned("models/body_plain"));
 }

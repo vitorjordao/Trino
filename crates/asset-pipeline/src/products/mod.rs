@@ -57,8 +57,9 @@ pub use world::{Placed, World, place};
 /// 4: merged clusters and proxies (issue #378);
 /// 5: painted instances have masks (issue #372);
 /// 6: all of them: a merge leaves alone what an earlier stage edits;
-/// 7: a palette model's paint starts from its surfaces.
-pub const PRODUCTS_VERSION: u32 = 7;
+/// 7: a palette model's paint starts from its surfaces;
+/// 8: a decal marches the parallax under it.
+pub const PRODUCTS_VERSION: u32 = 8;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {

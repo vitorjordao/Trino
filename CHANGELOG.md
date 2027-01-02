@@ -105,6 +105,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A decal stays on a marched wall's stones** (PC and Web, ADR 0129 §8, issues #373 and #366): a
+  decal cut from a wall whose material marches a height map marches it too, at the same depth,
+  instead of lying flat over the relief. Nothing to change: the next bake does it. Over layered or
+  palette relief or a see-through wall, and with an unlit or layered decal material, it still lies
+  flat, and `scene check` now says so.
+
 - **A scaled, sharpened picture costs less** (PC and Web, ADR 0023, GitHub #381): with post-processing on and
   the 3D drawn below the window's size, the tone map runs once a texel and not five times a pixel. Medium
   under dynamic resolution saves about 1.1 to 1.4 ms at 1080p on an integrated GPU, and the picture moves by about 1 of 255.
@@ -363,6 +369,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`scene budget --camera <entity>`** (GitHub #364): the frame from a camera entity of the
+  scene, or from `x,y,z:x,y,z` (eye, target), also in `--json`. `old_street_shots` draws and
+  times any camera named in `TRINO_STREET`. The `environment-art` skill gained `review.py`: a
+  `.glb` in, its black shape, its face sides and the model over its drawings out.
+
 - **A material says when its draws are drawn** (PC and Web, ADR 0090 §6, GitHub #381):
   `order: -8..7` in `*.material.ron` (0 unless set) is `ModelParams::with_order` for the models
   that wear it. Give `order: 1` to what surrounds the camera and is mostly hidden (a sky, a far
@@ -374,9 +385,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
-  list|inspect|check`. A model without a palette bakes byte for byte as before.
+  list|inspect|check`. A model without a palette bakes byte for byte as before. A palette that only
+  models left out of the PC and the Web by `platforms` name is not baked for them. `access check` asks no
+  color-vision icon of a `palette_only` sprite, which is never drawn as one.
   `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
   masks of a glTF that names no palette.
+  The editor edits the file too (Assets › Materials): surfaces added, removed and retextured by picker or
+  drag, their numbers and tint groups, with undo and redo. It writes over the file's own text, comments
+  kept, and not while the file's validation refuses the change.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.
@@ -408,7 +424,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
   bytes. Its material may have a `parallax` for the
   middle: on the PC and the Web the bake leaves the march only what the strip did not move
-  (TMDL's new `RLFW` section; not on skinned models; merged clusters and burned decals keep it),
+  (TMDL's new `RLFW` section; not on skinned models — `scene check` and `model inspect` warn
+  when one is drawn under `parallax`; merged clusters and burned decals keep it),
   and `SurfaceVert` gained a `march` field.
   Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).

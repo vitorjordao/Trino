@@ -1148,6 +1148,9 @@ fn bake_in(
     if matches!(platform, Platform::Pc | Platform::Web) {
         for (name, decl) in &manifest.palettes {
             let logical = format!("surfaces/{name}");
+            if !manifest.palette_bakes_for(&logical, platform) {
+                continue;
+            }
             match bake_palette(
                 session,
                 (assets_root, platform, threads),

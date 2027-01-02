@@ -6160,17 +6160,17 @@ pub fn mipmaps(renderer: &mut dyn Renderer) -> Result<MipProbe, &'static str> {
 
 /// One draw of a [`probe_frames`] frame.
 #[derive(Clone, Copy)]
-struct ProbeDraw<'a> {
-    model: ModelId,
-    at: &'a Transform3,
-    params: &'a ModelParams,
+pub(crate) struct ProbeDraw<'a> {
+    pub(crate) model: ModelId,
+    pub(crate) at: &'a Transform3,
+    pub(crate) params: &'a ModelParams,
 }
 
 /// The frame [`probe_frames`] draws: camera, light and post settings.
-struct ProbeScene<'a> {
-    camera: Camera3,
-    light: &'a Light,
-    post: Option<&'a trino_core::PostSettings>,
+pub(crate) struct ProbeScene<'a> {
+    pub(crate) camera: Camera3,
+    pub(crate) light: &'a Light,
+    pub(crate) post: Option<&'a trino_core::PostSettings>,
 }
 
 /// Draw `draws` in `scene` three times (the consoles' pipelines settle),
@@ -6181,7 +6181,7 @@ struct ProbeScene<'a> {
 /// of this loop at every call (`additive` alone took 6.4 KB).
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn probe_frames(
+pub(crate) fn probe_frames(
     renderer: &mut dyn Renderer,
     scene: &ProbeScene<'_>,
     draws: &[ProbeDraw<'_>],
@@ -6224,7 +6224,7 @@ fn flat_gray(v: u8, blend: Blend) -> ModelParams {
 }
 
 /// The camera the probe steps share: 1.2 m in front of the origin, 60°.
-fn probe_camera() -> Camera3 {
+pub(crate) fn probe_camera() -> Camera3 {
     Camera3 {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
@@ -9334,7 +9334,7 @@ fn loading_frame(host: &mut dyn GroupHost, percent: u8) {
 
 /// Load `group` behind a loading bar: progress never goes back, and it ends
 /// `Ready` within [`LOAD_FRAMES`]. Returns the frames it took.
-fn load_until_ready(
+pub(crate) fn load_until_ready(
     host: &mut dyn GroupHost,
     group: trino_core::GroupId,
 ) -> Result<u32, &'static str> {

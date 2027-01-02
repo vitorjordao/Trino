@@ -45,6 +45,9 @@ const WGSL: &str = concat!(
 /// A ground's slots (#188), appended to [`WGSL`].
 const GROUND_WGSL: &str = include_str!("surface_ground.wgsl");
 
+/// A decal over a marched surface, appended to [`WGSL`] (ADR 0129 §8).
+const UNDER_WGSL: &str = include_str!("surface_under.wgsl");
+
 /// A palette's surfaces and what reads them.
 pub(super) const PALETTE_WGSL: &str = concat!(
     include_str!("surface_common.wgsl"),
@@ -61,10 +64,13 @@ pub(crate) enum Fill {
     Ground,
     /// A palette's surfaces (`palette.wgsl`).
     Palette,
+    /// A decal over a marched surface (`Parallax::UNDER`): its maps, and the
+    /// march over the height under it (`surface_under.wgsl`).
+    Under,
 }
 
 impl Fill {
-    pub(crate) const ALL: [Fill; 3] = [Fill::Maps, Fill::Ground, Fill::Palette];
+    pub(crate) const ALL: [Fill; 4] = [Fill::Maps, Fill::Ground, Fill::Palette, Fill::Under];
 
     /// What is appended to each module.
     fn wgsl(self) -> String {
@@ -72,6 +78,7 @@ impl Fill {
             Fill::Maps => WGSL.to_string(),
             Fill::Ground => ground_wgsl(),
             Fill::Palette => PALETTE_WGSL.to_string(),
+            Fill::Under => under_wgsl(),
         }
     }
 
@@ -81,7 +88,7 @@ impl Fill {
     fn pixel(self, [lit_by, eye, to_sun, flat]: [&str; 4]) -> String {
         let maps = format!("surf_pixel(in.uv, in.world, in.normal, in.weights, {eye}, {to_sun})");
         let call = match self {
-            Fill::Maps => maps,
+            Fill::Maps | Fill::Under => maps,
             // (The fourth weight, past the three the maps take.)
             Fill::Ground => {
                 return format!(
@@ -100,7 +107,9 @@ impl Fill {
     /// What stands for the detail layer's sample: a palette draw has none.
     fn detail(self, scale: &str) -> String {
         match self {
-            Fill::Maps | Fill::Ground => format!("surf_detail(sp.uv, in.uv, {scale})"),
+            Fill::Maps | Fill::Ground | Fill::Under => {
+                format!("surf_detail(sp.uv, in.uv, {scale})")
+            }
             Fill::Palette => "vec4<f32>(1.0)".to_string(),
         }
     }
@@ -153,16 +162,74 @@ pub(super) fn ground_wgsl() -> String {
     )
 }
 
+/// [`WGSL`] for a decal over a marched surface: the march is over the height
+/// under it, by the coordinate in `weights.xy`, read through the layers'
+/// repeating sampler (the decal's own is clamped). The march moves the
+/// decal's coordinate, and what is read of the height is read where the
+/// surface's ray ended: `at_uv`.
+fn under_wgsl() -> String {
+    let source = patched(
+        WGSL,
+        "surf_height_at",
+        &[(
+            "textureSampleLevel(t_surf_height, s_surf, uv, lod).r",
+            "textureSampleLevel(t_surf_height, s_layer, uv, lod).r",
+        )],
+    );
+    let source = patched(
+        &source,
+        "surf_pixel",
+        &[
+            (
+                "var heights: SurfHeights;",
+                "var heights: SurfHeights;
+    var at_uv = paint.xy;
+    let du = vec4<f32>(dpdx(paint.xy), dpdy(paint.xy));",
+            ),
+            (
+                "if (maps & SURF_PARALLAX) != 0u {
+        faded = surf_fade(length(eye - world));
+        if faded < 1.0 {
+            heights = surf_heights(uv, dx, dy, weights);
+            surf_parallax(&p, heights, dx, dy, f, eye, to_sun, paint.a);
+        }
+    }",
+                "if (maps & SURF_UNDER) != 0u {
+        faded = surf_fade(length(eye - world));
+        surf_under_march(&p, &at_uv, du, vec4<f32>(dx, dy), dpx, dpy, n, eye, to_sun);
+    }",
+            ),
+            (
+                "p.surf.w = textureSampleGrad(t_surf_height, s_surf, p.uv, dx, dy).r;",
+                "p.surf.w = textureSampleGrad(t_surf_height, s_layer, at_uv, du.xy, du.zw).r;",
+            ),
+            (
+                "let at = surf_height_at(heights, p.uv, dx, dy);
+        let own = (vec2<f32>(surf_height_at(heights, p.uv + dx, dx, dy), surf_height_at(heights, p.uv + dy, dx, dy)) - at) * surf_params.relief.x;",
+                "let at = surf_height_at(heights, at_uv, du.xy, du.zw);
+        let own = (vec2<f32>(surf_height_at(heights, at_uv + du.xy, du.xy, du.zw), surf_height_at(heights, at_uv + du.zw, du.xy, du.zw)) - at) * surf_params.relief.x;",
+            ),
+        ],
+    );
+    source + UNDER_WGSL
+}
+
+/// A vertex function's line for [`Fill::Under`]: the weights are the
+/// coordinate of the surface under the decal.
+const UNDER_TRI: &str = "out.weights = surf_under_tri(in.weights);";
+const UNDER_MESH: &str = "out.weights = surf_under_mesh(v.skin, v.skin2);";
+
 /// What counts a CPU path's surface pipeline among the pass's switches: one
 /// number per (`fill`, `rung`, `relief`, `slot`), from [`TRI_KEYS`] up.
 pub(super) fn tri_key(fill: Fill, rung: usize, relief: Relief, slot: usize) -> u8 {
-    let kind = 6 * fill as usize + 3 * rung + relief as usize;
-    // (The largest is `TRI_KEYS + 5 * 17 + 4`.)
+    let kind = (2 * fill as usize + rung) * Relief::COUNT + relief as usize;
+    // (The largest is `TRI_KEYS + 5 * 31 + 4`.)
     TRI_KEYS + (5 * kind + slot) as u8
 }
 
-/// Past every other pipeline's number in the scene's passes.
-const TRI_KEYS: u8 = 100;
+/// Past every other pipeline's number in the scene's passes (the largest is
+/// 34), and low enough for every kind here in a `u8`.
+const TRI_KEYS: u8 = 40;
 
 /// `source` without the march: the lines between each `//#march` and its
 /// `//#end` (each alone on its line, any number of blocks) are cut, so no
@@ -255,7 +322,7 @@ fn linear_patched(source: &str, fill: Fill) -> String {
     // A palette draw's number is where the gloss and the detail's scale are.
     let scale = "let detail_scale = f32((packed >> 8u) & 31u);";
     let source = match fill {
-        Fill::Maps | Fill::Ground => source.to_string(),
+        Fill::Maps | Fill::Ground | Fill::Under => source.to_string(),
         Fill::Palette => patched(
             &palette_cut(source),
             "linear_color",
@@ -375,6 +442,14 @@ pub(crate) fn tri_base_wgsl(webgl2: bool, fill: Fill) -> String {
     ]);
     let pixel = format!("{pixel}\n    {PIXEL_BASE}");
     let detail = fill.detail("in.tex.y");
+    let scene = match fill {
+        Fill::Under => patched(
+            &scene,
+            "vs_tri_lit",
+            &[("out.weights = in.weights;", UNDER_TRI)],
+        ),
+        _ => scene,
+    };
     let lit = patched(
         &scene,
         "tri_lit_color",
@@ -423,6 +498,11 @@ pub(crate) fn mesh_base_wgsl(fill: Fill) -> String {
     let source = gpu_tnl::MESH_WGSL;
     let source = match fill {
         Fill::Maps | Fill::Ground => source.to_string(),
+        Fill::Under => patched(
+            source,
+            "vs_mesh_lit",
+            &[("out.weights = m.weights;", UNDER_MESH)],
+        ),
         Fill::Palette => palette_vertex(
             source,
             "vs_mesh_lit",
@@ -483,6 +563,10 @@ pub(crate) fn tri_linear_wgsl(webgl2: bool, terms: Terms, maps: Maps, fill: Fill
             ],
         );
     }
+    if fill == Fill::Under {
+        let from = "out.weights = in.weights;";
+        source = patched(&source, "vs_tri_linear", &[(from, UNDER_TRI)]);
+    }
     linear_patched(&source, fill) + &fill.wgsl()
 }
 
@@ -499,6 +583,10 @@ pub(crate) fn mesh_linear_wgsl(terms: Terms, maps: Maps, fill: Fill) -> String {
                 "pal_flat(corner.x, inst.palette.x) + pal_share(mesh_cut(inst)),",
             )],
         );
+    }
+    if fill == Fill::Under {
+        let from = "out.weights = m.weights;";
+        source = patched(&source, "vs_mesh_linear", &[(from, UNDER_MESH)]);
     }
     linear_patched(&source, fill) + &fill.wgsl()
 }
@@ -519,6 +607,9 @@ const ORM: u32 = 2;
 const HEIGHT: u32 = 4;
 const PARALLAX: u32 = 8;
 const SHADOW: u32 = 16;
+/// The map's height is the surface's under a decal (`surface_under.wgsl`):
+/// not [`PARALLAX`], so that the debug views read the decal flat.
+const UNDER: u32 = 128;
 
 impl SurfUniform {
     pub(super) const SIZE: u64 = core::mem::size_of::<SurfUniform>() as u64;
@@ -542,6 +633,9 @@ impl SurfUniform {
             };
             p.depth_mm > 0 && level != SurfaceSetting::Off && heights
         });
+        // Under a decal the height is another surface's: marched, and
+        // nothing else of the decal's is read from it.
+        let under = surface.parallax.is_some_and(|p| p.is_under());
         // One relief at a time: the layers' blended height stands for the
         // whole surface, and a normal map holds its height's slopes already.
         // A marched height tilts the light by the depth it is marched by.
@@ -556,7 +650,10 @@ impl SurfUniform {
         let maps = NORMAL * there(m.normal) as u32
             + ORM * there(m.orm) as u32
             + HEIGHT * reads_height as u32
-            + parallax_bits(march, level);
+            + match parallax_bits(march, level) {
+                bits if under && bits & PARALLAX != 0 => bits - PARALLAX + UNDER,
+                bits => bits,
+            };
         let (relief, march) = parallax_terms(march, level);
         let height = size(m.height).unwrap_or((1, 1));
         SurfUniform {
@@ -725,14 +822,30 @@ pub(crate) enum Relief {
     March,
     /// Marched, and writing the depth of what it shows (`write_depth`).
     Depth,
+    /// Marched, of a surface with no layers and no shadow of its own: its
+    /// shader has neither. The picture is the march's; the module needs
+    /// fewer registers, so the GPU runs more of its pixels at once (ADR
+    /// 0122 §12). Maps alone ([`Fill::Maps`]).
+    Plain,
 }
 
 impl Relief {
-    pub(crate) const ALL: [Relief; 3] = [Relief::Flat, Relief::March, Relief::Depth];
+    pub(crate) const ALL: [Relief; 4] = [Relief::Flat, Relief::March, Relief::Depth, Relief::Plain];
+    pub(crate) const COUNT: usize = Self::ALL.len();
 
     /// Whether its module has the march.
     fn marches(self) -> bool {
         self != Relief::Flat
+    }
+
+    /// Which of a fill's modules it takes: the flat one, the march's (the
+    /// depth entries are in it) or the plain march's.
+    fn module(self) -> usize {
+        match self {
+            Relief::Flat => 0,
+            Relief::March | Relief::Depth => 1,
+            Relief::Plain => 2,
+        }
     }
 }
 
@@ -740,7 +853,9 @@ impl Relief {
 const TIERS: usize = 1 + Maps::ALL.len() * Terms::COUNT;
 
 impl Variant {
-    pub(crate) const COUNT: usize = TIERS * 24 * Fill::ALL.len();
+    const PER_FILL: usize = Relief::COUNT * 8;
+    const PER_TIER: usize = Self::PER_FILL * Fill::ALL.len();
+    pub(crate) const COUNT: usize = TIERS * Self::PER_TIER;
 
     fn tier(linear: Option<(Terms, Maps)>) -> usize {
         match linear {
@@ -750,8 +865,8 @@ impl Variant {
     }
 
     pub(crate) fn slot(self) -> usize {
-        Self::tier(self.linear) * 72
-            + self.fill as usize * 24
+        Self::tier(self.linear) * Self::PER_TIER
+            + self.fill as usize * Self::PER_FILL
             + self.relief as usize * 8
             + self.blend as usize * 4
             + self.hdr as usize * 2
@@ -761,15 +876,15 @@ impl Variant {
     /// Every one, in the order of their slots.
     pub(crate) fn all() -> impl Iterator<Item = Variant> {
         (0..Self::COUNT).map(|i| Variant {
-            fill: Fill::ALL[(i / 24) % 3],
-            linear: (i / 72).checked_sub(1).map(|t| {
+            fill: Fill::ALL[(i / Self::PER_FILL) % Fill::ALL.len()],
+            linear: (i / Self::PER_TIER).checked_sub(1).map(|t| {
                 let sets = Maps::ALL.len();
                 (Terms::ALL[t / sets], Maps::ALL[t % sets])
             }),
             blend: i & 4 != 0,
             hdr: i & 2 != 0,
             ms: i & 1 != 0,
-            relief: Relief::ALL[(i / 8) % 3],
+            relief: Relief::ALL[(i / 8) % Relief::COUNT],
         })
     }
 
@@ -853,7 +968,10 @@ fn surface_wgsl(
         return sources.map(without_march);
     }
     // (After the twin: the depth entries return what the entries do.)
-    let [tri, mesh] = sources;
+    let [tri, mesh] = match relief {
+        Relief::Plain if fill != Fill::Palette => sources.map(|s| plain_march(&s)),
+        _ => sources,
+    };
     // Under a march, a mesh's vertex says how much of the depth is left to it
     // (`gpu_tnl::MARCH_MARK`); the CPU path's triangles carry it in the same
     // alpha already.
@@ -862,7 +980,8 @@ fn surface_wgsl(
         Some(_) => ("vs_mesh_linear", "out.weights = m.weights;"),
     };
     let mesh = match fill {
-        Fill::Palette => mesh,
+        // (A decal's weights are the coordinate under it.)
+        Fill::Palette | Fill::Under => mesh,
         Fill::Maps | Fill::Ground => patched(&mesh, entry, &[(entry_of, MARCH_WEIGHT)]),
     };
     match linear {
@@ -872,6 +991,19 @@ fn surface_wgsl(
         ],
         Some(_) => [tri, mesh].map(|s| with_depth(s, &["fs_linear", "fs_linear_cut"])),
     }
+}
+
+/// `source` with the march of a surface that has no layers and no shadow of
+/// its own ([`Relief::Plain`]): both are dead at run time for it, and cut so
+/// that the driver holds no registers for them.
+fn plain_march(source: &str) -> String {
+    let heights = patched(
+        source,
+        "surf_height_at",
+        &[("if !h.layered {", "if true {")],
+    );
+    let shadow = "if (maps & SURF_SHADOW) != 0u && sun_long > 1e-8 {";
+    patched(&heights, "surf_parallax", &[(shadow, "if false {")])
 }
 
 /// `groups`: the globals', the textures' and the lights' layouts.
@@ -969,8 +1101,12 @@ impl SurfaceSource {
         } else if depth {
             fs_tri = ["fs_linear_depth", "fs_linear_cut_depth", "fs_linear_mul"];
         }
-        // (A blended draw writes none.)
+        // (A blended draw writes none; a decal over a surface that writes
+        // depth is tested where that surface is, so its blended draws give
+        // the depth of what they show too.)
+        let under = depth && v.fill == Fill::Under;
         let flat = match v.linear {
+            _ if under => fs_tri[0],
             None => "fs_tri_lit",
             Some(_) => "fs_linear",
         };
@@ -1004,15 +1140,15 @@ impl SurfaceSource {
             (vs_mesh, fs_mesh, deep),
             samples,
             format,
-            palette,
+            (palette, under),
         );
         SurfacePipes { tri, mesh }
     }
 }
 
-/// The two T&L paths' modules of one tier, by [`Fill`], then without or with
-/// the march.
-type TierModules = [[Option<[wgpu::ShaderModule; 2]>; 2]; Fill::ALL.len()];
+/// The two T&L paths' modules of one tier, by [`Fill`], then by
+/// [`Relief::module`].
+type TierModules = [[Option<[wgpu::ShaderModule; 2]>; 3]; Fill::ALL.len()];
 
 /// What the renderer keeps to draw surfaces, from the first one on.
 pub(super) struct SurfaceGpu {
@@ -1022,7 +1158,7 @@ pub(super) struct SurfaceGpu {
     pub pal_bgl: wgpu::BindGroupLayout,
     source: SurfaceSource,
     /// By tier, then plain or returning linear color, then [`Fill`], then
-    /// without or with the march.
+    /// [`Relief::module`].
     shaders: [[TierModules; 2]; TIERS],
     pipes: [Option<SurfacePipes>; Variant::COUNT],
 }
@@ -1070,7 +1206,7 @@ impl SurfaceGpu {
             return;
         }
         let slot = &mut self.shaders[Variant::tier(v.linear)][v.blend as usize];
-        let shaders = slot[v.fill as usize][v.relief.marches() as usize].get_or_insert_with(|| {
+        let shaders = slot[v.fill as usize][v.relief.module()].get_or_insert_with(|| {
             let source = &self.source;
             source.shaders(device, v.linear, v.blend, v.fill, v.relief)
         });
@@ -1134,7 +1270,14 @@ mod tests {
                 (format!("{name}, no march"), flat, *fill)
             })
             .collect();
+        // The plain march: maps alone take it.
+        let plain: Vec<_> = all
+            .iter()
+            .filter(|(_, _, fill)| *fill == Fill::Maps)
+            .map(|(name, s, fill)| (format!("{name}, plain march"), plain_march(s), *fill))
+            .collect();
         all.extend(flat);
+        all.extend(plain);
         all.into_iter().map(|(name, s, _)| (name, s)).collect()
     }
 
@@ -1205,7 +1348,9 @@ mod tests {
                 .1
         };
         let (own, end) = match fill {
-            Fill::Maps | Fill::Ground => (include_str!("surface.wgsl"), "fn surf_pixel("),
+            Fill::Maps | Fill::Ground | Fill::Under => {
+                (include_str!("surface.wgsl"), "fn surf_pixel(")
+            }
             Fill::Palette => (include_str!("palette.wgsl"), "fn pal_turn("),
         };
         let own = part(own).split_once(end).expect("what follows it").0;
@@ -1225,7 +1370,7 @@ mod tests {
         for fill in Fill::ALL {
             let march = march_functions(fill);
             let (pixel, heights) = match fill {
-                Fill::Maps | Fill::Ground => ("surf_pixel", "surf_heights"),
+                Fill::Maps | Fill::Ground | Fill::Under => ("surf_pixel", "surf_heights"),
                 Fill::Palette => ("pal_pixel", "pal_heights"),
             };
             for name in [heights, "surf_height_at", "surf_march", "surf_depth"] {
@@ -1244,7 +1389,7 @@ mod tests {
                         assert!(found.is_empty(), "{what}: {found:?}");
                     }
                     // (The names above are the march's: a parallax links them.)
-                    for relief in [Relief::March, Relief::Depth] {
+                    for relief in [Relief::March, Relief::Depth, Relief::Plain] {
                         for source in surface_wgsl(webgl2, linear, blend, fill, relief) {
                             let there = linked(&source);
                             for name in &march {
@@ -1308,6 +1453,24 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), Fill::ALL.len() * 2 * Relief::ALL.len() * 5);
+    }
+
+    /// Two reliefs share a compiled module only where their sources are one.
+    #[test]
+    fn reliefs_of_one_module_are_of_one_source() {
+        let terms = Some((Terms::ALL[0], Maps::ALL[0]));
+        for fill in Fill::ALL {
+            for linear in [None, terms] {
+                let sources = Relief::ALL.map(|r| surface_wgsl(false, linear, false, fill, r));
+                for (a, of_a) in Relief::ALL.iter().zip(&sources) {
+                    for (b, of_b) in Relief::ALL.iter().zip(&sources) {
+                        if a.module() == b.module() {
+                            assert!(of_a == of_b, "{fill:?} {linear:?}: {a:?} and {b:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

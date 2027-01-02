@@ -113,7 +113,7 @@ ffmpeg -y -framerate 60 -start_number 312 -i target/walk-clip/frame_%06d.png -vf
   has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
   `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
   (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is the slow part there
-  (53.7 ms mean with the Expansion Pak, [below](#the-walk-timed-on-each-target-2027-01-02)), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  (53.2 ms mean with the Expansion Pak, [below](#the-walk-timed-on-each-target-2027-01-02)), so the walk prints `TRINO_PROGRESS` every 60 frames (a hang still reads
   as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes only
   the mesh-floor fix (576 bytes of code).
 
@@ -237,7 +237,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 
 | | Budget | Measured at the start | | Before wave A | After wave A |
 |---|---|---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | GPU 19.9 ms at `street`, 18.3 `wall`, 17.4 `threshold`, 15.6 `inside`; CPU 7.4 to 10.8. **Over at three views**, by 3.3, 1.7 and 0.8 ms (below) |
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 | GPU 19.5 ms at `street` and `threshold`, 16.6 at `wall`, 16.8 at `inside`; CPU 6 to 8 | At wave 5: GPU 18.9 ms at `street`, 16.5 `wall`, 16.3 `threshold`, 15.8 `inside`; CPU 5.6 to 7.6. **Over at `street`**, by 2.3 ms (below) |
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) | 286, met; `inside` 361 (#377). With the lawn: 294 and 366 |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met | 14.6 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met | 1024², met |
@@ -245,7 +245,7 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | 3DS frame | 33 ms | not measured | at the start, no host and no emulator | not measured | the walk in Azahar, before the light street's rebuild: frames 27.2 ms mean, 33.5 p95 (CPU 17.8 and 22.8): met but for the p95 presented frame (below) |
 | 3DS draws | 60 | 47 | met | 45, met | 33 on the PC's 3DS look, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares, before the light street's rebuild: 53.0 ms mean, 66.6 p95: **missed** by 3.0 ms (below) |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again | the walk in ares: 53.2 ms mean, 67.0 p95: **missed** by 3.2 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met | 45 on the PC's N64 look, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged | unchanged |
 
@@ -255,12 +255,12 @@ The walk (`examples/old-street`, the recording `walk.trec`, 896 frames, the same
 target) replayed on each console and in the browser. The N64's and the 3DS's times are **emulated**: ares
 does not time the RDP, and Azahar runs the New and the old 3DS at the same speed, so an old 3DS would be
 slower. The web times are from Chromium (headless) on the reference integrated GPU (AMD Radeon, RADV),
-on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A rebuilt the light street
-(#361); the WebGL2 ones are of the walk with its lawn.
+on a 1920×1080 canvas. The N64's row is on the rebuilt light street (#361, wave A); the 3DS and WebGPU
+ones were taken before it, and not again since; the WebGL2 ones are of the walk with its lawn.
 
 | Target | Budget | Frame, mean | p95 | |
 |---|---|---|---|---|
-| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.0 ms | 66.6 ms | **missed** by 3.0 ms |
+| N64 with the Pak (ares), frames 61 on, 4 code layouts | 50 ms | 53.2 ms | 67.0 ms | **missed** by 3.2 ms |
 | 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 17.8 ms | 22.8 ms | met |
 | 3DS, the presented frame | 33 ms | 27.2 ms | 33.5 ms | mean met; p95 is two screen refreshes (33.4 ms) |
 | WebGL2, Medium | 16.6 ms | 10.8 ms | 18.4 ms | mean met, **p95 missed** by 1.8 ms |
@@ -268,7 +268,7 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
 | WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
 | WebGPU, High | — | 11.4 ms | 23.9 ms | |
 
-- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.0, the same recording and hash
+- **N64.** The CPU takes the frame. From 280 ms on the first walk to 53.2, the same recording and hash
   (frames 61 on, with the Pak; on the earlier tree the Pak made no difference, 53.7 against 53.9):
 
   | Step | Mean | p95 |
@@ -282,6 +282,16 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
   | as committed (another code layout: under 1 ms is not a difference) | 53.7 | 65.1 |
   | the same walk and pictures on the merged tree of 2027-01-02, mean over 4 code layouts (54.6 to 56.6) | 55.4 | 67.6 |
   | textured draws moved from the memo (engine, ADR 0018 §7), mean over the same 4 layouts (52.1 to 54.1) | 53.0 | 66.6 |
+  | the same code on the rebuilt light street (wave A), same 4 layouts (51.1 to 53.8) | 52.7 | 66.8 |
+  | the collision mesh's records read in one checked step (engine), the camera once a frame (51.8 to 54.7) | 53.4 | 67.3 |
+  | the same on the tree with the lawn and the warm-up, which the N64 does not draw (51.6 to 54.5) | 53.2 | 67.0 |
+
+  The mesh and camera step took the update from 5.66 to 5.26 ms (p95 12.0 to 11.1), with pictures byte-identical,
+  the same hash and the same draws. **The frame's mean did not follow**: it measured 0.6 ms more, in the
+  CPU T&L and submit stages (1.2 ms more), whose code did not change. The same with the no-op function of
+  `perf ab --control` on both sides (52.9 before, 53.6 after). One half at a time: the camera alone 52.6
+  (the update as before), the mesh alone 53.6. The likely cause is where the linker puts the renderer
+  once the physics code is 400 bytes shorter; that was not proven.
 
   What the CPU drew at 1/4, before and after the content changes (means a frame from frame 61, an
   instrumented build, so the times run high):
@@ -307,7 +317,8 @@ on a 1920×1080 canvas. The console and WebGPU ones were taken before wave A reb
   59% of the frames, and then every command is built again.
 
   The simulation is the controller against the street's collision mesh: two thirds of the update's samples
-  are its queries, and decoding the mesh blob is 28% of the update (BACKLOG).
+  are its queries. Decoding the mesh blob was 28% of the update (a call and four bounds checks a word); a
+  node, a vertex and a triangle are now each read with one check, and the three readers are 6% (BACKLOG).
 
   ![the walk on the N64, frames 120, 300, 500, 700 and 880: before the content changes (top) and after](media/old-street/n64_walk.jpg)
 
@@ -342,7 +353,7 @@ What the file costs:
 | On the N64 | the same 8 in CI4 at 64² and a white 4², 106 KB with the models in RAM |
 
 The base N64 **holds** the scene: 387 KB with the boot assets, of the 1.8 MB it has for assets
-(`assets report --platform n64 --tier base`). The walk draws at about 54 ms a frame, with or without the
+(`assets report --platform n64 --tier base`). The walk draws at about 53 ms a frame, with or without the
 Expansion Pak: see above.
 
 ## What each step cost
@@ -535,7 +546,8 @@ garden wall's stone range would take the dressed sheet's height.
 
 ### Draws
 
-286 at `street` of the 300 asked (`inside` 361: the room and the street through its door). What a
+286 at `street` of the 300 asked (`inside` 361: the room and the street through its door) before the
+lawn, 294 and 366 with it. What a
 model costs at `street`, by leaving it out of the frame:
 
 | Draws | What |
@@ -557,18 +569,32 @@ every mark.
 
 ## The street at the end of wave A
 
-High at 1920x1080 on the same integrated Radeon, alone on the machine, medians of 5 rounds with the
-variants alternated, on the street as committed (286 / 205 / 145 / 361 draws at `street`, `wall`,
-`threshold` and `inside`; 16.6 ms is the budget):
+Taken again at wave 5: High at 1920x1080 on the same integrated Radeon, medians of 8 rounds with the
+renderer before and after alternated in one process, clock 1.8 to 1.9 GHz (16.6 ms is the budget;
+the street draws 294 / 209 / 145 / 366 calls at `street`, `wall`, `threshold` and `inside`). "Before" is the same
+content with the march's pipeline on every draw of house A's stone:
 
 | | `street` | `wall` | `threshold` | `inside` |
 |---|---|---|---|---|
-| **GPU ms** | **19.9** | **18.3** | **17.4** | **15.6** |
-| over 16.6 ms | 3.3 | 1.7 | 0.8 | none |
-| CPU ms (draw recording) | 10.8 | 7.9 | 7.4 | 9.1 |
-| Overdraw, fragments a pixel | 1.80 | 1.58 | 2.00 | 1.50 |
+| GPU ms before | 19.3 | 18.1 | 17.4 | 15.7 |
+| **GPU ms** | **18.9** | **16.5** | **16.3** | **15.8** |
+| over 16.6 ms | 2.3 | none | none | none |
+| CPU ms (draw recording) | 7.6 | 6.1 | 5.6 | 7.6 |
+| Overdraw, fragments a pixel | 1.66 | 1.54 | 1.97 | 1.50 |
 
-House A's parallax, each march against the others in the same session:
+- **What took `wall` and `threshold` under the budget** is the module the march is compiled in
+  (ADR 0122 §12): house A's stone has no layers and no shadow of its own, and without their code
+  the shader runs 4 waves a SIMD instead of 3. 1.6 ms at `wall`, 1.1 at `threshold`. A draw past
+  the fade takes the flat pipeline (§11): 0.3 ms at `street`.
+- **`wall` is inside by 0.1 ms**, and its slowest round was 16.75: there is no room there.
+- **The marks that march the stone under them** (ADR 0129 §8) came after the table: 0.1 ms or less.
+  Four rounds of the tree before and after, alternated, give 19.1 and 19.2 ms at `street`, 16.5 and
+  16.55 at `wall`, 16.0 and 16.1 at `threshold`, 15.5 and 15.6 at `inside`.
+- **`street` is over by 2.3 ms**, and the march is not the reason: it is the view with the most
+  geometry (339,000 triangles), the planting and the sun's cascades.
+
+The march itself, measured at the end of wave A (before the change above, each against the others in
+one session):
 
 | GPU ms | `street` | `wall` | `threshold` | `inside` |
 |---|---|---|---|---|
@@ -578,14 +604,9 @@ House A's parallax, each march against the others in the same session:
 | no parallax | 19.5 | 16.2 | 15.8 | 15.6 |
 | committed march, without the three `order: 1` | 20.0 | 18.7 | 22.3 | 15.5 |
 
-- **No cheaper march reaches the budget.** At `wall` the stones fill the frame within 5 m, so the
-  march runs on them whatever it fades to: 16 steps and no shadow take back 0.1 to 0.3 ms, within the
-  noise, and parallax still costs 2.1 ms at `wall`. It is kept: it is the only depth the joints
-  have.
-- **What is over, and why.** The scene pass is fill under 4x MSAA: `wall` is the parallax, `street`
-  is the most geometry (312,000 triangles) with the planting and the sun's cascades, and `threshold`
-  the same march on the doorway's stone. Without parallax `wall` and `threshold` meet 16.6 ms;
-  `street` does not.
+- **A cheaper march is not the lever.** At `wall` the stones fill the frame within 5 m, so the
+  march runs on them whatever it fades to: 16 steps and no shadow take back 0.1 to 0.3 ms, within
+  the noise. The march is kept: it is the only depth the joints have.
 - **`order: 1`** on the ground, the far ring and the sky takes `threshold` from 22.3 to 17.4 ms and
   from 3.03 to 2.00 fragments a pixel.
 
@@ -643,9 +664,9 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
   scene's camera: 47 draws, 3,966 triangles), against 50 ms, and the first walk measured 280 ms in ares:
   39 of the 47 draws were transformed by the CPU, 34 of them because a textured face deeper than 3 units
   is split there, and more RAM changed nothing. With the world drawn at 1/4 and a lighter street the walk
-  measures 53.7 ms mean, 65.1 p95 ([above](#the-walk-timed-on-each-target-2027-01-02)).
+  measures 53.2 ms mean, 67.0 p95 ([above](#the-walk-timed-on-each-target-2027-01-02)).
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
-  models. Over the walk the CPU takes 27.5 ms mean, 33.9 p95, in Azahar (above).
+  models. Over the walk the CPU takes 17.8 ms mean, 22.8 p95, in Azahar (above).
 - **No console or browser loads the scene file**: they play it compiled in, through the walk (above),
   which times them too. The console pictures here are the PC's simulation. `scene budget --platform web`
   counts 166 calls.

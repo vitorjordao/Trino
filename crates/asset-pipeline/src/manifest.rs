@@ -1023,6 +1023,20 @@ impl Manifest {
             .is_some_and(|n| self.sprites.get(n).is_some_and(|d| d.palette_only))
     }
 
+    /// Can a host of `platform` (the PC or the Web) draw the palette
+    /// `logical`, so that its arrays are baked there? Not when models name it
+    /// and `platforms` leaves every one of them out: a palette of console
+    /// props costs the PC no texture and no pipeline. One no model names yet
+    /// is baked, so that it can be looked at while it is written.
+    pub fn palette_bakes_for(&self, logical: &str, platform: Platform) -> bool {
+        let models = self.models.values();
+        let mut named = models.filter(|m| m.palette.as_deref() == Some(logical));
+        match named.next() {
+            None => true,
+            Some(first) => first.bakes_for(platform) || named.any(|m| m.bakes_for(platform)),
+        }
+    }
+
     fn check_palettes(&self) -> Result<(), String> {
         for name in self.palettes.keys() {
             if name.is_empty() || name.contains('/') {

@@ -44,8 +44,8 @@ const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...] [-
                      [--density <px/m>[,<tolerance>]] [--probe <x,y>]..] [--camera <entity>] \
                      [--time <seconds>] [--size WxH] [--out <file.png>] [--json]\n  \
                      cargo xtask scene budget <scene.ron> \
-                     [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json] \
-                     [--no-products]\n  \
+                     [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
+                     [--camera <entity>|x,y,z:x,y,z] [--stereo] [--json] [--no-products]\n  \
                      cargo xtask scene path <scene.ron> <entity> [--key k] [--step m] \
                      [--within entity] [--platform pc|n64|3ds|web] [--smooth] [--closed] [--json]";
 
@@ -456,9 +456,35 @@ fn export_grading(root: &Path, scene: &Scene, target: Target) -> Result<Option<V
         .map(Some)
 }
 
-/// `scene budget <scene.ron> [--platform p] [--json]`: what the scene costs
-/// each platform from its camera (`trino_scene::budget`, the editor's
-/// Game-view HUD): draws, T&L work, the N64's RSP/CPU split and why, the
+/// Where `scene budget` looks from instead of the environment's camera.
+enum Viewpoint {
+    /// A camera entity of the scene, by its name path or the end of it.
+    Entity(String),
+    /// An eye and a target, with the environment camera's field of view.
+    Look(trino_core::Vec3, trino_core::Vec3),
+}
+
+impl Viewpoint {
+    fn parse(spec: &str) -> Result<Viewpoint, String> {
+        let Some((eye, target)) = spec.split_once(':') else {
+            return Ok(Viewpoint::Entity(spec.to_string()));
+        };
+        let point = |s: &str| {
+            let [x, y, z] = crate::model::parse_vec3(s, "--camera")?;
+            Ok::<_, String>(trino_core::Vec3::new(x, y, z))
+        };
+        let (eye, target) = (point(eye)?, point(target)?);
+        if eye == target {
+            return Err(format!("--camera {spec}: the eye is on the target"));
+        }
+        Ok(Viewpoint::Look(eye, target))
+    }
+}
+
+/// `scene budget <scene.ron> [--platform p] [--camera c] [--json]`: what the
+/// scene costs each platform from its camera (`trino_scene::budget`, the
+/// editor's Game-view HUD), or from `--camera`: draws, T&L work, the N64's
+/// RSP/CPU split and why, the
 /// impostors, the LOD picks and the draws sent for nothing. `--platform
 /// n64_expanded|n3ds_new` estimates a console's expanded tier (its variants,
 /// its RAM and cores; issue #54).
@@ -468,11 +494,24 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     let mut stereo = false;
     let mut no_products = false;
     let mut file = None;
+    let mut from = None;
+    let mut spec = "";
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match *a {
             "--json" => json = true,
             "--stereo" => stereo = true,
+            "--camera" => match it.next().map(|v| (v, Viewpoint::parse(v))) {
+                Some((v, Ok(f))) => (spec, from) = (v, Some(f)),
+                Some((_, Err(e))) => {
+                    eprintln!("xtask: {e}");
+                    return ExitCode::FAILURE;
+                }
+                None => {
+                    eprintln!("xtask: --camera needs an entity or x,y,z:x,y,z\n{USAGE}");
+                    return ExitCode::FAILURE;
+                }
+            },
             "--no-products" => no_products = true,
             "--platform" => match it.next().and_then(|v| Target::parse(v)) {
                 Some(t) => targets = vec![t],
@@ -508,7 +547,6 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let camera = scene.environment.core_camera();
     let light = scene.environment.core_light();
     let tmem = n64_tmem(&assets, &manifest);
     let tmem = |id: trino_core::SpriteId| tmem.get(&id.0).copied().flatten();
@@ -532,12 +570,38 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             .map(|(name, blob)| (trino_core::asset_id(name), blob.clone()))
             .collect();
         let mut resolved = resolve_for(&scene, lib, 0.0, target);
+        let mut camera = scene.environment.core_camera();
+        // A camera entity with a `far` draws nothing past it.
+        let mut through = None;
+        match &from {
+            None => {}
+            Some(Viewpoint::Look(eye, at)) => (camera.eye, camera.target) = (*eye, *at),
+            Some(Viewpoint::Entity(name)) => match resolved.camera(name) {
+                Ok((item, view)) => {
+                    camera = view.at(&item.matrix);
+                    through = (view.far > 0.0).then(|| (item.clone(), view));
+                }
+                Err(why) => {
+                    eprintln!("xtask: --camera {name} ({}): {why}", target.key());
+                    return ExitCode::FAILURE;
+                }
+            },
+        }
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
         let row = |resolved: &Resolved,
                    masks: trino_scene::budget::Painted<'_>,
                    meshes: &std::collections::HashMap<u32, Vec<u8>>| {
+            // (Without its model, not removed: the masks are by item.)
+            let mut resolved = std::borrow::Cow::Borrowed(resolved);
+            if let Some((item, view)) = &through {
+                for i in resolved.to_mut().items.iter_mut() {
+                    if !i.shown_by(item, view, &lib.model_bounds) {
+                        i.model = None;
+                    }
+                }
+            }
             let mut b = trino_scene::budget::estimate_painted(
-                resolved,
+                &resolved,
                 masks,
                 &|id| meshes.get(&id.0).map(Vec::as_slice),
                 &camera,
@@ -585,6 +649,11 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     }
     if json {
         let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        // Only with `--camera`: without it the rows are as they always were.
+        let camera_key = match &from {
+            None => String::new(),
+            Some(_) => format!("\"camera\":{},", q(spec)),
+        };
         let json_of = |rows: &[trino_scene::budget::FrameBudget]| -> String {
             let items: Vec<String> = rows
             .iter()
@@ -695,7 +764,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     .and_then(|(_, t)| t.as_ref())
                     .map_or(String::new(), |t| format!(",\"texel_density\":{}", texel_json(t)));
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
+                    "{{{camera_key}\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -758,7 +827,10 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    println!("{file}: from the scene camera");
+    match &from {
+        None => println!("{file}: from the scene camera"),
+        Some(_) => println!("{file}: from the camera {spec}"),
+    }
     // "3 fog (pond, river, ...)": a reason with the entities it holds back.
     let reason = |b: &trino_scene::budget::FrameBudget, label: &str, n: u32| {
         let names = b.off_path(label);

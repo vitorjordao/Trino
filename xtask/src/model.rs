@@ -639,6 +639,18 @@ impl Report {
         if let Ok(mesh) = trino_asset_pipeline::model::load_mesh_with(path, &plain) {
             let groove = trino_asset_pipeline::relief::grooves(&mesh, relief);
             self.warnings.extend(groove.map(str::to_string));
+            if mesh.skeleton.is_some() {
+                let mat = root
+                    .join("assets")
+                    .join(format!("{}.material.ron", edges.material));
+                if trino_scene::MaterialDef::load(&mat).is_ok_and(|d| d.parallax.is_some()) {
+                    self.warnings.push(
+                        "relief_edges: the model is skinned, so it writes no march weights and \
+                         tears under a material with `parallax`"
+                            .into(),
+                    );
+                }
+            }
         }
         match bake_model(path, &plain) {
             Ok(blob) => {
@@ -1655,7 +1667,7 @@ fn parse_view_token(tok: &str) -> Result<(String, f32, f32), String> {
     }
 }
 
-fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
+pub(crate) fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
         return Err(format!("{label}: expected x,y,z (got `{s}`)"));

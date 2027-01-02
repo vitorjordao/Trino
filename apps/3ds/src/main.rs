@@ -149,6 +149,22 @@ mod n3ds {
         }
     }
 
+    /// Two goldens of scenes whose bake is the console's own: the `decals`
+    /// step's corner, then the palette wall in its entries' mean colors
+    /// (probed), each on the top screen.
+    #[inline(never)]
+    fn console_pictures(host: &mut GroupHost<'_>) -> Result<(), &'static str> {
+        runtime::log("TRINO_STEP:decals golden frame\n");
+        castle64::selftest::decals_picture(host)?;
+        host.renderer.dump_framebuffer();
+        trino_core::Platform::unload_group(host.platform, castle64::selftest::DECALS_GROUP);
+        runtime::log("TRINO_STEP:palette mean golden frame\n");
+        castle64::palette_mean::picture(host)?;
+        host.renderer.dump_framebuffer();
+        trino_core::Platform::unload_group(host.platform, castle64::palette_mean::GROUP);
+        Ok(())
+    }
+
     /// Asset groups (issue #56): load behind a loading bar (LZ4 decoded on
     /// the worker core), draw, unload, the heap back to its baseline, then
     /// 600 frames of load/unload.
@@ -881,6 +897,19 @@ mod n3ds {
                                 }
                                 Err(e) => fail(format!("{e}")),
                             }
+                            // 10) The consoles' own pictures of a decal
+                            // around a corner (ADR 0129) and of a palette
+                            // wall in its mean colors (ADR 0123):
+                            // decals_corner.png and palette_mean.png.
+                            let mut host = GroupHost {
+                                renderer: &mut *renderer,
+                                audio: &mut *audio,
+                                platform: &mut *platform,
+                            };
+                            let pictures = console_pictures(&mut host);
+                            if let Err(e) = pictures {
+                                fail(format!("{e}"));
+                            }
                             // The whole run's streaming: castle64's music
                             // played through every step above.
                             let s = trino_core::Audio::audio_stats(audio);
@@ -895,7 +924,7 @@ mod n3ds {
                                 runtime::now_us() / 1000
                             ));
                             let fits = check_stack("the whole run");
-                            if anim.is_ok() && story.is_ok() && fits {
+                            if anim.is_ok() && story.is_ok() && pictures.is_ok() && fits {
                                 runtime::log("TRINO_TEST_PASS\n");
                             }
                         }

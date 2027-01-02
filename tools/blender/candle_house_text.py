@@ -140,8 +140,6 @@ def prefab(materials, blockout):
                   materials=swap("candle_shell", stone="materials/old-street/stone-deep", plaster="materials/old-street/plaster-cream"))
     kids = [ent("shell", tr(), shell, CAST, STILL, "" if blockout else PC_ONLY)]
     if not blockout:
-        # The door stands open, swung in against the wall beside it: a shop at work.
-        kids.append(ent("door", tr((-2.07, 0.0, 0.30), (0.0, -68.0, 0.0)), model("candle_door"), CAST, PC_ONLY))
         kids.append(ent("light", tr(), model("candle_low"), CONSOLE_ONLY, "static: true"))
         cx, cy, cz = 0.05, 1.2, 3.6
         inside = [
@@ -340,7 +338,7 @@ def read_materials(root):
     import struct
     out = {}
     folder = os.path.join(root, "assets/shared/models/candle_house")
-    order = ["candle_shell", "candle_door", "candle_room", "candle_low", "candle_room_low"]
+    order = ["candle_shell", "candle_room", "candle_low", "candle_room_low"]
     for name in order:
         path = os.path.join(folder, name + ".glb")
         if not os.path.exists(path):

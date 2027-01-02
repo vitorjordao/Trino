@@ -9,9 +9,11 @@
 //! - `pictures`: the scene's six cameras on the PC's native profile and on its
 //!   N64 and 3DS looks (`<platform>_<camera>.png`), and `draws.md`: draws and
 //!   triangles. For one picture while working: `TRINO_STREET=pc:street,wall`
-//!   and `TRINO_STREET_SIZE=960x540`. It prints the textures' bytes and how
+//!   and `TRINO_STREET_SIZE=960x540`. `TRINO_STREET` takes any camera of the
+//!   scene, a new house's own too. It prints the textures' bytes and how
 //!   long the bake and the load took;
-//! - `numbers`: `times.md`, the frame's time at 1080p on the High preset;
+//! - `numbers`: `times.md`, the frame's time at 1080p on the High preset, of
+//!   the six cameras or of `TRINO_STREET=pc:street,<camera>`;
 //! - `bake_cost`: `bakes.md`, the CPU time and the bytes of a clean bake with
 //!   the street and without it, for the PC and the Web (minutes of CPU).
 //!
@@ -33,7 +35,7 @@ use trino_core::{
     Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
-use trino_runner_pc::golden::Goldens;
+use trino_runner_pc::golden::{Goldens, Tolerance};
 use trino_scene::{Library, Scene, Target};
 
 const SCENE: &str = "scenes/old-street.scene.ron";
@@ -318,6 +320,26 @@ impl Street {
     }
 }
 
+/// A picture at half its size, each pixel the mean of four. Relief, grain and
+/// thin grass move single pixels from one driver to the next, which is no
+/// change of the street: of a picture drawn at the golden's own size that was
+/// up to 2.1 of 255 on average.
+fn halved((w, h, rgba): (u32, u32, Vec<u8>)) -> (u32, u32, Vec<u8>) {
+    let (out_w, out_h) = (w / 2, h / 2);
+    let at = |x: u32, y: u32, c: u32| u32::from(rgba[((y * w + x) * 4 + c) as usize]);
+    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (x, y) = (x * 2, y * 2);
+            out.extend((0..4).map(|c| {
+                let sum = at(x, y, c) + at(x + 1, y, c) + at(x, y + 1, c) + at(x + 1, y + 1, c);
+                ((sum + 2) / 4) as u8
+            }));
+        }
+    }
+    (out_w, out_h, out)
+}
+
 /// The swing of an open leaf in its own frame: the PC's has its origin at the
 /// hinge, the consoles' at the doorway's middle.
 fn swing(model: ModelId) -> Mat34 {
@@ -339,23 +361,39 @@ fn parse_size(s: &str) -> (u32, u32) {
     (w.parse().unwrap(), h.parse().unwrap())
 }
 
-/// What `TRINO_STREET` asks for: `pc`, `pc:street,wall`, or everything.
-fn wanted(look: &Look) -> Vec<&'static str> {
-    let Ok(ask) = std::env::var("TRINO_STREET") else {
-        return CAMERAS.to_vec();
+/// What `TRINO_STREET` asks for: `pc`, `pc:street,wall`, or everything. A
+/// camera named there may be any of the scene's.
+fn wanted(look: &Look) -> Vec<String> {
+    asked(std::env::var("TRINO_STREET").ok().as_deref(), look.name)
+}
+
+fn asked(ask: Option<&str>, look: &str) -> Vec<String> {
+    let all = || CAMERAS.map(String::from).to_vec();
+    let Some(ask) = ask.filter(|a| !a.is_empty()) else {
+        return all();
     };
     let mut out = Vec::new();
     for part in ask.split(';') {
-        let (name, cameras) = part.split_once(':').unwrap_or((part, ""));
-        if name == look.name {
-            out.extend(
-                CAMERAS
-                    .iter()
-                    .filter(|c| cameras.is_empty() || cameras.split(',').any(|x| x == **c)),
-            );
+        match part.split_once(':').unwrap_or((part, "")) {
+            (name, "") if name == look => out.extend(all()),
+            (name, cameras) if name == look => {
+                out.extend(cameras.split(',').map(String::from));
+            }
+            _ => {}
         }
     }
     out
+}
+
+#[test]
+fn trino_street_names_the_cameras() {
+    assert_eq!(asked(None, "pc"), CAMERAS);
+    assert_eq!(asked(Some("pc"), "pc"), CAMERAS);
+    assert!(asked(Some("pc"), "n64").is_empty());
+    assert_eq!(
+        asked(Some("pc:street,candle-door;n64:street"), "pc"),
+        ["street", "candle-door"]
+    );
 }
 
 /// Every picture of `docs/OLD_STREET.md`, and the draws behind each.
@@ -379,7 +417,7 @@ fn pictures() {
         let Some(mut street) = Street::open(look, size) else {
             return;
         };
-        for camera in cameras {
+        for camera in &cameras {
             let (w, h, rgba) = street.picture(camera);
             let file = dir.join(format!("{}_{camera}.png", look.name));
             trino_runner_pc::write_png(&file, w, h, &rgba).unwrap();
@@ -414,16 +452,23 @@ fn pictures() {
 
 /// The street as it was the last time somebody looked: the PC's close
 /// cameras, and the street itself as the consoles' looks draw it (the PC
-/// renderer's, not ares or Azahar frames). Not the bird's eye: its
+/// renderer's, not ares or Azahar frames). The PC's are drawn at twice the
+/// golden's size ([`halved`]). Not the bird's eye: its
 /// cut-out leaves are a pixel or two wide, and a software adapter draws them
 /// past the drivers' tolerance (mean 1.22 of 1).
 #[test]
 fn the_street_matches_its_goldens() {
     let _turn = BAKE.lock().unwrap_or_else(|e| e.into_inner());
-    let goldens = Goldens::new(root(), "pc");
+    // Over `Tolerance::DRIVERS`: the lavapipe of Ubuntu 24.04 filters this much
+    // fine stone 1.22 of 255 off RADV, with 0.11% of pixels far. Grass drawn
+    // elsewhere, the smallest change made to the street, was 1.0% far.
+    let goldens = Goldens::new(root(), "pc").tolerance(Tolerance {
+        mean: 1.5,
+        far: 0.002,
+    });
     let mut failures = Vec::new();
     for look in &LOOKS {
-        let Some(mut street) = Street::open(look, Some((320, 180))) else {
+        let Some(mut street) = Street::open(look, Some((640, 360))) else {
             return;
         };
         let (cameras, most_draws) = match look.target {
@@ -432,6 +477,10 @@ fn the_street_matches_its_goldens() {
         };
         for camera in cameras {
             let picture = street.picture(camera);
+            let picture = match look.target {
+                Target::Pc => halved(picture),
+                _ => picture,
+            };
             // The budget of issue #361, for the view of the whole street.
             let draws = street.draws();
             assert!(
@@ -484,7 +533,7 @@ fn numbers() {
         "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it | GPU ms, median | GPU MHz |\n|---|---|---|---|---|---|\n",
         street.r.adapter_info()
     );
-    for camera in CAMERAS {
+    for camera in &wanted(&LOOKS[0]) {
         for _ in 0..20 {
             street.frame(&resolved, camera);
             street.r.wait_gpu();

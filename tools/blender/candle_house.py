@@ -504,6 +504,25 @@ def door():
     return m
 
 
+# The leaf stands open for good, so it is built into the shell, on the eaves' timber: a draw of
+# its own was one over the street's 300. The tints keep a plank's colour on another texture:
+# (mean of planks / mean of the other) ^ 2.2, vertex colours being linear.
+HINGE, SWING = (-2.07, 0.30), math.radians(68.0)
+PLANKS_ON_TIMBER = (0.80, 0.72, 0.58)
+PLANKS_ON_PLASTER = (0.23, 0.19, 0.125)
+
+
+def tinted(col, by):
+    return (col[0] * by[0], col[1] * by[1], col[2] * by[2], *col[3:])
+
+
+def swung(m):
+    c, s = math.cos(SWING), math.sin(SWING)
+    m.faces = [([(HINGE[0] + c * x - s * y, HINGE[1] + s * x + c * y, z) for x, y, z in pts], mat, uv,
+                [tinted(col, PLANKS_ON_TIMBER) for col in cols], sm) for pts, mat, uv, cols, sm in m.faces]
+    return m
+
+
 # ---- the room ----
 
 def room():
@@ -744,6 +763,9 @@ def room_low():
         for i in range(10):
             x = -2.35 + i * 0.32
             m.face([(x, IY1 - 0.2, z), (x + 0.16, IY1 - 0.2, z), (x + 0.16, IY1 - 0.2, z + 0.24), (x, IY1 - 0.2, z + 0.24)], "plaster", None, (1.0, 0.94, 0.70), out=(0, -1, 0))
+    # Seen from the street through the door: one draw, so the boards are tinted plaster.
+    m.faces = [(p, "plaster", uv, [tinted(c, PLANKS_ON_PLASTER) for c in cols], sm) if mat == "planks" else (p, mat, uv, cols, sm)
+               for p, mat, uv, cols, sm in m.faces]
     return m
 
 
@@ -890,7 +912,7 @@ def main():
     if "--blockout" in ARGS:
         meshes = [merged("candle_shell", [grey("candle_ground", "ground"), grey("candle_upper", "upper"), grey("candle_roof", "roof")])]
     else:
-        meshes = [merged("candle_shell", [aged(ground()), aged(upper()), aged(roof())]), door(), aged(room()), aged(low()), aged(room_low())]
+        meshes = [merged("candle_shell", [aged(ground()), aged(upper()), aged(roof()), swung(door())]), aged(room()), aged(low()), aged(room_low())]
     for m in meshes:
         tris, mats = town.export(m, os.path.join(OUT, m.name + ".glb"))
         print(f"CANDLE {m.name} tris={tris} materials={mats}")

@@ -261,6 +261,28 @@ mod n64 {
         trino_core::Platform::unload_group(host.platform, castle64::selftest::DECALS_GROUP);
     }
 
+    /// The palette wall in its entries' mean colors (issue #367), probed
+    /// and kept as the `palette_mean` golden.
+    #[inline(never)]
+    fn palette_golden(
+        renderer: &mut N64Renderer,
+        audio: &mut N64Audio,
+        platform: &mut N64Platform,
+    ) {
+        runtime::log("TRINO_STEP:palette mean golden frame\n");
+        let mut host = GroupHost {
+            renderer,
+            audio,
+            platform,
+        };
+        if let Err(e) = castle64::palette_mean::picture(&mut host) {
+            runtime::log(&format!("TRINO_TEST_FAIL:{e}\n"));
+            return;
+        }
+        host.renderer.dump_framebuffer();
+        trino_core::Platform::unload_group(host.platform, castle64::palette_mean::GROUP);
+    }
+
     /// What the corner's mark adds to its frame, on the console's clock, less
     /// the vsync wait (`TRINO_DECAL_COST:`, ADR 0129).
     #[inline(never)]
@@ -1142,6 +1164,7 @@ mod n64 {
                         // group load, so after every big allocation (#110).
                         replay_step(game, renderer, audio, platform);
                         decals_golden(renderer, audio, platform);
+                        palette_golden(renderer, audio, platform);
                         // The demo story (issue #380): its panels' groups
                         // in and out, and a golden frame.
                         #[cfg(feature = "story-check")]

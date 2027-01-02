@@ -50,7 +50,7 @@ fn keep<T>(v: T) {
 
 /// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`, `SKW4`,
 /// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`,
-/// `RLFW`): parse, read every
+/// `RLFW`, `UV2 `): parse, read every
 /// vertex and index, pose each clip, and run one draw through the CPU T&L.
 pub fn tmdl(data: &[u8]) {
     let Ok(mesh) = Mesh::from_tmdl(data) else {
@@ -69,6 +69,7 @@ pub fn tmdl(data: &[u8]) {
         keep(mesh.color(i));
         keep(mesh.slot(i));
         keep(mesh.march_weight(i));
+        keep(mesh.uv2(i));
         keep(mesh.surf(i));
         keep(mesh.joint_of_vertex(i));
         keep(mesh.blend_of(i));
@@ -645,8 +646,13 @@ pub fn tscn(data: &[u8]) {
             for cell in 0..64 {
                 keep(scene.cell_env(cell));
             }
-            for tag in [*b"DOOR", *b"CENV", *b"CASC", *b"AAA1"] {
+            for tag in [*b"DOOR", *b"CENV", *b"CASC", *b"PNTM", *b"AAA1"] {
                 keep(scene.chunk(tag));
+            }
+            // v25's painted instance masks (issue #372).
+            let masks = scene.masks();
+            for i in 0..scene.node_count().min(64) {
+                keep(trino_core::scene::mask_of(masks, i));
             }
             // v26's plants (issue #374).
             let plants = scene.chunk(trino_core::foliage::FOLI_TAG);

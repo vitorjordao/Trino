@@ -62,6 +62,10 @@ shipping a 3D game first**, then by cost:
 ### P1 — the next quality and reach jump
 
 - **Surface palettes, left over (#367, ADR 0123)** (M). Asset groups for a palette's layers
+  (they are in `boot` only), a debug view of the surfaces and weights (#362), a dithered
+  level-of-detail change. In the editor's palette panel: renumbering a surface's `index` (the
+  file does that), and a warning when a scene's `palette_tint` names a tint group renamed or
+  removed there (`scene check` says it).
   (they are in `boot` only), the entry index in the `masks` debug view (ADR 0119), editing a
   palette in the editor.
 
@@ -270,9 +274,10 @@ shipping a 3D game first**, then by cost:
   - The base tier's sun map follows the flat face without `write_depth`.
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
-  - The reference street takes none of it yet.
-- **The old street on the N64, the last 3 ms** (M, #361). The walk takes 53.0 ms a frame in ares (66.6
-  at p95, mean over 4 code layouts) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
+- **The old street on the N64, the last 3.2 ms** (M, #361). The walk takes 53.2 ms a frame in ares (67.0
+  at p95, mean over 4 code layouts, on the rebuilt light street) against 50, from 280. Layout alone moves
+  the mean by 2 to 3 ms: the last change took 0.4 ms off the update and the frame measured 0.6 more that time, in
+  render stages it did not touch. What is left, by measured cost (`docs/OLD_STREET.md`):
   - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
     (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
   - A turned camera rebuilds every RSP draw (493 of the walk's 835 measured frames): the memo's
@@ -280,24 +285,24 @@ shipping a 3D game first**, then by cost:
     memo since 2027-01-02 (ADR 0018 §7). Patching a turned one needs its matrix made again and the
     short-edge test run again; the ceiling is the ~4.4 ms a frame of textured rebuilds left, less
     the patch's own cost, not measured.
-  - The simulation: 4.5 ms mean (the whole update 5.6, p95 11.8). In a sampled build, two thirds of
-    the update are the controller's queries on the ground's collision mesh
-    (`MeshInstance::support`/`blocks`), and 28% of the whole update only decodes the `TCOL` blob
-    (`rd_u32` byte by byte, `MeshCollider::node`, `vertex`), with `memcpy` another 8%. Engine work
-    (`trino_core::physics::mesh`): read a word from a 4-byte slice (`lwl`/`lwr` on MIPS) and keep
-    it inlined in the `optimize(size)` readers, or keep the triangles near the body decoded.
-  - The walk works out its camera twice a frame (streaming, then drawing): 0.35 ms.
+  - The simulation: the update takes 5.3 ms mean, 11.1 p95. Two thirds of it are the controller's
+    queries on the ground's collision mesh. In a sampled build, the update's samples are 30% in
+    `MeshInstance::support`, 10% in `triangle` (three vertices moved to world space), 10% in `blocks`,
+    9% in the BVH's box test (`touches`) and 6% in the blob's readers. A copy of the triangles near the
+    body, in world space, would take the reads and the transforms; not built or measured.
   - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
   (`GpuReject::TexturedMesh`): 17.8 ms of CPU mean, 22.8 p95 in Azahar since the N64 work's content
   changes (27.2 ms presented, 33.5 p95, 16 of 835 frames past two screen refreshes). The way out is item 15, textured
   meshes on the GPU path.
-- **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
-  356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Static merging (#378) does not
+- **The old street's draw calls on the Web** (S–M, #361). 348 WebGL2 draw calls a frame with every pass,
+  390 at p95, against 300, and 18.4 ms at p95 (10.8 mean) against 16.6 at Medium. Static merging (#378) does not
   help: the street's repeating parts already draw as instanced calls (ADR 0134 › Measured).
-- **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
-  `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
-  not lower it there: a depth prepass or a finer order within a depth octave would pay.
+- **The old street at 1080p High, the last 2.3 ms** (M, #361). The `street` camera takes 18.9 ms of
+  GPU on the reference integrated GPU against 16.6; `wall`, `threshold` and `inside` are inside. By what
+  each saves when it is off: 4x MSAA 5.5 ms, ambient occlusion 3.7, the filter of the sun's shadow 0.7,
+  bloom 0.7. Ways in: a 2x MSAA step (there is 1x and 4x), fewer triangles at mid distance (339,000, the
+  roofs have no levels), a preset between Medium and High for such a GPU.
 - **`access shot` bakes every asset at each call** (S, #364): `bake_all_with`, not
   `bake_if_stale`.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
@@ -437,8 +442,10 @@ shipping a 3D game first**, then by cost:
   behind the box (about 21 ms of job on 10,000 entities).
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
 - A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
-- A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
-  parallax (nothing warns of the last).
+- A decal does not follow its receiver's LODs or carry its receiver's surface maps.
+- A decal marches a parallax over one height map alone (M, ADR 0129 §8): under layers or a
+  palette it would need the mask, the slots and the vertex weights of the receiver, which its
+  draw neither binds nor carries.
 - A project's own game on a scene the manifest does not list shows no decals or plants (M):
   the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
   products, upload their meshes and hand over their blobs.
@@ -476,7 +483,8 @@ proxy), with its times in Azahar; N64 cells that split a cluster near the camera
 the near plane);
 the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
 a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
-budget keeps apart overlaps its proxy for its distance from the proxy's origin.
+budget keeps apart overlaps its proxy for its distance from the proxy's origin; a large face seen only through
+an empty doorway can be missing from a proxy (four sample points a face: more on large ones would mend it).
 
 ## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
 

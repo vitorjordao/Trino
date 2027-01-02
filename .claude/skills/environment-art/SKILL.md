@@ -21,9 +21,26 @@ materials as text), `add-asset` (textures, manifest), `n64-performance` and `pro
 | `references/review.md` | you have pictures and want to know what is wrong with them |
 | `references/shipped-games.md` | you study another game or a photograph |
 | `references/cottage.py` | you want working code: a one-room house with a foundation, openings, crooked walls, dirt, an inside and a light version |
+| `references/review.py` | you have a `.glb` and want its black shape, its face sides, and the model over its drawings |
 
 The worked example of a whole street is `scenes/old-street.scene.ron` with `docs/OLD_STREET.md`:
 seven houses of one kit, six cameras, what each feature cost.
+
+## The reference street is also a game and a gate
+
+`scenes/old-street.scene.ron` is compiled into a game and held by tests. After you edit it:
+
+```sh
+cargo xtask scene export scenes/old-street.scene.ron examples/old-street/src/street_pc.rs
+cargo xtask scene export --platform n64 scenes/old-street.scene.ron examples/old-street/src/street_n64.rs
+cargo test -p xtask --test scene_codegen --test old_street_shots
+```
+
+- The walk game has its own colliders, `scenes/walk-street.scene.ron`. A house its player can
+  reach gets boxes there, then `TRINO_BLESS=1 cargo test -p old-street --test codegen` writes
+  `walk.tscn`, and `cargo test -p old-street` checks the walk.
+- `old_street_shots` holds the goldens and the budget (300 PC draw calls at `street`, stage 10).
+  Bless a moved view with `TRINO_BLESS=1`; `git checkout` the ones your house is not in.
 
 ## Before anything
 
@@ -189,3 +206,6 @@ One scene, reduced by `platforms` on its entities; never a second scene.
 - **Two houses from one prefab shared a room's door** (#360, fixed by ADR 0133): a portal now
   looks for its cell in its own prefab instance first, and `scene check` warns of a name that
   fits two. Read that warning.
+- **A room stayed loaded for ever.** A house with an always-open door shared its asset group with
+  another house's room: the open portal kept the group wanted. Each room that streams has a group
+  of its own; a room behind a door that never shuts goes in the street's group.

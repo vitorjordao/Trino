@@ -185,6 +185,7 @@ struct Shot {
     cascades: u8,
     cast: ShadowCast,
     blade: ModelId,
+    linear: bool,
 }
 
 const STILL: Shot = Shot {
@@ -196,6 +197,7 @@ const STILL: Shot = Shot {
     cascades: 1,
     cast: ShadowCast::None,
     blade: BLADE,
+    linear: false,
 };
 
 const BLOWN: Shot = Shot {
@@ -212,10 +214,14 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
         fov_y: 55f32.to_radians(),
         ..Camera3::DEFAULT
     });
-    r.set_light(&Light {
+    let light = Light {
         dir: Vec3::new(0.8, -0.6, 0.2).normalized(),
         ..Light::DEFAULT
-    });
+    };
+    r.set_light(&light);
+    if shot.linear {
+        r.set_linear_light(Some(&trino_core::lit::LinearLight::from_light(&light)));
+    }
     if shot.shadows {
         r.set_shadows(Some(&ShadowSettings {
             distance: 12.0,
@@ -662,5 +668,81 @@ fn a_stretched_or_mirrored_plant_sways_from_its_own_root() {
         oracle(&mut r, name, |r| shot(r, Some(&WIND)));
         let moved = changed(&shot(&mut r, Some(&WIND)), &shot(&mut r, None));
         assert!(moved > 0.01, "{name}: the wind moved only {moved}");
+    }
+}
+
+/// Under the linear-light tier (issue #374), GPU T&L wind sway and flutter
+/// match the CPU reference within `tnl_oracle`, single and instanced, with
+/// sun shadows too.
+#[test]
+fn in_linear_light_the_gpu_sways_as_the_cpu_reference_does() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    const LOOSE: ModelId = ModelId(80);
+    r.upload_mesh(
+        LOOSE,
+        masked(|i| if i < 4 { 90 } else { 240 * ((i / 2) % 2) as u8 }),
+    );
+    let linear_still = draw(
+        &mut r,
+        Shot {
+            linear: true,
+            ..STILL
+        },
+    );
+    let base_still = draw(&mut r, STILL);
+    assert!(
+        changed(&linear_still, &base_still) > 0.02,
+        "linear light drew the base tier's picture"
+    );
+    for (name, shot) in [
+        (
+            "linear_lit",
+            Shot {
+                linear: true,
+                ..BLOWN
+            },
+        ),
+        (
+            "linear_instanced",
+            Shot {
+                linear: true,
+                instanced: true,
+                ..BLOWN
+            },
+        ),
+        (
+            "linear_flutter",
+            Shot {
+                linear: true,
+                instanced: true,
+                blade: LOOSE,
+                wind: Some(Wind {
+                    flutter: 0.12,
+                    ..WIND
+                }),
+                ..BLOWN
+            },
+        ),
+        (
+            "linear_shadowed",
+            Shot {
+                linear: true,
+                instanced: true,
+                shadows: true,
+                cast: ShadowCast::Mesh,
+                ..BLOWN
+            },
+        ),
+    ] {
+        let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+        assert!(diff.gpu_draws > 40, "{name}: {}", diff.gpu_draws);
+        let (dw, dh, side) = diff.side_by_side();
+        save(&format!("{name}_gpu_cpu.png"), dw, dh, &side);
+        diff.assert_within(name);
+        let moved = changed(&diff.gpu, &linear_still);
+        assert!(moved > 0.02, "{name}: the wind moved only {moved}");
     }
 }

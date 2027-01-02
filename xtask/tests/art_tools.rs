@@ -880,3 +880,52 @@ fn character_art_skill_hair_and_cloth_examples_run_as_written() {
         );
     }
 }
+
+/// Issue #364: the skill's `review.py` takes any exported model and writes the
+/// review's pictures, the overlay on its two drawings among them.
+#[test]
+#[ignore = "needs Blender"]
+fn the_skills_review_draws_any_glb_over_its_drawings() {
+    let Some(blender) = find_blender() else {
+        eprintln!("skipped: no Blender (set TRINO_BLENDER)");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // White paper, and a dark square of 1 m at 80 px a metre.
+    let mut paper = vec![255u8; 200 * 160 * 4];
+    for y in 40..120 {
+        for x in 60..140 {
+            paper[(y * 200 + x) * 4..][..3].copy_from_slice(&[60, 40, 30]);
+        }
+    }
+    let drawing = dir.join("drawing.png");
+    trino_runner_pc::write_png(&drawing, 200, 160, &paper).unwrap();
+    let out = dir.join("review");
+    let run = Command::new(blender)
+        .args(["-b", "--factory-startup", "--python-exit-code", "1", "-P"])
+        .arg(root().join(".agents/skills/environment-art/references/review.py"))
+        .arg("--")
+        .arg(root())
+        .arg(root().join("assets/shared/models/cube.glb"))
+        .arg(&out)
+        .args(["--px-per-m", "80", "--front"])
+        .arg(&drawing)
+        .arg("--side")
+        .arg(&drawing)
+        .output()
+        .expect("run Blender");
+    let said = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success() && said.contains("REVIEW model"),
+        "{said}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for picture in ["silhouette.png", "orient.png", "overlay.png"] {
+        assert!(out.join(picture).is_file(), "no {picture}\n{said}");
+    }
+    // The two drawings side by side, each at its own size.
+    let png = std::fs::read(out.join("overlay.png")).unwrap();
+    let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (400, 160));
+}

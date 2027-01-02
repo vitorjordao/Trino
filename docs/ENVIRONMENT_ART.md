@@ -40,7 +40,9 @@ the manifest, [ASSETS.md](ASSETS.md).
 
 Most places that look wrong were wrong at stage 4. Go back there before adding anything.
 
-<!-- PICTURE to add: the old street's `street` camera at stages 4, 6, 8 and 9. -->
+![Four views of the same crooked street: plain grey boxes under a sun; the finished stone and timber houses on a bare road; the same with a handcart, ivy, grass, bushes and stains; and the same under a low warm sun with long shadows](media/environment-art/stages.jpg)
+
+*The old street's `street` camera at stages 4, 6, 8 and 9, each derived from the finished scene.*
 
 ## Far, edge, near
 
@@ -51,7 +53,9 @@ Most places that look wrong were wrong at stage 4. Go back there before adding a
 
 Mark surfaces, not houses. The side of a house by the road is near, and its back is far.
 
-<!-- PICTURE to add: the old street's `birdseye` camera with far, edge and near in three colors. -->
+![The old street from above in three colors: the ground, the kerbs, the garden walls and the ground floors facing the road red; roofs, chimneys, corner stones and upper floors yellow; the backs of the houses, the trees and the land behind blue](media/environment-art/far-edge-near.jpg)
+
+*The `birdseye` camera by this rule: red is near, yellow is edge, blue is far. The ground is one mesh and has one color.*
 
 ## Build a house
 
@@ -78,7 +82,9 @@ from one that works:
 blender -b --factory-startup -P .agents/skills/environment-art/references/cottage.py -- <engine folder> <project folder>
 ```
 
-<!-- PICTURE to add: the drawing beside the finished front. -->
+![On the left a line drawing of a cottage front with a person 1.75 m tall, a door, a window, posts, stone below and plaster above; on the right the same front as the engine draws it, with the door, the window and the posts in the same places](media/environment-art/cottage.jpg)
+
+*The cottage's front: the drawing from the script's own measures, and the model it builds.*
 
 **In the manifest** (`assets/manifest.toml`): `mirror_x = true`, or the door is drawn on the other
 side; `submeshes = true` and `textures = { stone = "sprites/stone", .. }` for a house with several
@@ -174,6 +180,19 @@ These work today, each with its limits:
 
 **Not there:** terrain. The ground is a mesh made in Blender, and whether the engine gets a terrain
 of its own is still undecided ([ADR 0131](adr/0131-ground-in-blender.md)).
+
+## A second house, from the skill alone
+
+A fresh agent got the skill and a front and a side drawing, and built a candle maker's house for
+the old street (GitHub #364). The pictures are the PC renderer's, the last one in its N64 look.
+
+![The model half over its two drawings; the house from the street, from before its door and in the N64 look](media/environment-art/second-house.jpg)
+
+From the `street` camera it costs 9 PC draw calls (286 to 295) and 5,316 triangles, and in the N64
+look 6 draws and 292 triangles. It is not in the street's scene: with its lawn the street draws 294
+of its 300, and the house would pass them. What it taught went into the skill: count a draw per
+material before modelling (its first try cost 21), the street is also a game with exported code,
+colliders of its own and goldens, and a console's copy of a house takes no PC map.
 
 ## Other people's work
 

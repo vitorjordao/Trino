@@ -56,7 +56,13 @@ fn the_shipped_layout_passes_on_every_platform() {
         let layout = layout(&v, "doorway");
         assert_eq!(layout["maps"], serde_json::json!(["normal"]));
         let sheets = layout["sheets"].as_array().unwrap();
-        assert_eq!(sheets.len(), 2, "{v}");
+        assert_eq!(sheets.len(), 3, "{v}");
+        assert!(
+            sheets
+                .iter()
+                .any(|s| s["sheet"] == "sprites/street_dressed"),
+            "{v}"
+        );
         // Every strip of every layout survives, the consoles' small sheets
         // included.
         for layout in v["layouts"].as_array().unwrap() {

@@ -5,7 +5,6 @@
     version: 2,
     root: (name: "candle-house", children: [
         (name: "shell", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/candle_shell", lod: Auto, materials: ["materials/old-street/stone-deep", "", "materials/old-street/plaster-cream", "", "", ""])), shadow: Some((cast: Mesh)), static: true, merge: Never, platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
-        (name: "door", transform: (pos: (-2.07, 0.0, 0.3), rot: (0.0, -68.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/candle_door")), shadow: Some((cast: Mesh)), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))),
         (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/candle_low")), platforms: (pc: Some((disabled: true)), web: Some((disabled: true))), static: true),
         (name: "room", transform: (pos: (0.05, 1.2, 3.6), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (6.3, 2.42, 7.32), environment: Some((exposure: 0.25)))), children: [
             (name: "inside", transform: (pos: (-0.05, -1.2, -3.6), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true))), children: [

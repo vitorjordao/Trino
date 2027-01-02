@@ -78,6 +78,7 @@ which lays segments along a path (`run:` on an entity, ADR 0126).
 | The same mesh many times | Nothing: draw it many times | PC and Web share the call when mesh, texture and light agree; on the consoles each copy is a draw |
 | Many small **different** pieces of one material that never move | `static: true` on their parent (ADR 0134) | 60 crates and stones: PC 60 to 16 draws, N64 with the Pak 16.8 to 10.3 ms a frame |
 | A street of big parts that repeat | Nothing to merge | The old street, all houses `static`: PC calls 194 before and after; 3DS 45 to 33 draws; N64 no change |
+| A one-off house in a town with a kit | Model it, with the town's materials | A kit pays from the third house |
 | A house past 40 m | A light version: outline and door, no window, faces under 3 m for the N64 | You make it (`shell(lite=True)` in `cottage.py`), or `lods = { .. }` on the model and `lod: Auto` (ADR 0132). PC and Web fade between levels; the consoles switch, so put it where the change is under a few pixels |
 | A group of houses on the far hill | `proxy: Auto` on the parent of the `static` houses | One mesh past the distance the budget picks (ADR 0134); the old street's take over past 170 m |
 | A tree or a house past 100 m | An impostor | `cargo xtask impostor new <name> --model models/x`: bakes vertex colors and the model's textures; `--material` for the material's. On the N64 it is two textured triangles on the CPU: measure, it can cost more than the mesh |

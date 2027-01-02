@@ -38126,48 +38126,6 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "candle-maker/house/candle-house/door",
-        tags: Tags::List(&[]),
-        matrix: Mat34 {
-            m: [[0.92760575, 0.0, 0.37401575, 3.3999999], [0.0, 1.0, 0.0, 0.5], [-0.37401575, 0.0, 0.92760575, 1.0699999]],
-        },
-        model: Some(ModelId(0x0ebdc99e)) /* models/candle_door */,
-        params: ModelParams {
-            tint: Color::rgba(255, 255, 255, 255),
-            emissive: Color::rgba(0, 0, 0, 255),
-            shading: Shading::Gouraud,
-            double_sided: false,
-            anim: None,
-            texture: None,
-            palette: None,
-            gloss: 0,
-            filter: TexFilter::Default,
-            detail: None,
-            water: None,
-            shadow: ShadowCast::Mesh,
-            blend: Blend::Alpha,
-            layers: LayersId::NONE,
-            submesh: 0,
-            emissive_strength: EmissiveStrength(16),
-            metal: 0,
-            flags: DrawFlags(0),
-            uv_scroll: UvScroll([0, 0]),
-        },
-        anim: None,
-        collider: None,
-        lod: Lods::NONE,
-        sound: None,
-        cell: 0,
-        vis: None,
-        glow: None,
-        character: None,
-        access: None,
-        surfaces: Some(&trino_core::scene::node_surface(6, None)),
-        light: 0,
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        mask: None,
-    },
-    SceneNode {
         name: "candle-maker/house/candle-house/room",
         tags: Tags::List(&[]),
         matrix: Mat34 {
@@ -39692,6 +39650,48 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
+        name: "scenes/old-street/gen/decal-b756a858",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 2.8125], [0.0, 1.0, 0.0, 0.6875], [0.0, 0.0, 1.0, 4.0]],
+        },
+        model: Some(ModelId(0x8c7a4e6c)) /* scenes/old-street/gen/decal-b756a858 */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0xe8bc570e)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(11),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: Some(&trino_core::scene::node_surface(10, None)),
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
         name: "scenes/old-street/gen/decal-6b3822b0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
@@ -39728,7 +39728,49 @@ pub static NODES: &[SceneNode] = &[
         glow: None,
         character: None,
         access: None,
-        surfaces: Some(&trino_core::scene::node_surface(10, None)),
+        surfaces: Some(&trino_core::scene::node_surface(11, None)),
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "scenes/old-street/gen/decal-de743b0d",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 5.3125], [0.0, 1.0, 0.0, 2.3125], [0.0, 0.0, 1.0, 1.5625]],
+        },
+        model: Some(ModelId(0x9b084d59)) /* scenes/old-street/gen/decal-de743b0d */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0x80ffd40a)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(27),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: Some(&trino_core::scene::node_surface(12, None)),
         light: 0,
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         mask: None,
@@ -39787,10 +39829,10 @@ pub static PROPS_BYTES: [u8; 590] = [
     0x9a, 0x99, 0x41, 0xc1, 0x6c, 0x69, 0x6e, 0x65, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(941);
+    PropsSection::new(&PROPS_BYTES).for_nodes(942);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
-pub static SURFACE_SETS: [u8; 1040] = [
+pub static SURFACE_SETS: [u8; 1248] = [
     0, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     2, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 91, 204, 205, 214, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -39800,7 +39842,9 @@ pub static SURFACE_SETS: [u8; 1040] = [
     0, 64, 255, 255, 162, 201, 184, 75, 120, 8, 57, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 214, 160, 195, 116, 132, 3, 181, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 115, 80, 200, 236, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    2, 64, 255, 255, 115, 80, 200, 236, 0, 0, 0, 0, 164, 205, 78, 24, 0, 16, 50, 0, 50, 0, 90, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
     trino_core::SurfaceSets::new(&SURFACE_SETS)
@@ -39853,7 +39897,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 912,
+        node: 911,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -39864,7 +39908,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 913,
+        node: 912,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -39878,16 +39922,16 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
 
 // The nodes' cameras: `CAMERAS.of(node)`, then `at` the node's matrix.
 pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&[
+    trino_core::SceneCamera { node: 928, fov_y: 1.0821041, near: 0.1, far: 500.0 },
     trino_core::SceneCamera { node: 929, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 930, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 931, fov_y: 1.2915436, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 932, fov_y: 0.5235988, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 933, fov_y: 0.9075712, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 934, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 935, fov_y: 0.80285144, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 936, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 937, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 938, fov_y: 0.7679449, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 930, fov_y: 1.2915436, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 931, fov_y: 0.5235988, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 932, fov_y: 0.9075712, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 933, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 934, fov_y: 0.80285144, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 935, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 936, fov_y: 1.0821041, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 937, fov_y: 0.7679449, near: 0.1, far: 500.0 },
 ]);
 
 /// The plants of the scene: `trino_core::foliage::draw_plants` after its nodes.

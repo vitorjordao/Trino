@@ -2356,7 +2356,8 @@ since #122.
   - **#188:** a fourth slot, world and triplanar slots, `waterline: true` +
     `Renderer::set_waterline`; `layers::shade` is the reference.
   - **Tools:** `cargo xtask palette check|inspect|list [--json]`, `model inspect`, `scene check`,
-    Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
+    Assets › Materials (a palette's surfaces and ball, every field editable and written back
+    over the file's comments, `surface_palette.rs`), Inspector › Model › Palette tints.
   - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
     `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
 - **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
@@ -2474,7 +2475,13 @@ since #122.
   strip each (`assets/trims/decals.trim.ron`, `tools/decal_marks.py`, materials
   `decal-{leak,damp,soot,crack,moss,wear}`, group `decal_marks`; a dropped one takes its
   strip), with small console copies in the same arrangement; self-test step `decals`
-  (`sprites/decals`). The Inspector's platform budgets cut the decals. Not done: run-time decals, characters,
+  (`sprites/decals`). The Inspector's platform budgets cut the decals. Over a receiver that marches one
+  height map (PC, Web; #366, ADR 0129 §8) the decal marches it too: TMDL `UV2 ` holds the
+  receiver's coordinates and the node's surface its height and parallax (`Parallax::UNDER`,
+  `surface::Fill::Under`). A marked mark is drawn first among the blended draws of its
+  `order` (`batch_keys`); the bake leaves a see-through receiver flat and cuts a mark's
+  triangles to 15 repeats of the receiver's picture (the CPU path's vertex holds sixteen). Not
+  done: run-time decals, characters, a march under layers or palettes,
   receivers' LODs (`scene check` warns) and surface maps (the decal's own material's maps go on its mesh, PC and
   Web, through `GenNode::surface`).
 - **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
@@ -2747,7 +2754,7 @@ cargo xtask run 3ds --device network --ip <IP>     # real 3DS via 3dslink (--gdb
 cargo xtask new <name>    # scaffold a game crate under examples/
 cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
-cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
+cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--camera <entity>|x,y,z:x,y,z] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
 cargo xtask physics check [scene.ron ..] [--platform p] [--json]     # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
 cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--platform p] [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
@@ -3259,6 +3266,11 @@ cargo test --workspace
   deleted right after its save (#373). The text files go through `text_watch` instead,
   which pairs no events. The Game view also glows the selected entity when it first
   shows it, for 0.6 s of wall time: a test that compares its pictures waits that out.
+- **A panel does not read its file on every frame.** A tool that truncates and then writes is
+  caught half way: the empty text counts as an outside edit, and the next good read drops the
+  change in the panel and its history. Read on open and on the text watcher's report (before
+  the skip of the editor's own writes), and keep the last good text while the file does not
+  read (`surface_palette.rs`).
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and
@@ -3464,6 +3476,11 @@ cargo test --workspace
   toon-outline draws stand. A new vertex path on the PC (its own WGSL vertex stage, as
   `toon_outline.wgsl` has) or a new CPU displacement must take the sway too, or shadows
   and plants part.
+- **A blended draw with a pipeline or maps of its own cuts the sorted stream.** The CPU
+  path's blended triangles go in depth order, a draw call at each change of state: marched
+  decals among plain ones took the old street from 286 to 560 calls (ADR 0129 §8). Group
+  what can be grouped without changing the picture (`batch_keys`), and run
+  `old_street_shots`, whose draw budget sees it.
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
   through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
   array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,
@@ -3835,6 +3852,10 @@ cargo test --workspace
 - **The N64's memo moves a command only under the same view rotation.** A turning camera
   rebuilds every RSP draw; an untextured colored (fogged) command is reused only unmoved. The
   RSP's draws of a batch are ordered by texture, not in the game's order.
+- **`#[inline]` is a hint an `optimize(size)` reader ignores.** The collision mesh's readers
+  called `rd_u32` for every word (a call and four bounds checks): a quarter of the old
+  street's update on the N64. Read the whole record with one checked `first_chunk` and give
+  the field helpers `#[inline(always)]` (`physics/mesh.rs`, 2027-01-02).
 - **A float loop counter stops counting past 2^24** (`c += 1.0 == c`): clip events and
   root motion looped forever on a tiny clip duration. Count cycles in integers.
 - **Size products from a header wrap on the consoles' 32-bit `usize`** (and wasm32's):

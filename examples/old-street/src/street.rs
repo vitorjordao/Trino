@@ -13,7 +13,7 @@ mod defaults {
 
 /// `cargo xtask scene export scenes/old-street.scene.ron
 /// examples/old-street/src/street_pc.rs`, and with `--platform n64` for
-/// `street_n64.rs` (the 3DS takes the same variants). `tests/codegen.rs` holds
+/// `street_n64.rs` (the 3DS takes the same variants). `xtask/tests/scene_codegen.rs` holds
 /// both to the scene.
 #[allow(clippy::all, dead_code, unused_imports)]
 #[rustfmt::skip]

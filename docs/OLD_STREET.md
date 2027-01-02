@@ -65,7 +65,7 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   that moves one and not the other is caught. Both are cut from what is drawn: the walk's floor is
   within 0.7 cm of it under a walker (`tests/surface.rs`), and `walk-ground` within 1.1 cm.
 - **What is drawn** is the street's own scene, compiled in on every target (`scene export`:
-  `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `tests/codegen.rs` fails
+  `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `xtask/tests/scene_codegen.rs` fails
   when either is stale). A baked scene has to be `'static`, so it could not sit in the street's
   asset group, and in `boot` it would need models that only that group holds. Its cells and
   portals stream the room's group (`CellGroups::stream_at`), its door's leaves (`leaf:doorway`)

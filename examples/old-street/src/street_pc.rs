@@ -83,7 +83,7 @@ pub const RECEIVERS: &[ShadowPlane] = &[
 
 /// The scene's doors (`trino_core::Door`, `Cells::set_preload`).
 pub const DOORS: &[trino_core::DoorDef] = &[
-    trino_core::DoorDef { item: 127, portal: 0, preload: 4.0, limit: 2.0 },
+    trino_core::DoorDef { item: 129, portal: 0, preload: 4.0, limit: 2.0 },
 ];
 
 /// (cell, environment): what a room changes (`trino_core::vis::blend_env`).
@@ -92,7 +92,7 @@ pub const CELL_ENVS: &[(u8, trino_core::CellEnv)] = &[
 ];
 
 /// The asset groups the scene needs loaded (`requires`).
-pub const REQUIRES: &[trino_core::GroupId] = &[trino_core::GroupId::from_name("boot"), trino_core::GroupId::from_name("old_street")];
+pub const REQUIRES: &[trino_core::GroupId] = &[trino_core::GroupId::from_name("boot"), trino_core::GroupId::from_name("old_street"), trino_core::GroupId::from_name("decal_marks")];
 /// (cell, group): what each cell streams (`trino_core::CellGroups::add`).
 pub const CELL_GROUPS: &[(u8, trino_core::GroupId)] = &[
     (1, trino_core::GroupId::from_name("old_street_room")),
@@ -142,7 +142,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "ground",
+        name: "drawn",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "drawn/ground",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -184,7 +226,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "cobbles",
+        name: "drawn/cobbles",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -226,7 +268,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "far",
+        name: "drawn/far",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -484,7 +526,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-1",
+        name: "house-a/house-a/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, 7.5], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 6.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-a/house-a/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -526,7 +610,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_door-1",
+        name: "house-a/house-a/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -568,7 +652,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-2",
+        name: "house-a/house-a/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -610,7 +694,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_b-1",
+        name: "house-a/house-a/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -652,7 +736,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-3",
+        name: "house-a/house-a/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -694,7 +778,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_a-1",
+        name: "house-a/house-a/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -736,7 +820,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-4",
+        name: "house-a/house-a/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -778,7 +862,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_window-1",
+        name: "house-a/house-a/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -820,7 +904,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-5",
+        name: "house-a/house-a/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -862,7 +946,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_b-2",
+        name: "house-a/house-a/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -904,7 +988,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-6",
+        name: "house-a/house-a/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 4.5]],
@@ -946,7 +1030,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_a-2",
+        name: "house-a/house-a/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 4.5]],
@@ -988,7 +1072,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-7",
+        name: "house-a/house-a/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 7.5]],
@@ -1030,7 +1114,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_b-3",
+        name: "house-a/house-a/kit/still/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 7.5]],
@@ -1072,7 +1156,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-8",
+        name: "house-a/house-a/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1114,7 +1198,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_b-4",
+        name: "house-a/house-a/kit/still/wall_stone_b-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1156,7 +1240,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-9",
+        name: "house-a/house-a/kit/still/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1198,7 +1282,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_window-2",
+        name: "house-a/house-a/kit/still/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1240,7 +1324,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation-10",
+        name: "house-a/house-a/kit/still/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1282,7 +1366,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_stone_a-3",
+        name: "house-a/house-a/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1324,7 +1408,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation_corner-1",
+        name: "house-a/house-a/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 3.0]],
@@ -1366,7 +1450,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_stone-1",
+        name: "house-a/house-a/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 3.0], [0.0, 1.0, 0.0, 1.864], [-1.0, 0.0, 0.0, 3.0]],
@@ -1408,7 +1492,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation_corner-2",
+        name: "house-a/house-a/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 12.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1450,7 +1534,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_stone-2",
+        name: "house-a/house-a/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 12.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1492,7 +1576,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation_corner-3",
+        name: "house-a/house-a/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 9.0]],
@@ -1534,7 +1618,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_stone-3",
+        name: "house-a/house-a/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 12.0], [0.0, 1.0, 0.0, 1.864], [1.0, 0.0, 0.0, 9.0]],
@@ -1576,7 +1660,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/foundation_corner-4",
+        name: "house-a/house-a/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 3.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1618,7 +1702,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_stone-4",
+        name: "house-a/house-a/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 3.0], [0.0, 1.0, 0.0, 1.864], [0.0, 0.0, -1.0, 9.0]],
@@ -1660,7 +1744,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/beams-1",
+        name: "house-a/house-a/kit/still/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 4.864], [-1.0, 0.0, 0.0, 7.5]],
@@ -1702,7 +1786,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_a-1",
+        name: "house-a/house-a/kit/still/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 7.5]],
@@ -1744,7 +1828,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/beams-2",
+        name: "house-a/house-a/kit/still/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 4.864], [-1.0, 0.0, 0.0, 4.5]],
@@ -1786,7 +1870,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_window-1",
+        name: "house-a/house-a/kit/still/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 4.5]],
@@ -1828,7 +1912,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-1",
+        name: "house-a/house-a/kit/still/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1870,7 +1954,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_window-2",
+        name: "house-a/house-a/kit/still/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -1912,7 +1996,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-2",
+        name: "house-a/house-a/kit/still/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -1954,7 +2038,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_b-1",
+        name: "house-a/house-a/kit/still/wall_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -1996,7 +2080,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-3",
+        name: "house-a/house-a/kit/still/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, 1.0, 3.0]],
@@ -2038,7 +2122,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_a-2",
+        name: "house-a/house-a/kit/still/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -2080,7 +2164,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-4",
+        name: "house-a/house-a/kit/still/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 4.864], [1.0, 0.0, 0.0, 4.5]],
@@ -2122,7 +2206,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_a-3",
+        name: "house-a/house-a/kit/still/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 4.5]],
@@ -2164,7 +2248,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-5",
+        name: "house-a/house-a/kit/still/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 4.864], [1.0, 0.0, 0.0, 7.5]],
@@ -2206,7 +2290,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_c-1",
+        name: "house-a/house-a/kit/still/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 7.5]],
@@ -2248,7 +2332,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-6",
+        name: "house-a/house-a/kit/still/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2290,7 +2374,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_a-4",
+        name: "house-a/house-a/kit/still/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2332,7 +2416,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-7",
+        name: "house-a/house-a/kit/still/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2374,7 +2458,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_window-3",
+        name: "house-a/house-a/kit/still/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2416,7 +2500,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/band-8",
+        name: "house-a/house-a/kit/still/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 4.864], [0.0, 0.0, -1.0, 9.0]],
@@ -2458,7 +2542,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/wall_c-2",
+        name: "house-a/house-a/kit/still/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2500,7 +2584,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_timber-1",
+        name: "house-a/house-a/kit/still/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [-1.0, 0.0, 0.0, 3.0]],
@@ -2542,7 +2626,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_timber-2",
+        name: "house-a/house-a/kit/still/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, 1.0, 3.0]],
@@ -2584,7 +2668,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_timber-3",
+        name: "house-a/house-a/kit/still/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 5.164], [1.0, 0.0, 0.0, 9.0]],
@@ -2626,7 +2710,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/corner_timber-4",
+        name: "house-a/house-a/kit/still/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 5.164], [0.0, 0.0, -1.0, 9.0]],
@@ -2668,7 +2752,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_a-1",
+        name: "house-a/house-a/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2710,7 +2794,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-1",
+        name: "house-a/house-a/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2752,7 +2836,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_verge_b-1",
+        name: "house-a/house-a/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2794,7 +2878,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_b-1",
+        name: "house-a/house-a/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2836,7 +2920,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-2",
+        name: "house-a/house-a/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2878,7 +2962,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_a-2",
+        name: "house-a/house-a/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2920,7 +3004,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-3",
+        name: "house-a/house-a/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -2962,7 +3046,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_verge_a-1",
+        name: "house-a/house-a/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, 1.0, 3.0]],
@@ -3004,7 +3088,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_b-2",
+        name: "house-a/house-a/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3046,7 +3130,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-4",
+        name: "house-a/house-a/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3088,7 +3172,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_verge_b-2",
+        name: "house-a/house-a/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3130,7 +3214,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_a-3",
+        name: "house-a/house-a/kit/still/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3172,7 +3256,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-5",
+        name: "house-a/house-a/kit/still/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3214,7 +3298,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_b-3",
+        name: "house-a/house-a/kit/still/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3256,7 +3340,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_edge-6",
+        name: "house-a/house-a/kit/still/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3298,7 +3382,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_verge_a-2",
+        name: "house-a/house-a/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [0.0, 0.0, -1.0, 9.0]],
@@ -3340,7 +3424,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/gable-1",
+        name: "house-a/house-a/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 2.5500002], [0.0, 1.0, 0.0, 8.1640005], [-1.0, 0.0, 0.0, 6.0]],
@@ -3382,7 +3466,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/gable-2",
+        name: "house-a/house-a/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 11.55], [0.0, 1.0, 0.0, 8.1640005], [1.0, 0.0, 0.0, 6.0]],
@@ -3424,7 +3508,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_ridge-1",
+        name: "house-a/house-a/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 4.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3466,7 +3550,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_ridge-2",
+        name: "house-a/house-a/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 7.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3508,7 +3592,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/roof_ridge-3",
+        name: "house-a/house-a/kit/still/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 10.05], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3550,7 +3634,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/ridge_end_b-1",
+        name: "house-a/house-a/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 2.5500002], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3592,7 +3676,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/ridge_end_a-1",
+        name: "house-a/house-a/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 11.55], [0.0, 1.0, 0.0, 11.6640005], [0.0, 0.0, 1.0, 6.0]],
@@ -3634,7 +3718,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-a/house-a/kit/chimney-1",
+        name: "house-a/house-a/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, 1.0, 8.95], [0.0, 1.0, 0.0, 11.6640005], [-1.0, 0.0, 0.0, 6.0]],
@@ -5782,7 +5866,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-1",
+        name: "house-b/house-b/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 16.81]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-b/house-b/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -5824,7 +5950,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_window-1",
+        name: "house-b/house-b/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -5866,7 +5992,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-2",
+        name: "house-b/house-b/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -5908,7 +6034,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_door-1",
+        name: "house-b/house-b/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -5950,7 +6076,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-3",
+        name: "house-b/house-b/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -5992,7 +6118,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_a-1",
+        name: "house-b/house-b/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -6034,7 +6160,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-4",
+        name: "house-b/house-b/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -6076,7 +6202,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_b-1",
+        name: "house-b/house-b/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -6118,7 +6244,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-5",
+        name: "house-b/house-b/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -6160,7 +6286,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_a-2",
+        name: "house-b/house-b/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -6202,7 +6328,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-6",
+        name: "house-b/house-b/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -6244,7 +6370,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_a-3",
+        name: "house-b/house-b/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -6286,7 +6412,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-7",
+        name: "house-b/house-b/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -6328,7 +6454,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_b-2",
+        name: "house-b/house-b/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -6370,7 +6496,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-8",
+        name: "house-b/house-b/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -6412,7 +6538,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_a-4",
+        name: "house-b/house-b/kit/still/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -6454,7 +6580,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-9",
+        name: "house-b/house-b/kit/still/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -6496,7 +6622,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_a-5",
+        name: "house-b/house-b/kit/still/wall_stone_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -6538,7 +6664,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation-10",
+        name: "house-b/house-b/kit/still/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -6580,7 +6706,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_stone_b-3",
+        name: "house-b/house-b/kit/still/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -6622,7 +6748,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation_corner-1",
+        name: "house-b/house-b/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -6664,7 +6790,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_stone-1",
+        name: "house-b/house-b/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 3.715], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -6706,7 +6832,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation_corner-2",
+        name: "house-b/house-b/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -6748,7 +6874,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_stone-2",
+        name: "house-b/house-b/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 3.715], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -6790,7 +6916,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation_corner-3",
+        name: "house-b/house-b/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -6832,7 +6958,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_stone-3",
+        name: "house-b/house-b/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 3.715], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -6874,7 +7000,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/foundation_corner-4",
+        name: "house-b/house-b/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -6916,7 +7042,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_stone-4",
+        name: "house-b/house-b/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 3.715], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -6958,7 +7084,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-1",
+        name: "house-b/house-b/kit/still/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -7000,7 +7126,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_c-1",
+        name: "house-b/house-b/kit/still/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -7042,7 +7168,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-2",
+        name: "house-b/house-b/kit/still/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -7084,7 +7210,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_window-1",
+        name: "house-b/house-b/kit/still/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -7126,7 +7252,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-3",
+        name: "house-b/house-b/kit/still/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 6.715], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -7168,7 +7294,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_c-2",
+        name: "house-b/house-b/kit/still/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -7210,7 +7336,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-4",
+        name: "house-b/house-b/kit/still/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 6.715], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -7252,7 +7378,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_c-3",
+        name: "house-b/house-b/kit/still/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 4.9094515], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 12.067334]],
@@ -7294,7 +7420,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-5",
+        name: "house-b/house-b/kit/still/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 6.715], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -7336,7 +7462,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_window-2",
+        name: "house-b/house-b/kit/still/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 7.7723603], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 12.963938]],
@@ -7378,7 +7504,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-6",
+        name: "house-b/house-b/kit/still/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -7420,7 +7546,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_a-1",
+        name: "house-b/house-b/kit/still/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -7462,7 +7588,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-7",
+        name: "house-b/house-b/kit/still/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -7504,7 +7630,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_c-4",
+        name: "house-b/house-b/kit/still/wall_c-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -7546,7 +7672,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-8",
+        name: "house-b/house-b/kit/still/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 6.715], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -7588,7 +7714,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_a-2",
+        name: "house-b/house-b/kit/still/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -7630,7 +7756,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-9",
+        name: "house-b/house-b/kit/still/band-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 6.715], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -7672,7 +7798,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_c-5",
+        name: "house-b/house-b/kit/still/wall_c-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 5.082548], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 21.552666]],
@@ -7714,7 +7840,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/band-10",
+        name: "house-b/house-b/kit/still/band-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 6.715], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -7756,7 +7882,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/wall_a-3",
+        name: "house-b/house-b/kit/still/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 2.2196393], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 20.656061]],
@@ -7798,7 +7924,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_timber-1",
+        name: "house-b/house-b/kit/still/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 7.015], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -7840,7 +7966,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_timber-2",
+        name: "house-b/house-b/kit/still/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 9.203815], [0.0, 1.0, 0.0, 7.015], [0.298868, 0.0, 0.954303, 13.41224]],
@@ -7882,7 +8008,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_timber-3",
+        name: "house-b/house-b/kit/still/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 7.015], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -7924,7 +8050,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/corner_timber-4",
+        name: "house-b/house-b/kit/still/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 0.78818464], [0.0, 1.0, 0.0, 7.015], [-0.298868, 0.0, -0.954303, 20.20776]],
@@ -7966,7 +8092,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_a-1",
+        name: "house-b/house-b/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -8008,7 +8134,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-1",
+        name: "house-b/house-b/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 1.2364867], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 18.776304]],
@@ -8050,7 +8176,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_verge_b-1",
+        name: "house-b/house-b/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 0.78818464], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 20.20776]],
@@ -8092,7 +8218,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_b-1",
+        name: "house-b/house-b/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -8134,7 +8260,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-2",
+        name: "house-b/house-b/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 2.1330907], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 15.913396]],
@@ -8176,7 +8302,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_a-2",
+        name: "house-b/house-b/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -8218,7 +8344,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-3",
+        name: "house-b/house-b/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.0296948], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 13.050487]],
@@ -8260,7 +8386,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_verge_a-1",
+        name: "house-b/house-b/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.4779968], [0.0, 1.0, 0.0, 10.015], [-0.954303, 0.0, 0.298868, 11.619032]],
@@ -8302,7 +8428,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_b-2",
+        name: "house-b/house-b/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -8344,7 +8470,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-4",
+        name: "house-b/house-b/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 8.755513], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 14.843695]],
@@ -8386,7 +8512,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_verge_b-2",
+        name: "house-b/house-b/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 9.203815], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 13.41224]],
@@ -8428,7 +8554,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_a-3",
+        name: "house-b/house-b/kit/still/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -8470,7 +8596,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-5",
+        name: "house-b/house-b/kit/still/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 7.8589087], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 17.706604]],
@@ -8512,7 +8638,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_b-3",
+        name: "house-b/house-b/kit/still/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -8554,7 +8680,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_edge-6",
+        name: "house-b/house-b/kit/still/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.962305], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 20.569513]],
@@ -8596,7 +8722,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_verge_a-2",
+        name: "house-b/house-b/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.298868, 0.0, -0.954303, 6.514003], [0.0, 1.0, 0.0, 10.015], [0.954303, 0.0, -0.298868, 22.000967]],
@@ -8638,7 +8764,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/gable-1",
+        name: "house-b/house-b/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.954303, 0.0, -0.298868, 6.3409057], [0.0, 1.0, 0.0, 10.015], [0.298868, 0.0, 0.954303, 12.515636]],
@@ -8680,7 +8806,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/gable-2",
+        name: "house-b/house-b/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.954303, 0.0, 0.298868, 3.651094], [0.0, 1.0, 0.0, 10.015], [-0.298868, 0.0, -0.954303, 21.104362]],
@@ -8722,7 +8848,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_ridge-1",
+        name: "house-b/house-b/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.0993958], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 19.672909]],
@@ -8764,7 +8890,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_ridge-2",
+        name: "house-b/house-b/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.996], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 16.81]],
@@ -8806,7 +8932,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/roof_ridge-3",
+        name: "house-b/house-b/kit/still/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 5.892604], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 13.94709]],
@@ -8848,7 +8974,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/ridge_end_b-1",
+        name: "house-b/house-b/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 3.651094], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 21.104362]],
@@ -8890,7 +9016,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/ridge_end_a-1",
+        name: "house-b/house-b/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 6.3409057], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 12.515636]],
@@ -8932,7 +9058,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-b/house-b/kit/chimney-1",
+        name: "house-b/house-b/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.298868, 0.0, 0.954303, 4.218943], [0.0, 1.0, 0.0, 13.515], [-0.954303, 0.0, 0.298868, 19.291187]],
@@ -9142,7 +9268,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-1",
+        name: "house-c/house-c/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.95918405, 0.0, 0.28272387, -0.515], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 27.988]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-c/house-c/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.8019476], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 25.534534]],
@@ -9184,7 +9352,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_window-1",
+        name: "house-c/house-c/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.8019476], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 25.534534]],
@@ -9226,7 +9394,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-2",
+        name: "house-c/house-c/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 0.07560444], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.686363]],
@@ -9268,7 +9436,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_door-1",
+        name: "house-c/house-c/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 0.07560444], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.686363]],
@@ -9310,7 +9478,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-3",
+        name: "house-c/house-c/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.9384662], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 25.701054]],
@@ -9352,7 +9520,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_a-1",
+        name: "house-c/house-c/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.9384662], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 25.701054]],
@@ -9394,7 +9562,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-4",
+        name: "house-c/house-c/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.7866378], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 28.578606]],
@@ -9436,7 +9604,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_b-1",
+        name: "house-c/house-c/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.7866378], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 28.578606]],
@@ -9478,7 +9646,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-5",
+        name: "house-c/house-c/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.7719477], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 30.441467]],
@@ -9520,7 +9688,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_a-2",
+        name: "house-c/house-c/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.7719477], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 30.441467]],
@@ -9562,7 +9730,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-6",
+        name: "house-c/house-c/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.1056044], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.289639]],
@@ -9604,7 +9772,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_b-2",
+        name: "house-c/house-c/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.1056044], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.289639]],
@@ -9646,7 +9814,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-7",
+        name: "house-c/house-c/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.9684663], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 30.274948]],
@@ -9688,7 +9856,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_b-3",
+        name: "house-c/house-c/kit/still/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.9684663], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 30.274948]],
@@ -9730,7 +9898,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation-8",
+        name: "house-c/house-c/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.816638], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 27.397396]],
@@ -9772,7 +9940,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_stone_a-3",
+        name: "house-c/house-c/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.816638], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 27.397396]],
@@ -9814,7 +9982,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation_corner-1",
+        name: "house-c/house-c/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.5143803], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.262278]],
@@ -9856,7 +10024,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_stone-1",
+        name: "house-c/house-c/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.5143803], [0.0, 1.0, 0.0, 6.311], [-0.28272387, 0.0, 0.95918405, 24.262278]],
@@ -9898,7 +10066,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation_corner-2",
+        name: "house-c/house-c/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.2107239], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 30.017382]],
@@ -9940,7 +10108,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_stone-2",
+        name: "house-c/house-c/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.2107239], [0.0, 1.0, 0.0, 6.311], [0.95918405, 0.0, 0.28272387, 30.017382]],
@@ -9982,7 +10150,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation_corner-3",
+        name: "house-c/house-c/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.5443802], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.713724]],
@@ -10024,7 +10192,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_stone-3",
+        name: "house-c/house-c/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.5443802], [0.0, 1.0, 0.0, 6.311], [0.28272387, 0.0, -0.95918405, 31.713724]],
@@ -10066,7 +10234,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/foundation_corner-4",
+        name: "house-c/house-c/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.2407236], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 25.95862]],
@@ -10108,7 +10276,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_stone-4",
+        name: "house-c/house-c/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.2407236], [0.0, 1.0, 0.0, 6.311], [-0.95918405, 0.0, -0.28272387, 25.95862]],
@@ -10150,7 +10318,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/beams-1",
+        name: "house-c/house-c/kit/still/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.9150372], [0.0, 1.0, 0.0, 9.311], [-0.28272387, 0.0, 0.95918405, 25.15086]],
@@ -10192,7 +10360,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_window-1",
+        name: "house-c/house-c/kit/still/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -2.9150372], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 25.15086]],
@@ -10234,7 +10402,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/beams-2",
+        name: "house-c/house-c/kit/still/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.037485182], [0.0, 1.0, 0.0, 9.311], [-0.28272387, 0.0, 0.95918405, 24.302689]],
@@ -10276,7 +10444,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-1",
+        name: "house-c/house-c/kit/still/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.037485182], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 24.302689]],
@@ -10318,7 +10486,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-1",
+        name: "house-c/house-c/kit/still/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.8253766], [0.0, 1.0, 0.0, 9.311], [0.95918405, 0.0, 0.28272387, 25.317379]],
@@ -10360,7 +10528,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-2",
+        name: "house-c/house-c/kit/still/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.8253766], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 25.317379]],
@@ -10402,7 +10570,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-2",
+        name: "house-c/house-c/kit/still/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.6735482], [0.0, 1.0, 0.0, 9.311], [0.95918405, 0.0, 0.28272387, 28.194931]],
@@ -10444,7 +10612,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_window-2",
+        name: "house-c/house-c/kit/still/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.6735482], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 28.194931]],
@@ -10486,7 +10654,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-3",
+        name: "house-c/house-c/kit/still/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.6588582], [0.0, 1.0, 0.0, 9.311], [0.28272387, 0.0, -0.95918405, 30.057793]],
@@ -10528,7 +10696,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-3",
+        name: "house-c/house-c/kit/still/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.6588582], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 30.057793]],
@@ -10570,7 +10738,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-4",
+        name: "house-c/house-c/kit/still/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.218694], [0.0, 1.0, 0.0, 9.311], [0.28272387, 0.0, -0.95918405, 30.905966]],
@@ -10612,7 +10780,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-1",
+        name: "house-c/house-c/kit/still/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.218694], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 30.905966]],
@@ -10654,7 +10822,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-5",
+        name: "house-c/house-c/kit/still/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.0815558], [0.0, 1.0, 0.0, 9.311], [-0.95918405, 0.0, -0.28272387, 29.891275]],
@@ -10696,7 +10864,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-2",
+        name: "house-c/house-c/kit/still/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.0815558], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 29.891275]],
@@ -10738,7 +10906,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-6",
+        name: "house-c/house-c/kit/still/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.9297276], [0.0, 1.0, 0.0, 9.311], [-0.95918405, 0.0, -0.28272387, 27.013723]],
@@ -10780,7 +10948,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-4",
+        name: "house-c/house-c/kit/still/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.9297276], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 27.013723]],
@@ -10822,7 +10990,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-1",
+        name: "house-c/house-c/kit/still/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.4012908], [0.0, 1.0, 0.0, 9.611], [-0.28272387, 0.0, 0.95918405, 23.878603]],
@@ -10864,7 +11032,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-2",
+        name: "house-c/house-c/kit/still/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 3.0976343], [0.0, 1.0, 0.0, 9.611], [0.95918405, 0.0, 0.28272387, 29.633707]],
@@ -10906,7 +11074,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-3",
+        name: "house-c/house-c/kit/still/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.6574697], [0.0, 1.0, 0.0, 9.611], [0.28272387, 0.0, -0.95918405, 31.330051]],
@@ -10948,7 +11116,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-4",
+        name: "house-c/house-c/kit/still/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.353813], [0.0, 1.0, 0.0, 9.611], [-0.95918405, 0.0, -0.28272387, 25.574947]],
@@ -10990,7 +11158,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/beams-3",
+        name: "house-c/house-c/kit/still/beams-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -3.0281267], [0.0, 1.0, 0.0, 12.611], [-0.28272387, 0.0, 0.95918405, 24.767187]],
@@ -11032,7 +11200,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-3",
+        name: "house-c/house-c/kit/still/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -3.0281267], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 24.767187]],
@@ -11074,7 +11242,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/beams-4",
+        name: "house-c/house-c/kit/still/beams-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.15057468], [0.0, 1.0, 0.0, 12.611], [-0.28272387, 0.0, 0.95918405, 23.919016]],
@@ -11116,7 +11284,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_window-3",
+        name: "house-c/house-c/kit/still/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.15057468], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 23.919016]],
@@ -11158,7 +11326,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-7",
+        name: "house-c/house-c/kit/still/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 12.611], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11200,7 +11368,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_window-4",
+        name: "house-c/house-c/kit/still/wall_window-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11242,7 +11410,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-8",
+        name: "house-c/house-c/kit/still/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 12.611], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -11284,7 +11452,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-4",
+        name: "house-c/house-c/kit/still/wall_c-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -11326,7 +11494,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-9",
+        name: "house-c/house-c/kit/still/band-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.5457686], [0.0, 1.0, 0.0, 12.611], [0.28272387, 0.0, -0.95918405, 29.67412]],
@@ -11368,7 +11536,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-5",
+        name: "house-c/house-c/kit/still/wall_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 1.5457686], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 29.67412]],
@@ -11410,7 +11578,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-10",
+        name: "house-c/house-c/kit/still/band-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.3317835], [0.0, 1.0, 0.0, 12.611], [0.28272387, 0.0, -0.95918405, 30.522291]],
@@ -11452,7 +11620,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-5",
+        name: "house-c/house-c/kit/still/wall_c-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -1.3317835], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 30.522291]],
@@ -11494,7 +11662,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-11",
+        name: "house-c/house-c/kit/still/band-11",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 12.611], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -11536,7 +11704,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_a-6",
+        name: "house-c/house-c/kit/still/wall_a-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -11578,7 +11746,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/band-12",
+        name: "house-c/house-c/kit/still/band-12",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 12.611], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -11620,7 +11788,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/wall_c-6",
+        name: "house-c/house-c/kit/still/wall_c-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -11662,7 +11830,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-5",
+        name: "house-c/house-c/kit/still/corner_timber-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, 1.2882013], [0.0, 1.0, 0.0, 12.910999], [-0.28272387, 0.0, 0.95918405, 23.49493]],
@@ -11704,7 +11872,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-6",
+        name: "house-c/house-c/kit/still/corner_timber-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.9845448], [0.0, 1.0, 0.0, 12.910999], [0.95918405, 0.0, 0.28272387, 29.250034]],
@@ -11746,7 +11914,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-7",
+        name: "house-c/house-c/kit/still/corner_timber-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, -2.7705593], [0.0, 1.0, 0.0, 12.910999], [0.28272387, 0.0, -0.95918405, 30.946377]],
@@ -11788,7 +11956,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/corner_timber-8",
+        name: "house-c/house-c/kit/still/corner_timber-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.4669027], [0.0, 1.0, 0.0, 12.910999], [-0.95918405, 0.0, -0.28272387, 25.191273]],
@@ -11830,7 +11998,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_a-1",
+        name: "house-c/house-c/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11872,7 +12040,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_edge-1",
+        name: "house-c/house-c/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.7122871], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 24.933706]],
@@ -11914,7 +12082,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_verge_b-1",
+        name: "house-c/house-c/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 1.2882013], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 23.49493]],
@@ -11956,7 +12124,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_b-1",
+        name: "house-c/house-c/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -11998,7 +12166,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_edge-2",
+        name: "house-c/house-c/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.5604587], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 27.811258]],
@@ -12040,7 +12208,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_verge_a-1",
+        name: "house-c/house-c/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 2.9845448], [0.0, 1.0, 0.0, 15.911], [0.95918405, 0.0, 0.28272387, 29.250034]],
@@ -12082,7 +12250,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_a-2",
+        name: "house-c/house-c/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -12124,7 +12292,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_edge-3",
+        name: "house-c/house-c/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -3.1946454], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 29.5076]],
@@ -12166,7 +12334,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_verge_b-2",
+        name: "house-c/house-c/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -2.7705593], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 30.946377]],
@@ -12208,7 +12376,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_b-2",
+        name: "house-c/house-c/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -12250,7 +12418,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_edge-4",
+        name: "house-c/house-c/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.042817], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 26.630049]],
@@ -12292,7 +12460,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_verge_a-2",
+        name: "house-c/house-c/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.28272387, 0.0, 0.95918405, -4.4669027], [0.0, 1.0, 0.0, 15.911], [-0.95918405, 0.0, -0.28272387, 25.191273]],
@@ -12334,7 +12502,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/gable-1",
+        name: "house-c/house-c/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -1.5893507], [0.0, 1.0, 0.0, 15.911], [-0.28272387, 0.0, 0.95918405, 24.343102]],
@@ -12376,7 +12544,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/gable-2",
+        name: "house-c/house-c/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.95918405, 0.0, -0.28272387, 0.10699254], [0.0, 1.0, 0.0, 15.911], [0.28272387, 0.0, -0.95918405, 30.098206]],
@@ -12418,7 +12586,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_ridge-1",
+        name: "house-c/house-c/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -1.1652648], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 25.781878]],
@@ -12460,7 +12628,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/roof_ridge-2",
+        name: "house-c/house-c/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -0.31709328], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 28.65943]],
@@ -12502,7 +12670,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/ridge_end_b-1",
+        name: "house-c/house-c/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, -1.5893507], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 24.343102]],
@@ -12544,7 +12712,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/ridge_end_a-1",
+        name: "house-c/house-c/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.28272387, 0.0, -0.95918405, 0.10699254], [0.0, 1.0, 0.0, 19.411], [0.95918405, 0.0, 0.28272387, 30.098206]],
@@ -12586,7 +12754,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-c/house-c/kit/chimney-1",
+        name: "house-c/house-c/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.95918405, 0.0, 0.28272387, -0.2605485], [0.0, 1.0, 0.0, 19.411], [-0.28272387, 0.0, 0.95918405, 28.851267]],
@@ -12796,7 +12964,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-1",
+        name: "house-d/house-d/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.5]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-d/house-d/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -12838,7 +13048,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_window-1",
+        name: "house-d/house-d/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -12880,7 +13090,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-2",
+        name: "house-d/house-d/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -12922,7 +13132,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_door-1",
+        name: "house-d/house-d/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -12964,7 +13174,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-3",
+        name: "house-d/house-d/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -13006,7 +13216,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_window-2",
+        name: "house-d/house-d/kit/still/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -13048,7 +13258,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-4",
+        name: "house-d/house-d/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -8.469065], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 6.916218]],
@@ -13090,7 +13300,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_a-1",
+        name: "house-d/house-d/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -8.469065], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 6.916218]],
@@ -13132,7 +13342,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-5",
+        name: "house-d/house-d/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -11.464982], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.071535]],
@@ -13174,7 +13384,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_window-3",
+        name: "house-d/house-d/kit/still/wall_stone_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -11.464982], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.071535]],
@@ -13216,7 +13426,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-6",
+        name: "house-d/house-d/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -13258,7 +13468,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_a-2",
+        name: "house-d/house-d/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -13300,7 +13510,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-7",
+        name: "house-d/house-d/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -13342,7 +13552,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_b-1",
+        name: "house-d/house-d/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -13384,7 +13594,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-8",
+        name: "house-d/house-d/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -13426,7 +13636,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_a-3",
+        name: "house-d/house-d/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -13468,7 +13678,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-9",
+        name: "house-d/house-d/kit/still/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -11.930935], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -1.9162178]],
@@ -13510,7 +13720,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_b-2",
+        name: "house-d/house-d/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -11.930935], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -1.9162178]],
@@ -13552,7 +13762,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation-10",
+        name: "house-d/house-d/kit/still/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -8.935018], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.071535]],
@@ -13594,7 +13804,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/wall_stone_a-4",
+        name: "house-d/house-d/kit/still/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -8.935018], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.071535]],
@@ -13636,7 +13846,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation_corner-1",
+        name: "house-d/house-d/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -13678,7 +13888,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/corner_stone-1",
+        name: "house-d/house-d/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 3.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -13720,7 +13930,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation_corner-2",
+        name: "house-d/house-d/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -12.962941], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.1491942]],
@@ -13762,7 +13972,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/corner_stone-2",
+        name: "house-d/house-d/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -12.962941], [0.0, 1.0, 0.0, 3.807], [0.05177256, 0.0, -0.9986392, 7.1491942]],
@@ -13804,7 +14014,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation_corner-3",
+        name: "house-d/house-d/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -13846,7 +14056,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/corner_stone-3",
+        name: "house-d/house-d/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 3.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -13888,7 +14098,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/foundation_corner-4",
+        name: "house-d/house-d/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -7.4370584], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.1491942]],
@@ -13930,7 +14140,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/corner_stone-4",
+        name: "house-d/house-d/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -7.4370584], [0.0, 1.0, 0.0, 3.807], [-0.05177256, 0.0, 0.9986392, -2.1491942]],
@@ -13972,7 +14182,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_a-1",
+        name: "house-d/house-d/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -14014,7 +14224,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-1",
+        name: "house-d/house-d/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.3594], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -0.6512356]],
@@ -14056,7 +14266,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_verge_b-1",
+        name: "house-d/house-d/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.4370584], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, -2.1491942]],
@@ -14098,7 +14308,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_b-1",
+        name: "house-d/house-d/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -14140,7 +14350,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-2",
+        name: "house-d/house-d/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.204082], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 2.3446822]],
@@ -14182,7 +14392,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_a-2",
+        name: "house-d/house-d/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -14224,7 +14434,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-3",
+        name: "house-d/house-d/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -7.048764], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 5.3406]],
@@ -14266,7 +14476,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_verge_a-1",
+        name: "house-d/house-d/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -6.9711056], [0.0, 1.0, 0.0, 6.807], [0.9986392, 0.0, 0.05177256, 6.8385587]],
@@ -14308,7 +14518,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_b-2",
+        name: "house-d/house-d/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -14350,7 +14560,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-4",
+        name: "house-d/house-d/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.0406], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 5.6512356]],
@@ -14392,7 +14602,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_verge_b-2",
+        name: "house-d/house-d/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -12.962941], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 7.1491942]],
@@ -14434,7 +14644,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_a-3",
+        name: "house-d/house-d/kit/still/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -14476,7 +14686,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-5",
+        name: "house-d/house-d/kit/still/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.195917], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, 2.6553178]],
@@ -14518,7 +14728,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_b-3",
+        name: "house-d/house-d/kit/still/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -14560,7 +14770,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_edge-6",
+        name: "house-d/house-d/kit/still/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.351235], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -0.3406]],
@@ -14602,7 +14812,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_verge_a-2",
+        name: "house-d/house-d/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05177256, 0.0, 0.9986392, -13.428894], [0.0, 1.0, 0.0, 6.807], [-0.9986392, 0.0, -0.05177256, -1.8385587]],
@@ -14644,7 +14854,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/gable-1",
+        name: "house-d/house-d/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.9986392, 0.0, -0.05177256, -9.967023], [0.0, 1.0, 0.0, 6.807], [0.05177256, 0.0, -0.9986392, 6.9938765]],
@@ -14686,7 +14896,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/gable-2",
+        name: "house-d/house-d/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.9986392, 0.0, 0.05177256, -10.432977], [0.0, 1.0, 0.0, 6.807], [-0.05177256, 0.0, 0.9986392, -1.9938765]],
@@ -14728,7 +14938,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_ridge-1",
+        name: "house-d/house-d/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.355317], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, -0.4959178]],
@@ -14770,7 +14980,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_ridge-2",
+        name: "house-d/house-d/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.2], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 2.5]],
@@ -14812,7 +15022,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/roof_ridge-3",
+        name: "house-d/house-d/kit/still/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.0446825], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 5.495918]],
@@ -14854,7 +15064,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/ridge_end_b-1",
+        name: "house-d/house-d/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.432977], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, -1.9938765]],
@@ -14896,7 +15106,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/ridge_end_a-1",
+        name: "house-d/house-d/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -9.967023], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 6.9938765]],
@@ -14938,7 +15148,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-d/house-d/kit/chimney-1",
+        name: "house-d/house-d/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.05177256, 0.0, -0.9986392, -10.049859], [0.0, 1.0, 0.0, 10.307], [0.9986392, 0.0, 0.05177256, 5.396054]],
@@ -15148,7 +15358,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-1",
+        name: "house-e/house-e/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-0.60828084, 0.0, -0.79481906, -10.555], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 17.016]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-e/house-e/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.065893], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 18.561035]],
@@ -15190,7 +15442,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_door-1",
+        name: "house-e/house-e/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.065893], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 18.561035]],
@@ -15232,7 +15484,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-2",
+        name: "house-e/house-e/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.8907356], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 20.945494]],
@@ -15274,7 +15526,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_window-1",
+        name: "house-e/house-e/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.8907356], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 20.945494]],
@@ -15316,7 +15568,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-3",
+        name: "house-e/house-e/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.995386], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 21.2253]],
@@ -15358,7 +15610,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_b-1",
+        name: "house-e/house-e/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.995386], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 21.2253]],
@@ -15400,7 +15652,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-4",
+        name: "house-e/house-e/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.379843], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 19.400457]],
@@ -15442,7 +15694,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_a-1",
+        name: "house-e/house-e/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.379843], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 19.400457]],
@@ -15484,7 +15736,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-5",
+        name: "house-e/house-e/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.764299], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 17.575615]],
@@ -15526,7 +15778,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_b-2",
+        name: "house-e/house-e/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.764299], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 17.575615]],
@@ -15568,7 +15820,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-6",
+        name: "house-e/house-e/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -15.044107], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 15.470965]],
@@ -15610,7 +15862,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_a-2",
+        name: "house-e/house-e/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -15.044107], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 15.470965]],
@@ -15652,7 +15904,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-7",
+        name: "house-e/house-e/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.219265], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 13.086509]],
@@ -15694,7 +15946,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_b-3",
+        name: "house-e/house-e/kit/still/wall_stone_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.219265], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 13.086509]],
@@ -15736,7 +15988,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-8",
+        name: "house-e/house-e/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.1146145], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 12.806702]],
@@ -15778,7 +16030,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_a-3",
+        name: "house-e/house-e/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.1146145], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 12.806702]],
@@ -15820,7 +16072,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-9",
+        name: "house-e/house-e/kit/still/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.730158], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 14.631544]],
@@ -15862,7 +16114,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_b-4",
+        name: "house-e/house-e/kit/still/wall_stone_b-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.730158], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 14.631544]],
@@ -15904,7 +16156,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation-10",
+        name: "house-e/house-e/kit/still/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.3457007], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 16.456387]],
@@ -15946,7 +16198,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_stone_window-2",
+        name: "house-e/house-e/kit/still/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.3457007], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 16.456387]],
@@ -15988,7 +16240,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation_corner-1",
+        name: "house-e/house-e/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.803157], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 22.137722]],
@@ -16030,7 +16282,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_stone-1",
+        name: "house-e/house-e/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.803157], [0.0, 1.0, 0.0, 5.785], [0.79481906, 0.0, -0.60828084, 22.137722]],
@@ -16072,7 +16324,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation_corner-2",
+        name: "house-e/house-e/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.956529], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 16.663195]],
@@ -16114,7 +16366,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_stone-2",
+        name: "house-e/house-e/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.956529], [0.0, 1.0, 0.0, 5.785], [-0.60828084, 0.0, -0.79481906, 16.663195]],
@@ -16156,7 +16408,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation_corner-3",
+        name: "house-e/house-e/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.306844], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 11.8942795]],
@@ -16198,7 +16450,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_stone-3",
+        name: "house-e/house-e/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.306844], [0.0, 1.0, 0.0, 5.785], [-0.79481906, 0.0, 0.60828084, 11.8942795]],
@@ -16240,7 +16492,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/foundation_corner-4",
+        name: "house-e/house-e/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -5.153472], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 17.368807]],
@@ -16282,7 +16534,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_stone-4",
+        name: "house-e/house-e/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -5.153472], [0.0, 1.0, 0.0, 5.785], [0.60828084, 0.0, 0.79481906, 17.368807]],
@@ -16324,7 +16576,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/beams-1",
+        name: "house-e/house-e/kit/still/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -5.747966], [0.0, 1.0, 0.0, 8.785], [0.79481906, 0.0, -0.60828084, 18.804348]],
@@ -16366,7 +16618,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_window-1",
+        name: "house-e/house-e/kit/still/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -5.747966], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 18.804348]],
@@ -16408,7 +16660,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/beams-2",
+        name: "house-e/house-e/kit/still/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.5728083], [0.0, 1.0, 0.0, 8.785], [0.79481906, 0.0, -0.60828084, 21.188805]],
@@ -16450,7 +16702,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_b-1",
+        name: "house-e/house-e/kit/still/wall_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -7.5728083], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 21.188805]],
@@ -16492,7 +16744,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-1",
+        name: "house-e/house-e/kit/still/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -16534,7 +16786,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_c-1",
+        name: "house-e/house-e/kit/still/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -16576,7 +16828,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-2",
+        name: "house-e/house-e/kit/still/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -16618,7 +16870,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_a-1",
+        name: "house-e/house-e/kit/still/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -16660,7 +16912,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-3",
+        name: "house-e/house-e/kit/still/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 8.785], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -16702,7 +16954,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_c-2",
+        name: "house-e/house-e/kit/still/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -16744,7 +16996,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-4",
+        name: "house-e/house-e/kit/still/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -14.726179], [0.0, 1.0, 0.0, 8.785], [-0.79481906, 0.0, 0.60828084, 15.714278]],
@@ -16786,7 +17038,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_a-2",
+        name: "house-e/house-e/kit/still/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -14.726179], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 15.714278]],
@@ -16828,7 +17080,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-5",
+        name: "house-e/house-e/kit/still/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.901337], [0.0, 1.0, 0.0, 8.785], [-0.79481906, 0.0, 0.60828084, 13.329821]],
@@ -16870,7 +17122,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_c-3",
+        name: "house-e/house-e/kit/still/wall_c-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -12.901337], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 13.329821]],
@@ -16912,7 +17164,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-6",
+        name: "house-e/house-e/kit/still/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -16954,7 +17206,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_a-3",
+        name: "house-e/house-e/kit/still/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -16996,7 +17248,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-7",
+        name: "house-e/house-e/kit/still/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17038,7 +17290,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_window-2",
+        name: "house-e/house-e/kit/still/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17080,7 +17332,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/band-8",
+        name: "house-e/house-e/kit/still/band-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 8.785], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17122,7 +17374,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/wall_b-2",
+        name: "house-e/house-e/kit/still/wall_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17164,7 +17416,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_timber-1",
+        name: "house-e/house-e/kit/still/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -8.4852295], [0.0, 1.0, 0.0, 9.085], [0.79481906, 0.0, -0.60828084, 22.381035]],
@@ -17206,7 +17458,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_timber-2",
+        name: "house-e/house-e/kit/still/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.638601], [0.0, 1.0, 0.0, 9.085], [-0.60828084, 0.0, -0.79481906, 16.906506]],
@@ -17248,7 +17500,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_timber-3",
+        name: "house-e/house-e/kit/still/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -11.988916], [0.0, 1.0, 0.0, 9.085], [-0.79481906, 0.0, 0.60828084, 12.137592]],
@@ -17290,7 +17542,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/corner_timber-4",
+        name: "house-e/house-e/kit/still/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -4.8355446], [0.0, 1.0, 0.0, 9.085], [0.60828084, 0.0, 0.79481906, 17.61212]],
@@ -17332,7 +17584,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_a-1",
+        name: "house-e/house-e/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -17374,7 +17626,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-1",
+        name: "house-e/house-e/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -9.677458], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 21.468613]],
@@ -17416,7 +17668,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_verge_b-1",
+        name: "house-e/house-e/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -8.4852295], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 22.381035]],
@@ -17458,7 +17710,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_b-1",
+        name: "house-e/house-e/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -17500,7 +17752,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-2",
+        name: "house-e/house-e/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.061915], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 19.64377]],
@@ -17542,7 +17794,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_a-2",
+        name: "house-e/house-e/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -17584,7 +17836,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-3",
+        name: "house-e/house-e/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -14.446372], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 17.818928]],
@@ -17626,7 +17878,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_verge_a-1",
+        name: "house-e/house-e/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -15.638601], [0.0, 1.0, 0.0, 12.085], [-0.60828084, 0.0, -0.79481906, 16.906506]],
@@ -17668,7 +17920,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_b-2",
+        name: "house-e/house-e/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17710,7 +17962,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-4",
+        name: "house-e/house-e/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -10.796687], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 13.050014]],
@@ -17752,7 +18004,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_verge_b-2",
+        name: "house-e/house-e/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -11.988916], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 12.137592]],
@@ -17794,7 +18046,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_a-3",
+        name: "house-e/house-e/kit/still/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17836,7 +18088,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-5",
+        name: "house-e/house-e/kit/still/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -8.4122305], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 14.874856]],
@@ -17878,7 +18130,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_b-3",
+        name: "house-e/house-e/kit/still/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17920,7 +18172,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_edge-6",
+        name: "house-e/house-e/kit/still/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -6.027773], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 16.6997]],
@@ -17962,7 +18214,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_verge_a-2",
+        name: "house-e/house-e/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.79481906, 0.0, -0.60828084, -4.8355446], [0.0, 1.0, 0.0, 12.085], [0.60828084, 0.0, 0.79481906, 17.61212]],
@@ -18004,7 +18256,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/gable-1",
+        name: "house-e/house-e/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -6.660387], [0.0, 1.0, 0.0, 12.085], [0.79481906, 0.0, -0.60828084, 19.996576]],
@@ -18046,7 +18298,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/gable-2",
+        name: "house-e/house-e/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.60828084, 0.0, 0.79481906, -13.813759], [0.0, 1.0, 0.0, 12.085], [-0.79481906, 0.0, 0.60828084, 14.522049]],
@@ -18088,7 +18340,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_ridge-1",
+        name: "house-e/house-e/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -7.8526154], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 19.084156]],
@@ -18130,7 +18382,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_ridge-2",
+        name: "house-e/house-e/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -10.237073], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 17.259314]],
@@ -18172,7 +18424,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/roof_ridge-3",
+        name: "house-e/house-e/kit/still/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -12.62153], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 15.434471]],
@@ -18214,7 +18466,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/ridge_end_b-1",
+        name: "house-e/house-e/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -6.660387], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 19.996576]],
@@ -18256,7 +18508,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/ridge_end_a-1",
+        name: "house-e/house-e/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.79481906, 0.0, 0.60828084, -13.813759], [0.0, 1.0, 0.0, 15.585], [-0.60828084, 0.0, -0.79481906, 14.522049]],
@@ -18298,7 +18550,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-e/house-e/kit/chimney-1",
+        name: "house-e/house-e/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.60828084, 0.0, -0.79481906, -11.985675], [0.0, 1.0, 0.0, 15.585], [0.79481906, 0.0, -0.60828084, 15.921095]],
@@ -18508,7 +18760,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-1",
+        name: "house-f/house-f/kit/still",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.7438934, 0.0, 0.66976, -10.024], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 35.174]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "house-f/house-f/kit/still/foundation-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.26496], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 34.9516]],
@@ -18550,7 +18844,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_a-1",
+        name: "house-f/house-f/kit/still/wall_stone_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.26496], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 34.9516]],
@@ -18592,7 +18886,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-2",
+        name: "house-f/house-f/kit/still/foundation-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.03328], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 32.942318]],
@@ -18634,7 +18928,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_door-1",
+        name: "house-f/house-f/kit/still/wall_door-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.03328], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 32.942318]],
@@ -18676,7 +18970,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-3",
+        name: "house-f/house-f/kit/still/foundation-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -9.8015995], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 30.93304]],
@@ -18718,7 +19012,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_window-1",
+        name: "house-f/house-f/kit/still/wall_stone_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -9.8015995], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 30.93304]],
@@ -18760,7 +19054,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-4",
+        name: "house-f/house-f/kit/still/foundation-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.68112], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 31.044239]],
@@ -18802,7 +19096,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_b-1",
+        name: "house-f/house-f/kit/still/wall_stone_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.68112], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 31.044239]],
@@ -18844,7 +19138,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-5",
+        name: "house-f/house-f/kit/still/foundation-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.6718397], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 33.27592]],
@@ -18886,7 +19180,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_a-2",
+        name: "house-f/house-f/kit/still/wall_stone_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.6718397], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 33.27592]],
@@ -18928,7 +19222,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-6",
+        name: "house-f/house-f/kit/still/foundation-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -5.78304], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 35.3964]],
@@ -18970,7 +19264,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_a-3",
+        name: "house-f/house-f/kit/still/wall_stone_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -5.78304], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 35.3964]],
@@ -19012,7 +19306,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-7",
+        name: "house-f/house-f/kit/still/foundation-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.01472], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 37.40568]],
@@ -19054,7 +19348,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_b-2",
+        name: "house-f/house-f/kit/still/wall_stone_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.01472], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 37.40568]],
@@ -19096,7 +19390,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-8",
+        name: "house-f/house-f/kit/still/foundation-8",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.246401], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 39.41496]],
@@ -19138,7 +19432,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_a-4",
+        name: "house-f/house-f/kit/still/wall_stone_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.246401], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 39.41496]],
@@ -19180,7 +19474,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-9",
+        name: "house-f/house-f/kit/still/foundation-9",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.36688], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 39.30376]],
@@ -19222,7 +19516,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_a-5",
+        name: "house-f/house-f/kit/still/wall_stone_a-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.36688], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 39.30376]],
@@ -19264,7 +19558,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation-10",
+        name: "house-f/house-f/kit/still/foundation-10",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.376161], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 37.07208]],
@@ -19306,7 +19600,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_stone_window-2",
+        name: "house-f/house-f/kit/still/wall_stone_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.376161], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 37.07208]],
@@ -19348,7 +19642,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation_corner-1",
+        name: "house-f/house-f/kit/still/foundation_corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.68576], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 29.9284]],
@@ -19390,7 +19684,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_stone-1",
+        name: "house-f/house-f/kit/still/corner_stone-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.68576], [0.0, 1.0, 0.0, 7.774], [-0.66976, 0.0, 0.7438934, 29.9284]],
@@ -19432,7 +19726,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation_corner-2",
+        name: "house-f/house-f/kit/still/foundation_corner-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.6672], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 34.39176]],
@@ -19474,7 +19768,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_stone-2",
+        name: "house-f/house-f/kit/still/corner_stone-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.6672], [0.0, 1.0, 0.0, 7.774], [0.7438934, 0.0, 0.66976, 34.39176]],
@@ -19516,7 +19810,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation_corner-3",
+        name: "house-f/house-f/kit/still/foundation_corner-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.362241], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 40.4196]],
@@ -19558,7 +19852,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_stone-3",
+        name: "house-f/house-f/kit/still/corner_stone-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.362241], [0.0, 1.0, 0.0, 7.774], [0.66976, 0.0, -0.7438934, 40.4196]],
@@ -19600,7 +19894,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/foundation_corner-4",
+        name: "house-f/house-f/kit/still/foundation_corner-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.3808], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 35.956238]],
@@ -19642,7 +19936,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_stone-4",
+        name: "house-f/house-f/kit/still/corner_stone-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.3808], [0.0, 1.0, 0.0, 7.774], [-0.7438934, 0.0, -0.66976, 35.956238]],
@@ -19684,7 +19978,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/beams-1",
+        name: "house-f/house-f/kit/still/beams-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -19726,7 +20020,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_window-1",
+        name: "house-f/house-f/kit/still/wall_window-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -19768,7 +20062,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/beams-2",
+        name: "house-f/house-f/kit/still/beams-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -19810,7 +20104,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_c-1",
+        name: "house-f/house-f/kit/still/wall_c-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -19852,7 +20146,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/beams-3",
+        name: "house-f/house-f/kit/still/beams-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 10.774], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -19894,7 +20188,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_window-2",
+        name: "house-f/house-f/kit/still/wall_window-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -19936,7 +20230,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-1",
+        name: "house-f/house-f/kit/still/band-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.9490237], [0.0, 1.0, 0.0, 10.774], [0.7438934, 0.0, 0.66976, 30.746683]],
@@ -19978,7 +20272,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_a-1",
+        name: "house-f/house-f/kit/still/wall_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -7.9490237], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 30.746683]],
@@ -20020,7 +20314,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-2",
+        name: "house-f/house-f/kit/still/band-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.939744], [0.0, 1.0, 0.0, 10.774], [0.7438934, 0.0, 0.66976, 32.978363]],
@@ -20062,7 +20356,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_window-3",
+        name: "house-f/house-f/kit/still/wall_window-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -5.939744], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 32.978363]],
@@ -20104,7 +20398,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-3",
+        name: "house-f/house-f/kit/still/band-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -20146,7 +20440,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_a-2",
+        name: "house-f/house-f/kit/still/wall_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -20188,7 +20482,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-4",
+        name: "house-f/house-f/kit/still/band-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -20230,7 +20524,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_c-2",
+        name: "house-f/house-f/kit/still/wall_c-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -20272,7 +20566,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-5",
+        name: "house-f/house-f/kit/still/band-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 10.774], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -20314,7 +20608,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_a-3",
+        name: "house-f/house-f/kit/still/wall_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -20356,7 +20650,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-6",
+        name: "house-f/house-f/kit/still/band-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.634785], [0.0, 1.0, 0.0, 10.774], [-0.7438934, 0.0, -0.66976, 39.006203]],
@@ -20398,7 +20692,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_window-4",
+        name: "house-f/house-f/kit/still/wall_window-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -12.634785], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 39.006203]],
@@ -20440,7 +20734,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/band-7",
+        name: "house-f/house-f/kit/still/band-7",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.644064], [0.0, 1.0, 0.0, 10.774], [-0.7438934, 0.0, -0.66976, 36.77452]],
@@ -20482,7 +20776,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/wall_a-4",
+        name: "house-f/house-f/kit/still/wall_a-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -14.644064], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 36.77452]],
@@ -20524,7 +20818,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_timber-1",
+        name: "house-f/house-f/kit/still/corner_timber-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.953664], [0.0, 1.0, 0.0, 11.074], [-0.66976, 0.0, 0.7438934, 29.630842]],
@@ -20566,7 +20860,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_timber-2",
+        name: "house-f/house-f/kit/still/corner_timber-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -4.935104], [0.0, 1.0, 0.0, 11.074], [0.7438934, 0.0, 0.66976, 34.094204]],
@@ -20608,7 +20902,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_timber-3",
+        name: "house-f/house-f/kit/still/corner_timber-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.630144], [0.0, 1.0, 0.0, 11.074], [0.66976, 0.0, -0.7438934, 40.122044]],
@@ -20650,7 +20944,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/corner_timber-4",
+        name: "house-f/house-f/kit/still/corner_timber-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -15.648705], [0.0, 1.0, 0.0, 11.074], [-0.7438934, 0.0, -0.66976, 35.658684]],
@@ -20692,7 +20986,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_a-1",
+        name: "house-f/house-f/kit/still/roof_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -20734,7 +21028,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-1",
+        name: "house-f/house-f/kit/still/roof_edge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -14.532865], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 34.65404]],
@@ -20776,7 +21070,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_verge_b-1",
+        name: "house-f/house-f/kit/still/roof_verge_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -15.648705], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 35.658684]],
@@ -20818,7 +21112,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_b-1",
+        name: "house-f/house-f/kit/still/roof_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -20860,7 +21154,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-2",
+        name: "house-f/house-f/kit/still/roof_edge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.301184], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 32.644764]],
@@ -20902,7 +21196,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_a-2",
+        name: "house-f/house-f/kit/still/roof_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -20944,7 +21238,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-3",
+        name: "house-f/house-f/kit/still/roof_edge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.069504], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 30.635483]],
@@ -20986,7 +21280,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_verge_a-1",
+        name: "house-f/house-f/kit/still/roof_verge_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.953664], [0.0, 1.0, 0.0, 14.074], [-0.66976, 0.0, 0.7438934, 29.630842]],
@@ -21028,7 +21322,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_b-2",
+        name: "house-f/house-f/kit/still/roof_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -21070,7 +21364,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-4",
+        name: "house-f/house-f/kit/still/roof_edge-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -6.0509443], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 35.098843]],
@@ -21112,7 +21406,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_verge_b-2",
+        name: "house-f/house-f/kit/still/roof_verge_b-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -4.935104], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 34.094204]],
@@ -21154,7 +21448,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_a-3",
+        name: "house-f/house-f/kit/still/roof_a-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -21196,7 +21490,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-5",
+        name: "house-f/house-f/kit/still/roof_edge-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -8.282624], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 37.108124]],
@@ -21238,7 +21532,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_b-3",
+        name: "house-f/house-f/kit/still/roof_b-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -21280,7 +21574,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_edge-6",
+        name: "house-f/house-f/kit/still/roof_edge-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -10.514304], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 39.1174]],
@@ -21322,7 +21616,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_verge_a-2",
+        name: "house-f/house-f/kit/still/roof_verge_a-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.7438934, 0.0, -0.66976, -11.630144], [0.0, 1.0, 0.0, 14.074], [0.66976, 0.0, -0.7438934, 40.122044]],
@@ -21364,7 +21658,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/gable-1",
+        name: "house-f/house-f/kit/still/gable-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.66976, 0.0, -0.7438934, -6.9443836], [0.0, 1.0, 0.0, 14.074], [0.7438934, 0.0, 0.66976, 31.862522]],
@@ -21406,7 +21700,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/gable-2",
+        name: "house-f/house-f/kit/still/gable-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.66976, 0.0, 0.7438934, -13.639424], [0.0, 1.0, 0.0, 14.074], [-0.7438934, 0.0, -0.66976, 37.89036]],
@@ -21448,7 +21742,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_ridge-1",
+        name: "house-f/house-f/kit/still/roof_ridge-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -12.523584], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 36.885723]],
@@ -21490,7 +21784,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_ridge-2",
+        name: "house-f/house-f/kit/still/roof_ridge-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -10.291904], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 34.876442]],
@@ -21532,7 +21826,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/roof_ridge-3",
+        name: "house-f/house-f/kit/still/roof_ridge-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.060225], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 32.86716]],
@@ -21574,7 +21868,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/ridge_end_b-1",
+        name: "house-f/house-f/kit/still/ridge_end_b-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -13.639424], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 37.89036]],
@@ -21616,7 +21910,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/ridge_end_a-1",
+        name: "house-f/house-f/kit/still/ridge_end_a-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -6.9443836], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 31.862522]],
@@ -21658,7 +21952,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "house-f/house-f/kit/chimney-1",
+        name: "house-f/house-f/kit/still/chimney-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.7438934, 0.0, 0.66976, -8.2090025], [0.0, 1.0, 0.0, 17.574001], [-0.66976, 0.0, 0.7438934, 33.001114]],
@@ -25474,7 +25768,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining",
+        name: "retaining/still",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -25516,7 +25810,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/end-1",
+        name: "retaining/still/retaining",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "retaining/still/retaining/end-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, -0.7], [1.0, 0.0, 0.0, -12.0]],
@@ -25558,7 +25894,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1",
+        name: "retaining/still/retaining/wall-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -25600,7 +25936,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-0",
+        name: "retaining/still/retaining/wall-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25642,7 +25978,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-0/retaining_b",
+        name: "retaining/still/retaining/wall-1/segment-0/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25684,7 +26020,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-0/retaining_b/piece",
+        name: "retaining/still/retaining/wall-1/segment-0/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25726,7 +26062,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-0",
+        name: "retaining/still/retaining/wall-1/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25768,7 +26104,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-0/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25810,7 +26146,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-0/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933377, 0.0, 0.0, -11.25505]],
@@ -25852,7 +26188,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-1",
+        name: "retaining/still/retaining/wall-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -25894,7 +26230,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-1/retaining_a",
+        name: "retaining/still/retaining/wall-1/segment-1/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -25936,7 +26272,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-1/retaining_a/piece",
+        name: "retaining/still/retaining/wall-1/segment-1/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -25978,7 +26314,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-1",
+        name: "retaining/still/retaining/wall-1/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26020,7 +26356,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-1/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26062,7 +26398,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-1/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.99333835, 0.0, 0.0, -9.765043]],
@@ -26104,7 +26440,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-2",
+        name: "retaining/still/retaining/wall-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26146,7 +26482,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-2/retaining_b",
+        name: "retaining/still/retaining/wall-1/segment-2/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26188,7 +26524,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-2/retaining_b/piece",
+        name: "retaining/still/retaining/wall-1/segment-2/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26230,7 +26566,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-2",
+        name: "retaining/still/retaining/wall-1/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26272,7 +26608,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-2/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26314,7 +26650,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-2/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933373, 0.0, 0.0, -8.275037]],
@@ -26356,7 +26692,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-3",
+        name: "retaining/still/retaining/wall-1/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26398,7 +26734,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-3/retaining_a",
+        name: "retaining/still/retaining/wall-1/segment-3/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26440,7 +26776,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-3/retaining_a/piece",
+        name: "retaining/still/retaining/wall-1/segment-3/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26482,7 +26818,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-3",
+        name: "retaining/still/retaining/wall-1/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26524,7 +26860,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-3/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26566,7 +26902,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-3/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933379, 0.0, 0.0, -6.7850304]],
@@ -26608,7 +26944,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-4",
+        name: "retaining/still/retaining/wall-1/segment-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26650,7 +26986,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-4/retaining_b",
+        name: "retaining/still/retaining/wall-1/segment-4/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26692,7 +27028,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-4/retaining_b/piece",
+        name: "retaining/still/retaining/wall-1/segment-4/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26734,7 +27070,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-4",
+        name: "retaining/still/retaining/wall-1/cap-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26776,7 +27112,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-4/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-4/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26818,7 +27154,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-4/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-4/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933379, 0.0, 0.0, -5.2950234]],
@@ -26860,7 +27196,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-5",
+        name: "retaining/still/retaining/wall-1/segment-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -26902,7 +27238,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-5/retaining_a",
+        name: "retaining/still/retaining/wall-1/segment-5/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -26944,7 +27280,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-5/retaining_a/piece",
+        name: "retaining/still/retaining/wall-1/segment-5/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -26986,7 +27322,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-5",
+        name: "retaining/still/retaining/wall-1/cap-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27028,7 +27364,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-5/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-5/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27070,7 +27406,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-5/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-5/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933373, 0.0, 0.0, -3.8050168]],
@@ -27112,7 +27448,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-6",
+        name: "retaining/still/retaining/wall-1/segment-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27154,7 +27490,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-6/retaining_b",
+        name: "retaining/still/retaining/wall-1/segment-6/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27196,7 +27532,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/segment-6/retaining_b/piece",
+        name: "retaining/still/retaining/wall-1/segment-6/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27238,7 +27574,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-6",
+        name: "retaining/still/retaining/wall-1/cap-6",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27280,7 +27616,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-6/retaining_cap",
+        name: "retaining/still/retaining/wall-1/cap-6/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, -0.7000031], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27322,7 +27658,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-1/cap-6/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-1/cap-6/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 1.8999968], [0.9933377, 0.0, 0.0, -2.3150105]],
@@ -27364,7 +27700,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/end-2",
+        name: "retaining/still/retaining/end-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, 0.3], [1.0, 0.0, 0.0, -1.5]],
@@ -27406,7 +27742,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2",
+        name: "retaining/still/retaining/wall-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -27448,7 +27784,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-0",
+        name: "retaining/still/retaining/wall-2/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27490,7 +27826,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-0/retaining_b",
+        name: "retaining/still/retaining/wall-2/segment-0/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27532,7 +27868,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-0/retaining_b/piece",
+        name: "retaining/still/retaining/wall-2/segment-0/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27574,7 +27910,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-0",
+        name: "retaining/still/retaining/wall-2/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27616,7 +27952,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-0/retaining_cap",
+        name: "retaining/still/retaining/wall-2/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27658,7 +27994,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-0/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-2/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, -0.75500345]],
@@ -27700,7 +28036,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-1",
+        name: "retaining/still/retaining/wall-2/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27742,7 +28078,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-1/retaining_a",
+        name: "retaining/still/retaining/wall-2/segment-1/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27784,7 +28120,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-1/retaining_a/piece",
+        name: "retaining/still/retaining/wall-2/segment-1/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27826,7 +28162,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-1",
+        name: "retaining/still/retaining/wall-2/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27868,7 +28204,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-1/retaining_cap",
+        name: "retaining/still/retaining/wall-2/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27910,7 +28246,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-1/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-2/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, 0.7350031]],
@@ -27952,7 +28288,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-2",
+        name: "retaining/still/retaining/wall-2/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -27994,7 +28330,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-2/retaining_b",
+        name: "retaining/still/retaining/wall-2/segment-2/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28036,7 +28372,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-2/retaining_b/piece",
+        name: "retaining/still/retaining/wall-2/segment-2/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28078,7 +28414,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-2",
+        name: "retaining/still/retaining/wall-2/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28120,7 +28456,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-2/retaining_cap",
+        name: "retaining/still/retaining/wall-2/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28162,7 +28498,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-2/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-2/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.99333775, 0.0, 0.0, 2.2250097]],
@@ -28204,7 +28540,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-3",
+        name: "retaining/still/retaining/wall-2/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28246,7 +28582,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-3/retaining_a",
+        name: "retaining/still/retaining/wall-2/segment-3/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28288,7 +28624,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/segment-3/retaining_a/piece",
+        name: "retaining/still/retaining/wall-2/segment-3/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28330,7 +28666,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-3",
+        name: "retaining/still/retaining/wall-2/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28372,7 +28708,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-3/retaining_cap",
+        name: "retaining/still/retaining/wall-2/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 0.30000132], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28414,7 +28750,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-2/cap-3/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-2/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000017, -3.0000134], [0.0, 1.0, 0.0, 2.9000013], [0.9933377, 0.0, 0.0, 3.7150164]],
@@ -28456,7 +28792,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/end-3",
+        name: "retaining/still/retaining/end-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, -3.0], [0.0, 1.0, 0.0, 1.307], [1.0, 0.0, 0.0, 4.5]],
@@ -28498,7 +28834,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3",
+        name: "retaining/still/retaining/wall-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -28540,7 +28876,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-0",
+        name: "retaining/still/retaining/wall-3/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28582,7 +28918,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-0/retaining_a",
+        name: "retaining/still/retaining/wall-3/segment-0/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28624,7 +28960,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-0/retaining_a/piece",
+        name: "retaining/still/retaining/wall-3/segment-0/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8623047e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99462193, 0.0, -2.8777863e-6, 5.2459865]],
@@ -28666,7 +29002,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-0",
+        name: "retaining/still/retaining/wall-3/cap-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -28708,7 +29044,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-0/retaining_cap",
+        name: "retaining/still/retaining/wall-3/cap-0/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 1.3070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -28750,7 +29086,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-0/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-3/cap-0/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-2.8620439e-6, 0.0, -1.0000017, -3.0000155], [0.0, 1.0, 0.0, 3.9070058], [0.99453133, 0.0, -2.8777863e-6, 5.2459183]],
@@ -28792,7 +29128,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-1",
+        name: "retaining/still/retaining/wall-3/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -28834,7 +29170,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-1/retaining_b",
+        name: "retaining/still/retaining/wall-3/segment-1/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -28876,7 +29212,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-1/retaining_b/piece",
+        name: "retaining/still/retaining/wall-3/segment-1/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033626438, 0.0, -0.999996, -3.0025375], [0.0, 1.0, 0.0, 1.3070058], [0.9970894, 0.0, -0.0033724462, 6.738434]],
@@ -28918,7 +29254,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-1",
+        name: "retaining/still/retaining/wall-3/cap-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 1.3070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -28960,7 +29296,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-1/retaining_cap",
+        name: "retaining/still/retaining/wall-3/cap-1/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 1.3070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -29002,7 +29338,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-1/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-3/cap-1/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.0033606417, 0.0, -0.999996, -3.0025363], [0.0, 1.0, 0.0, 3.9070058], [0.9964957, 0.0, -0.0033724462, 6.7381244]],
@@ -29044,7 +29380,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-2",
+        name: "retaining/still/retaining/wall-3/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29086,7 +29422,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-2/retaining_a",
+        name: "retaining/still/retaining/wall-3/segment-2/retaining_a",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29128,7 +29464,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-2/retaining_a/piece",
+        name: "retaining/still/retaining/wall-3/segment-2/retaining_a/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.02211875, 0.0, -0.99975777, -3.021554], [0.0, 1.0, 0.0, 1.3070058], [1.0013828, 0.0, -0.022082856, 8.229869]],
@@ -29170,7 +29506,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-2",
+        name: "retaining/still/retaining/wall-3/cap-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 1.3070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29212,7 +29548,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-2/retaining_cap",
+        name: "retaining/still/retaining/wall-3/cap-2/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 1.3070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29254,7 +29590,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-2/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-3/cap-2/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.022085283, 0.0, -0.99975777, -3.0215456], [0.0, 1.0, 0.0, 3.9070058], [0.9998677, 0.0, -0.022082856, 8.229487]],
@@ -29296,7 +29632,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-3",
+        name: "retaining/still/retaining/wall-3/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29338,7 +29674,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-3/retaining_b",
+        name: "retaining/still/retaining/wall-3/segment-3/retaining_b",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29380,7 +29716,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/segment-3/retaining_b/piece",
+        name: "retaining/still/retaining/wall-3/segment-3/retaining_b/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05965434, 0.0, -0.9982177, -3.0822732], [0.0, 1.0, 0.0, 1.3070058], [0.9973709, 0.0, -0.05970499, 9.714018]],
@@ -29422,7 +29758,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-3",
+        name: "retaining/still/retaining/wall-3/cap-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 1.3070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29464,7 +29800,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-3/retaining_cap",
+        name: "retaining/still/retaining/wall-3/cap-3/retaining_cap",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 1.3070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29506,7 +29842,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/wall-3/cap-3/retaining_cap/piece",
+        name: "retaining/still/retaining/wall-3/cap-3/retaining_cap/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.05959389, 0.0, -0.9982177, -3.0823185], [0.0, 1.0, 0.0, 3.9070058], [0.99636024, 0.0, -0.05970499, 9.714775]],
@@ -29548,7 +29884,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/end-4",
+        name: "retaining/still/retaining/end-4",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -3.2], [0.0, 1.0, 0.0, 1.307], [0.9947113, 0.0, -0.10217528, 10.104]],
@@ -29590,7 +29926,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/end-5",
+        name: "retaining/still/retaining/end-5",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -3.376], [0.0, 1.0, 0.0, 1.407], [0.9947113, 0.0, -0.10217528, 11.781]],
@@ -29632,7 +29968,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/stair",
+        name: "retaining/still/retaining/stair",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.10217528, 0.0, -0.9947113, -2.923], [0.0, 1.0, 0.0, 2.467], [0.9947113, 0.0, -0.10217528, 10.961]],
@@ -29674,7 +30010,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/garden-1",
+        name: "retaining/still/retaining/garden-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -29716,7 +30052,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/garden-1/segment-0",
+        name: "retaining/still/retaining/garden-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -29758,7 +30094,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/garden-1/segment-0/garden_wall",
+        name: "retaining/still/retaining/garden-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -29800,7 +30136,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "retaining/retaining/garden-1/segment-0/garden_wall/piece",
+        name: "retaining/still/retaining/garden-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[-0.23100106, 0.0, -0.9725076, -3.862517], [0.3140014, 1.0, 0.0, 3.386015], [0.96467084, 0.0, -0.23287767, 13.489059]],
@@ -29884,7 +30220,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden",
+        name: "garden/still",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -29926,7 +30262,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1",
+        name: "garden/still/garden",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -29968,7 +30304,49 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-0",
+        name: "garden/still/garden/wall-1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "garden/still/garden/wall-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30010,7 +30388,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-0/garden_wall",
+        name: "garden/still/garden/wall-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30052,7 +30430,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-0/garden_wall/piece",
+        name: "garden/still/garden/wall-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06933991, 1.0, 0.0, -0.6499935], [0.9934269, 0.0, 0.0, -10.509913]],
@@ -30094,7 +30472,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-1",
+        name: "garden/still/garden/wall-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30136,7 +30514,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-1/garden_wall",
+        name: "garden/still/garden/wall-1/segment-1/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30178,7 +30556,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-1/garden_wall/piece",
+        name: "garden/still/garden/wall-1/segment-1/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000014, 3.1000135], [0.069671586, 1.0, 0.0, -0.44147623], [0.9934037, 0.0, 0.0, -7.529667]],
@@ -30220,7 +30598,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-2",
+        name: "garden/still/garden/wall-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30262,7 +30640,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-2/garden_wall",
+        name: "garden/still/garden/wall-1/segment-2/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30304,7 +30682,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-2/garden_wall/piece",
+        name: "garden/still/garden/wall-1/segment-2/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.06967248, 1.0, 0.0, -0.23246014], [0.99340355, 0.0, 0.0, -4.549456]],
@@ -30346,7 +30724,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-3",
+        name: "garden/still/garden/wall-1/segment-3",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30388,7 +30766,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-3/garden_wall",
+        name: "garden/still/garden/wall-1/segment-3/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30430,7 +30808,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/wall-1/segment-3/garden_wall/piece",
+        name: "garden/still/garden/wall-1/segment-3/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0000015, 3.1000135], [0.073650606, 1.0, 0.0, -0.0174755], [0.9931168, 0.0, 0.0, -1.5696756]],
@@ -30472,7 +30850,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/corner-1",
+        name: "garden/still/garden/corner-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.0, 0.0, -1.0, 3.1], [0.0, 1.0, 0.0, -0.661], [1.0, 0.0, 0.0, -12.1]],
@@ -30514,7 +30892,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1",
+        name: "garden/still/garden/back-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
@@ -30556,7 +30934,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-0",
+        name: "garden/still/garden/back-1/segment-0",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -30598,7 +30976,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-0/garden_wall",
+        name: "garden/still/garden/back-1/segment-0/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -30640,7 +31018,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-0/garden_wall/piece",
+        name: "garden/still/garden/back-1/segment-0/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0001714, 0.0, 0.0, 4.8502717], [0.028336525, 1.0, 0.0, -0.64649826], [0.0, 0.0, 1.0000021, -12.100054]],
@@ -30682,7 +31060,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-1",
+        name: "garden/still/garden/back-1/segment-1",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -30724,7 +31102,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-1/garden_wall",
+        name: "garden/still/garden/back-1/segment-1/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -30766,7 +31144,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-1/garden_wall/piece",
+        name: "garden/still/garden/back-1/segment-1/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[1.0004041, 0.0, 0.0, 7.851135], [0.018357337, 1.0, 0.0, -0.5764575], [0.0, 0.0, 1.000002, -12.100054]],
@@ -30808,7 +31186,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-2",
+        name: "garden/still/garden/back-1/segment-2",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -30850,7 +31228,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-2/garden_wall",
+        name: "garden/still/garden/back-1/segment-2/garden_wall",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -30892,7 +31270,7 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
-        name: "garden/garden/back-1/segment-2/garden_wall/piece",
+        name: "garden/still/garden/back-1/segment-2/garden_wall/piece",
         tags: Tags::List(&[]),
         matrix: Mat34 {
             m: [[0.999438, 0.0, 0.0, 10.850898], [0.047639895, 1.0, 0.0, -0.47746164], [0.0, 0.0, 1.0000019, -12.100054]],
@@ -45844,6 +46222,1224 @@ pub static NODES: &[SceneNode] = &[
         mask: None,
     },
     SceneNode {
+        name: "marks",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/damp-a1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 3.0], [0.2301788, 0.97307533, 0.0, 1.314], [0.97307533, -0.2301788, 0.0, 5.55]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/damp-a2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 3.0], [0.18233076, 0.98314923, 0.0, 0.854], [0.98314923, -0.18233076, 0.0, 3.65]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/damp-a3",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 3.0], [0.24160945, 0.970309, 0.0, 2.02], [0.970309, -0.24160945, 0.0, 8.72]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/damp-a4",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-0.9982182, -0.059256468, 0.0, 4.0], [-0.059256468, 0.9982182, 0.0, 0.832], [0.0, 0.0, -1.0, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/damp-a5",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-0.9999853, -0.005374965, 0.0, 5.7], [-0.005374965, 0.9999853, 0.0, 0.818], [0.0, 0.0, -1.0, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/soot",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0000002, 3.0], [0.0, 1.0000002, 0.0, 4.484], [1.0, 0.0, 0.0, 6.48]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/crack-a",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0000002, 2.55], [0.0, 1.0000002, 0.0, 6.414], [1.0, 0.0, 0.0, 7.75]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leak",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0000002, 2.55], [0.0, 1.0000002, 0.0, 5.814], [1.0, 0.0, 0.0, 4.5]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/wear",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0000002, 2.55], [0.0, 1.0000002, 0.0, 5.484], [1.0, 0.0, 0.0, 8.45]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leak-side",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 7.5], [0.0, 1.0000002, 0.0, 2.514], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leak-side-up",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 4.05], [0.0, 1.0000002, 0.0, 5.814], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/crack-side",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 8.4], [0.0, 1.0000002, 0.0, 6.764], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/wear-side",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[-1.0000001, 0.0, 0.0, 3.6], [0.0, 1.0000002, 0.0, 5.464], [0.0, 0.0, -1.0000001, 3.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, -3.0], [-0.06948999, 0.9975508, 0.0, -0.326], [-0.9975508, -0.06948999, 0.0, -8.6]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, -3.0], [-0.067917004, 0.9976602, 0.0, -0.069], [-0.9976602, -0.067917004, 0.0, -4.9]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-3",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, -3.0], [-0.08615479, 0.9962379, 0.0, 0.266], [-0.9962379, -0.08615479, 0.0, -0.4]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-4",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, 1.0, -3.0], [-0.1719813, 0.98501307, 0.0, 0.712], [-0.98501307, -0.1719813, 0.0, 3.2]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-5",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0078109093, 0.0021210238, 0.9999515, -3.004], [-0.25958544, 0.96565735, -1.7885119e-5, 1.677], [-0.96564096, -0.25957668, 0.008093373, 7.375]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-r1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 2.92], [0.06876386, 0.99760157, 0.0, -0.422], [0.99760157, -0.06876386, 0.0, -9.4]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-r2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 2.92], [0.06860824, 0.9976124, 0.0, -0.128], [0.9976124, -0.06860824, 0.0, -5.2]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/moss-r3",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 0.0, -1.0, 2.92], [0.075972795, 0.99707335, 0.0, 0.171], [0.99707335, -0.075972795, 0.0, -1.0]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-a1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 1.0000001, 0.0, 2.72], [0.24301708, 0.0, 0.9699588, 1.831], [0.96995866, 0.0, -0.2430171, 8.75]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-a2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 1.0000001, 0.0, 2.72], [0.24444136, 0.0, 0.9696019, 1.222], [0.9696018, 0.0, -0.24444139, 6.35]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-a3",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 1.0000001, 0.0, 2.72], [0.19554086, 0.0, 0.98060876, 0.705], [0.98060864, 0.0, -0.19554089, 4.1]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, -1.0000001, 0.0, -2.74], [-0.06893675, 0.0, 0.99758965, -0.419], [-0.9975895, 0.0, -0.06893676, -7.5]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-2",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, -1.0000001, 0.0, -2.72], [-0.06898858, 0.0, 0.9975861, -0.077], [-0.99758595, 0.0, -0.068988584, -2.6]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-3",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, -1.0000001, 0.0, -2.75], [-0.23160698, 0.0, 0.97273755, 1.037], [-0.97273743, 0.0, -0.231607, 5.6]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "marks/leaves-4",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[0.0, 1.0, 0.0, 2.8], [0.068504564, 0.0, 0.99761957, -0.335], [0.99761957, 0.0, -0.068504564, -6.3]],
+        },
+        model: None,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: None,
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(0),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
         name: "street",
         tags: Tags::List(&[]),
         matrix: Mat34 {
@@ -46095,29 +47691,113 @@ pub static NODES: &[SceneNode] = &[
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         mask: None,
     },
+    SceneNode {
+        name: "scenes/old-street/gen/decal-98dcaac1",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.6875], [0.0, 0.0, 1.0, 0.375]],
+        },
+        model: Some(ModelId(0xdb73e50a)) /* scenes/old-street/gen/decal-98dcaac1 */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0xe8bc570e)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(11),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: None,
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
+    SceneNode {
+        name: "scenes/old-street/gen/decal-6c382443",
+        tags: Tags::List(&[]),
+        matrix: Mat34 {
+            m: [[1.0, 0.0, 0.0, 2.8125], [0.0, 1.0, 0.0, 3.0625], [0.0, 0.0, 1.0, -0.625]],
+        },
+        model: Some(ModelId(0xc094ab4b)) /* scenes/old-street/gen/decal-6c382443 */,
+        params: ModelParams {
+            tint: Color::rgba(255, 255, 255, 255),
+            emissive: Color::rgba(0, 0, 0, 255),
+            shading: Shading::Gouraud,
+            double_sided: false,
+            anim: None,
+            texture: Some(SpriteId(0x80ffd40a)),
+            palette: None,
+            gloss: 0,
+            filter: TexFilter::Default,
+            detail: None,
+            water: None,
+            shadow: ShadowCast::None,
+            blend: Blend::Alpha,
+            layers: LayersId::NONE,
+            submesh: 0,
+            emissive_strength: EmissiveStrength(16),
+            metal: 0,
+            flags: DrawFlags(11),
+            uv_scroll: UvScroll([0, 0]),
+        },
+        anim: None,
+        collider: None,
+        lod: Lods::NONE,
+        sound: None,
+        cell: 0,
+        vis: None,
+        glow: None,
+        character: None,
+        access: None,
+        surfaces: Some(&trino_core::scene::node_surface(10, None)),
+        light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
+    },
 ];
 
 // Typed game data of the nodes (`props`): one entry per block, in order, with
 // its node's index in `NODES`. Read a node's first with `PROPS.props(node)` and
 // all of them with `PROPS.blocks(node)`; entity fields are node indices into
 // `NODES`.
-// node 605 "retaining/retaining/wall-1" kind "line": points: [8 x vec3]
-// node 649 "retaining/retaining/wall-2" kind "line": points: [5 x vec3]
-// node 675 "retaining/retaining/wall-3" kind "line": points: [5 x vec3]
-// node 703 "retaining/retaining/garden-1" kind "line": points: [2 x vec3]
-// node 709 "garden/garden/wall-1" kind "line": points: [5 x vec3]
-// node 723 "garden/garden/back-1" kind "line": points: [4 x vec3]
+// node 613 "retaining/still/retaining/wall-1" kind "line": points: [8 x vec3]
+// node 657 "retaining/still/retaining/wall-2" kind "line": points: [5 x vec3]
+// node 683 "retaining/still/retaining/wall-3" kind "line": points: [5 x vec3]
+// node 711 "retaining/still/retaining/garden-1" kind "line": points: [2 x vec3]
+// node 718 "garden/still/garden/wall-1" kind "line": points: [5 x vec3]
+// node 732 "garden/still/garden/back-1" kind "line": points: [4 x vec3]
 #[allow(unused_imports)]
 use trino_core::PropsSection;
 pub static PROPS_BYTES: [u8; 614] = [
     0x06, 0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x57, 0x00, 0x00, 0x00, 0x0a, 0x00, 0x00, 0x00,
-    0x5d, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x89, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xa3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xbf, 0x02, 0x00, 0x00,
+    0x65, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x91, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xab, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xc7, 0x02, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-    0xc5, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00, 0xd3, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0xce, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0xdc, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x05, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x06, 0x00, 0x85, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
     0x06, 0x00, 0x85, 0x00, 0x18, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -46151,11 +47831,11 @@ pub static PROPS_BYTES: [u8; 614] = [
     0x70, 0x6f, 0x69, 0x6e, 0x74, 0x73,
 ];
 pub static PROPS: PropsSection<'static> =
-    PropsSection::new(&PROPS_BYTES).for_nodes(1094);
+    PropsSection::new(&PROPS_BYTES).for_nodes(1134);
 
 // The maps and layers of the nodes' materials: what `trino_core::scene::draw_nodes_surfaced` takes.
-pub static SURFACE_SETS: [u8; 936] = [
-    2, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 35, 55, 79, 53, 0, 20, 40, 0, 120, 0, 200, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+pub static SURFACE_SETS: [u8; 1040] = [
+    0, 64, 255, 255, 149, 64, 79, 59, 7, 71, 156, 186, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     2, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 164, 205, 78, 24, 0, 24, 50, 0, 100, 0, 160, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 91, 204, 205, 214, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 180, 3, 64, 44, 38, 185, 38, 141, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -46164,6 +47844,7 @@ pub static SURFACE_SETS: [u8; 936] = [
     0, 64, 255, 255, 162, 201, 184, 75, 120, 8, 57, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 214, 160, 195, 116, 132, 3, 181, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 64, 255, 255, 126, 202, 78, 22, 92, 200, 126, 66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 64, 255, 255, 115, 80, 200, 236, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
 pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
     trino_core::SurfaceSets::new(&SURFACE_SETS)
@@ -46172,7 +47853,7 @@ pub const fn surface_sets() -> trino_core::SurfaceSets<'static> {
 // The nodes' lights: offer them to a `LightPicker` every frame.
 pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
     trino_core::SceneLight {
-        node: 101,
+        node: 103,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -46183,7 +47864,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 123,
+        node: 125,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -46194,7 +47875,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 124,
+        node: 126,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -46205,7 +47886,7 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
         shadow: trino_core::LampShadow { strength: 0.0, bias: 0.0, softness: 0, near: 0.0 },
     },
     trino_core::SceneLight {
-        node: 130,
+        node: 132,
         light: trino_core::LocalLight {
             kind: trino_core::LightKind::Point,
             pos: trino_core::Vec3::ZERO,
@@ -46219,10 +47900,10 @@ pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
 
 // The nodes' cameras: `CAMERAS.of(node)`, then `at` the node's matrix.
 pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&[
-    trino_core::SceneCamera { node: 1088, fov_y: 0.9075712, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1089, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1090, fov_y: 0.80285144, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1091, fov_y: 0.87266463, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1092, fov_y: 1.0821041, near: 0.1, far: 500.0 },
-    trino_core::SceneCamera { node: 1093, fov_y: 0.7679449, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1126, fov_y: 0.9075712, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1127, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1128, fov_y: 0.80285144, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1129, fov_y: 0.87266463, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1130, fov_y: 1.0821041, near: 0.1, far: 500.0 },
+    trino_core::SceneCamera { node: 1131, fov_y: 0.7679449, near: 0.1, far: 500.0 },
 ]);

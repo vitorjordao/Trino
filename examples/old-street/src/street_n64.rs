@@ -92,7 +92,7 @@ pub const CELL_ENVS: &[(u8, trino_core::CellEnv)] = &[
 ];
 
 /// The asset groups the scene needs loaded (`requires`).
-pub const REQUIRES: &[trino_core::GroupId] = &[trino_core::GroupId::from_name("boot"), trino_core::GroupId::from_name("old_street")];
+pub const REQUIRES: &[trino_core::GroupId] = &[trino_core::GroupId::from_name("boot"), trino_core::GroupId::from_name("old_street"), trino_core::GroupId::from_name("decal_marks")];
 /// (cell, group): what each cell streams (`trino_core::CellGroups::add`).
 pub const CELL_GROUPS: &[(u8, trino_core::GroupId)] = &[
     (1, trino_core::GroupId::from_name("old_street_room")),

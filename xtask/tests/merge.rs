@@ -134,6 +134,26 @@ fn models() -> BTreeMap<String, Vec<u8>> {
         },
     ];
     add("t_two", &two);
+
+    let mut ground = MeshData::default();
+    cuboid(
+        &mut ground,
+        [24.0, 0.25, 24.0],
+        [0.0; 3],
+        [215, 205, 180],
+        0,
+    );
+    ground.uvs.clear();
+    ground.slots.clear();
+    add("t_ground", &ground);
+
+    let mut indoor = MeshData::default();
+    cuboid(&mut indoor, [0.45, 1.0, 0.45], [0.0; 3], [245, 25, 210], 0);
+    indoor.colors.fill([245, 25, 210, 255]);
+    indoor.uvs.clear();
+    indoor.slots.clear();
+    add("t_indoor", &indoor);
+
     out
 }
 
@@ -205,6 +225,7 @@ fn few_copies() -> Scene {
 
 struct Drawn {
     items: Vec<DrawItem>,
+    resolved: trino_scene::Resolved,
     products: Products,
 }
 
@@ -220,8 +241,10 @@ fn made_of(
     let mut resolved = resolve_for(scene, &lib, 0.0, target);
     assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
     if !products {
+        let items = resolved.items.clone();
         return Drawn {
-            items: resolved.items,
+            items,
+            resolved,
             products: Products::default(),
         };
     }
@@ -242,8 +265,10 @@ fn made_of(
     let products = products::generate(&resolved, &req);
     assert!(products.problems.is_empty(), "{:?}", products.problems);
     products::apply(&mut resolved, &products);
+    let items = resolved.items.clone();
     Drawn {
-        items: resolved.items,
+        items,
+        resolved,
         products,
     }
 }
@@ -571,4 +596,233 @@ fn the_batches_view_colors_a_cluster_once() {
     let made = made_of(&scene, Target::Pc, &models, true);
     let merged = colors(&mut r, &made);
     assert_eq!((plain, merged), (3, 1), "{:#?}", made.products.report);
+}
+
+/// A house with `proxy: At(30.0)`, shadow-casting outer walls around an open
+/// front doorway, a shadow-receiving ground, and an interior cell behind a
+/// shut portal holding bright magenta furniture (issue #378):
+/// - near and far, with the portal shut, nothing indoors leaks into an outer
+///   cluster or into the proxy mesh;
+/// - opening the portal near reveals the merged indoor cluster through the
+///   doorway;
+/// - the proxy draws from its distance on and not before, both sides of it cast
+///   a shadow, and both look like the house without products.
+#[test]
+fn a_proxy_draws_with_cells_and_shadow_casters() {
+    use trino_core::{Light, ShadowSettings, Vec2};
+    let models = models();
+    let evidence = repo().join("target/evidence/merge");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let caster = |name: &str, model: &str, at: &str, scale: &str| {
+        format!(
+            r#"(name: "{name}", transform: (pos: {at}, rot: (0.0, 0.0, 0.0), scale: {scale}),
+                model: Some((path: "models/{model}")), shadow: Some((cast: Mesh))),"#
+        )
+    };
+    // Front (+Z) wall leaves a 1.6 m central doorway (`x` in -0.8..0.8) open
+    // so anything drawn in `room` is seen directly from +Z.
+    let shell = [
+        caster("south_l", "t_box", "(-1.4, 1.5, 2.0)", "(1.5, 3.0, 0.5)"),
+        caster("south_r", "t_box", "(1.4, 1.5, 2.0)", "(1.5, 3.0, 0.5)"),
+        caster("lintel", "t_box", "(0.0, 2.75, 2.0)", "(2.2, 0.5, 0.5)"),
+        caster("north", "t_box", "(0.0, 1.5, -2.0)", "(5.0, 3.0, 0.5)"),
+        caster("east", "t_box", "(2.0, 1.5, 0.0)", "(0.5, 3.0, 6.0)"),
+        caster("west", "t_box", "(-2.0, 1.5, 0.0)", "(0.5, 3.0, 6.0)"),
+        caster("roof", "t_two", "(0.0, 3.3, 0.0)", "(4.6, 0.9, 5.6)"),
+    ]
+    .concat();
+    let text = format!(
+        r#"(version: 18, name: "merge", entities: [
+            (name: "street", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+             vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+            (name: "ground", transform: (pos: (0.0, -0.25, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+             model: Some((path: "models/t_ground")),
+             collider: Some((shape: Box(size: (48.0, 0.5, 48.0)))),
+             shadow: Some((cast: None, receive: true))),
+            (name: "house", static: true, merge: Always, proxy: At(30.0), children: [
+                {shell}
+                (name: "room", transform: (pos: (0.0, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                 vis: Some(Cell(size: (4.0, 3.0, 4.0))), children: [
+                    (name: "pillar_a", transform: (pos: (-0.25, -0.4, 0.3), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                     model: Some((path: "models/t_indoor", material: Some("materials/unlit")))),
+                    (name: "pillar_b", transform: (pos: (0.3, -0.4, -0.2), rot: (0.0, 20.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                     model: Some((path: "models/t_indoor", material: Some("materials/unlit")))),
+                ]),
+                (name: "door", transform: (pos: (0.0, 1.1, 2.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                 vis: Some(Portal(size: (1.6, 2.2, 0.5), a: "room", b: "street", open: false))),
+            ]),
+        ])"#
+    );
+    let scene = Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}"));
+    let sun = Light {
+        dir: Vec3::new(-0.55, -0.65, -0.52).normalized(),
+        ambient: 0.4,
+        ..Light::DEFAULT
+    };
+    let draw_at = |r: &mut PcRenderer, d: &Drawn, eye: Vec3, open: bool, shadows: bool| {
+        let (w, h) = r.internal_size();
+        let cam = Camera3 {
+            eye,
+            target: Vec3::new(0.0, 1.1, 0.0),
+            ..Camera3::DEFAULT
+        };
+        let mut cells = d.resolved.cells();
+        cells.set_open(0, if open { 1.0 } else { 0.0 });
+        let visible = cells.visible(&cam, Vec2::new(w as f32, h as f32));
+        r.begin_frame(Color::rgb(30, 40, 60));
+        r.set_camera(&cam);
+        r.set_light(&sun);
+        r.set_shadow_receivers(&d.resolved.receivers());
+        if shadows {
+            r.set_shadows(Some(&ShadowSettings {
+                distance: 55.0,
+                map_size: 1024,
+                color: Color::rgba(0, 0, 0, 190),
+                ..ShadowSettings::DEFAULT
+            }));
+        }
+        let scales = (r.lod_bias(), r.lod_view());
+        for item in &d.items {
+            if !trino_core::vis::in_view(item.cell, visible) {
+                continue;
+            }
+            if item.model.is_none() && item.lod.is_empty() {
+                continue;
+            }
+            let now = item.lod_step(None, cam.eye, scales, false);
+            item.draw_lod(
+                r,
+                &now,
+                &item.matrix,
+                cam.eye,
+                &item.params,
+                &NodeAccess::NONE,
+            );
+        }
+        r.end_frame();
+        r.read_offscreen()
+    };
+    // Bright magenta indoor pixels: high R and B, very low G.
+    let magenta = |rgba: &[u8]| {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 140 && p[2] > 120 && p[1] < 60)
+            .count()
+    };
+    // Pixels darkened by shadows (> 16 of 255 darker than the unshadowed frame).
+    let darkened = |lit: &[u8], shadowed: &[u8]| {
+        lit.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(shadowed.as_chunks::<4>().0)
+            .filter(|(a, b)| a[0].saturating_sub(b[0]) > 16 && a[1].saturating_sub(b[1]) > 16)
+            .count()
+    };
+
+    for (profile, target, name) in [
+        (SimProfile::Native, Target::Pc, "pc"),
+        (SimProfile::N64, Target::N64, "n64"),
+        (SimProfile::N3ds, Target::N3ds, "3ds"),
+    ] {
+        let plain = made_of(&scene, target, &models, false);
+        let made = made_of(&scene, target, &models, true);
+        assert!(
+            made.products
+                .models
+                .iter()
+                .any(|m| m.kind == products::Kind::Proxy),
+            "{name}: no proxy mesh generated"
+        );
+        let mut r = pollster::block_on(PcRenderer::new_headless(profile)).expect("a GPU");
+        upload(&mut r, &models, &made.products);
+        let (w, h) = r.internal_size();
+
+        // 1. Looking straight into the doorway from 9 m: shut hides the room's
+        //    cluster, open shows it.
+        let front = Vec3::new(0.0, 1.3, 9.0);
+        let shut_made = draw_at(&mut r, &made, front, false, true);
+        let open_plain = draw_at(&mut r, &plain, front, true, true);
+        let open_made = draw_at(&mut r, &made, front, true, true);
+        assert_eq!(
+            magenta(&shut_made),
+            0,
+            "{name}: indoor cluster leaked through shut portal"
+        );
+        assert!(
+            magenta(&open_made) > 25 && magenta(&open_plain) > 25,
+            "{name}: open portal hid indoor room ({} vs {})",
+            magenta(&open_made),
+            magenta(&open_plain)
+        );
+        trino_runner_pc::write_png(
+            &evidence.join(format!("{name}-cell-proxy-open.png")),
+            w,
+            h,
+            &open_made,
+        )
+        .unwrap();
+
+        // 2. What the levels pick: no proxy before 30 m, and from there on the
+        //    proxy. A piece measured from an origin of its own leaves later by
+        //    its offset, never sooner (ADR 0134, Proxies); farther on none is left.
+        let dir = Vec3::new(0.2, 0.24, 0.95).normalized();
+        let scales = (r.lod_bias(), r.lod_view());
+        let picked = |away: f32| -> (usize, Vec<(&str, f32)>) {
+            let drawn = made
+                .items
+                .iter()
+                .filter(|i| i.name != "ground")
+                .filter(|i| {
+                    let now = i.lod_step(None, dir * away, scales, false);
+                    now.pick.model().is_some()
+                });
+            let (proxies, pieces): (Vec<_>, Vec<_>) =
+                drawn.partition(|i| i.name.starts_with("gen/proxy-"));
+            let own = |i: &DrawItem| {
+                let m = &i.matrix.m;
+                let at = Vec3::new(m[0][3], m[1][3], m[2][3]);
+                at.dot(at).sqrt()
+            };
+            let pieces = pieces.iter().map(|i| (i.name.as_str(), own(i))).collect();
+            (proxies.len(), pieces)
+        };
+        let (near, far, farther) = (picked(29.95), picked(30.05), picked(45.0));
+        assert!(near.0 == 0 && !near.1.is_empty(), "{name}: {near:?}");
+        assert_eq!(far.0, 1, "{name}: {far:?}");
+        assert!(
+            far.1.iter().all(|(_, off)| *off > 0.05) && far.1.len() < near.1.len(),
+            "{name}: a piece about the house's origin stays under its proxy: {near:?} {far:?}"
+        );
+        assert_eq!((farther.0, farther.1.len()), (1, 0), "{name}: {farther:?}");
+
+        // 3. Across that distance, portal shut: no indoor magenta leaks into
+        //    the proxy, and both sides cast a shadow and look like the pieces.
+        for (side, away) in [("near", 29.95f32), ("far", 30.05)] {
+            let eye = dir * away;
+            let plain_on = draw_at(&mut r, &plain, eye, false, true);
+            let made_on = draw_at(&mut r, &made, eye, false, true);
+            let made_off = draw_at(&mut r, &made, eye, false, false);
+            trino_runner_pc::write_png(
+                &evidence.join(format!("{name}-cell-proxy-{side}.png")),
+                w,
+                h,
+                &made_on,
+            )
+            .unwrap();
+            assert_eq!(
+                magenta(&made_on),
+                0,
+                "{name} {side}: indoor furniture leaked into the outer draw or proxy"
+            );
+            let sh = darkened(&made_off, &made_on);
+            assert!(sh > 15, "{name} {side}: no shadow is cast ({sh} pixels)");
+            let d = apart(&plain_on, &made_on, (w, h), 9);
+            assert!(
+                d.mean < 2.5,
+                "{name} {side}: plain vs proxy mean diff {:.3}/255",
+                d.mean
+            );
+        }
+    }
 }

@@ -1489,32 +1489,17 @@ impl App {
         // Text sources: scenes, prefabs, materials, the platformer level.
         let (ftx, file_events) = std::sync::mpsc::channel();
         let wake = ctx.clone();
-        let mut file_watcher = notify_debouncer_full::new_debouncer(
-            std::time::Duration::from_millis(200),
-            None,
-            move |result: notify_debouncer_full::DebounceEventResult| {
-                if let Ok(events) = result {
-                    // Reading a file emits inotify *access* events; reacting to
-                    // those would make every reload trigger the next one.
-                    use notify_debouncer_full::notify::EventKind;
-                    let paths: Vec<PathBuf> = events
-                        .into_iter()
-                        .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
-                        .flat_map(|e| e.event.paths.clone())
-                        .collect();
-                    if !paths.is_empty() {
-                        let _ = ftx.send(paths);
-                        wake.request_repaint();
-                    }
-                }
-            },
-        )
-        .expect("failed to start file watcher");
-        use notify_debouncer_full::notify::RecursiveMode;
+        let mut file_watcher =
+            crate::text_watch::watch(std::time::Duration::from_millis(200), move |paths| {
+                let _ = ftx.send(paths);
+                wake.request_repaint();
+            })
+            .expect("failed to start file watcher");
+        use notify_debouncer_full::notify::{RecursiveMode, Watcher as _};
         // The project mix (`assets/audio.toml`): the assets folder itself,
         // not its subfolders (the pipeline watcher has those).
         let mut watched = crate::scenes::Watched::default();
-        if let Err(e) = file_watcher.watch(project.assets_dir(), RecursiveMode::NonRecursive) {
+        if let Err(e) = file_watcher.watch(&project.assets_dir(), RecursiveMode::NonRecursive) {
             log.warn(format!("cannot watch the assets folder: {e}"));
         }
         watched.folders.push(project.assets_dir());

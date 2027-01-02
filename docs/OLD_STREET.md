@@ -72,10 +72,10 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   are swung 96 degrees by the game, and its stand-in fills the doorway while the room loads.
 - **The room has its own light**, as a game would do it: its cell's `environment` (here the
   exposure) blends in across the doorway, its lamps (the fire, the candle, the lantern) light it,
-  and with the eye inside the sun comes in only as far as the door is open. The sun has one shadow map, which leaks a line at the foot of a thin leaf: with a 5 cm
-  leaf, nothing at a shadow distance of 12 m, 37 pixels at 20 m, 369 at 40 m and 1023 at the
-  street's 60 m ([ADR 0133](adr/0133-house-interiors.md), light at a shut door). Cascades (#379) are
-  what will hold it at 60 m.
+  and with the eye inside the sun comes in only as far as the door is open. One sun map leaks a
+  line at the foot of a thin leaf: with a 5 cm leaf, nothing at a shadow distance of 12 m, 37
+  pixels at 20 m, 369 at 40 m and 1023 at the street's 60 m. Three cascades hold it at 60 m
+  ([ADR 0133](adr/0133-house-interiors.md), light at a shut door).
 - **`walk.trec`** is the waypoint bot's walk (`src/bot.rs`): up the cobbles, up the steps, in through
   the door, back out, the door shut, back to the start. `tests/walk.rs` checks every frame that the
   body is in no wall and under no floor, `xtask/tests/old_street_walk.rs` replays it with no window

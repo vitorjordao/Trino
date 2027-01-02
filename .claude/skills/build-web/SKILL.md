@@ -277,6 +277,11 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   script that launches Playwright goes through it. To see the browser's own stderr,
   run with `DEBUG=pw:browser`.
 
+- **A golden frame that draws a grouped asset loads the group a stage early.** A step
+  that loads inside one call has its group in `castle64::selftest::STEP_GROUPS`, but
+  after the soak (`keep_bundles(false)`) every load is a request again: load it before
+  `Stage::Golden` and wait over frames, as `StoryWarm` does (#373).
+
 ## Browser-only rules a self-test must prove with the browser (issue #200)
 
 - **`open_url` is `window.open`, valid only inside a fresh user gesture.** The rule is

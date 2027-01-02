@@ -306,7 +306,8 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
 | Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
 | Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
-| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
+| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today** |
+| Decal Projector (URP/HDRP) | `decal: Some((material: .., size: ..))` on an entity, or drop a `decal: true` material on a wall in the editor. Cut into a mesh at the bake, on every target ([ADR 0129](../adr/0129-projected-decals.md)) | **Today**, on static surfaces; no run-time decals, none on characters |
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
 | Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |
@@ -336,6 +337,11 @@ Then take each custom shader and ask, in this order:
 3. **Does the result depend only on where the piece sits?** Then bake it: compute the
    shader's UVs and masks once per placed piece and write them into the mesh and a
    texture ([#191](https://github.com/vitorjordao/Trino/issues/191)).
+
+Vertex painting on placed objects (Polybrush, a paint tool writing per instance) is the
+editor's brush (B in the Scene view) or `cargo xtask paint fill`: dirt, occlusion, wet and
+a palette entry per vertex of each placed instance, over the automatic masks
+(`auto_masks`), with the mesh shared (ADR 0128).
 
 In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in the third.
 
@@ -387,6 +393,11 @@ This is where a URP game differs most, so measure it first.
   toward its outer angle (ADR 0089); by default each falloff has its own.
 - **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
   under `linear_light` (ADR 0089); by default they take the full sun.
+- **Shadow cascades and distance.** URP's Shadow Distance is `environment.shadows.distance`;
+  its Cascade Count is `cascades` (1 to 4, or 0 for the player's quality preset) with one
+  `cascade_split` instead of a split per cascade (0 even, 1 logarithmic; ADR 0135). The
+  scene player, exported code and baked scenes all keep it. PC and
+  Web only: the consoles draw blobs and planar shadows.
 - **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
   8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a
   `LightPicker` and call `pick` and `apply` each frame. Unity's angles are the whole cone's;

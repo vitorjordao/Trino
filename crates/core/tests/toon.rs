@@ -293,6 +293,7 @@ fn scene_node_distinguishes_toon_liquid_and_submesh_blocks() {
         access: None,
         surfaces,
         light: 0,
+        mask: None,
     };
     let t = mk(Some(&TOON_BLK));
     assert_eq!(t.toon(), Some(TOON.quantized()));

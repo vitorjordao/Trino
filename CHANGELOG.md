@@ -8,6 +8,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **Scenes exported to Rust are written again** (PC and Web, ADR 0128, GitHub #372):
+  `SceneNode` and `Entity` have one more field, `mask`. Run `cargo xtask scene export` again;
+  code that builds either by hand on the PC or the Web adds `mask: None`. The consoles' structs
+  are as before.
+
 - **A loop that waits for the warm-up hangs a browser** (Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
   moves only between the browser's tasks. A game that waits for it inside one frame, drawing or
@@ -94,6 +99,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   model's is read with `Platform::group_blob` once the group is loaded, and `Platform::blob`
   finds only a boot model's. A scene whose mesh collider is on a platform the model is not
   baked for is now a `scene check` error.
+- **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
+  `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
+  ends in `..` a default now. A scene exported as Rust with `shadows` is written again with
+  `cargo xtask scene export`. The picture doesn't change.
 
 ### Changed
 
@@ -348,6 +357,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
+  GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
+  editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
+  entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
+  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
+  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
   GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
   on a `[models.*]` entry has the bake cut a strip along the model's sharp edges and push it in by
@@ -365,6 +381,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
   `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
   preset: one shift; High: the march; consoles draw the surface flat.
+- **Projected decals** ([ADR 0129](docs/adr/0129-projected-decals.md), GitHub #373).
+  `decal: Some((material: "materials/x", size: (w, h, d)))` on an entity cuts the material onto the
+  `static` models inside that box when the scene is resolved: one mesh for each order, material and
+  cell, on every target, with no projection at run time. A `decal: true` material dropped on a wall
+  in the editor makes the entity. Decals born while the game runs and decals on moving things are
+  not there, and a door's leaf (`leaf:<portal>`) receives none. A scene without `decal` bakes the
+  same bytes, but for an entity with `shadow: (unshadowed: true)`, whose mark the bake now keeps.
+  Six marks come with it (leak, damp foot, soot, crack, moss, paint wear; `materials/decal-*`,
+  group `decal_marks`): 1024 px wide with soft alpha and normal maps on the PC and the Web, small
+  copies on the consoles. The Inspector's platform budgets count the decals.
+  `assets check` and `scene check` say when a decal's texture is in a group the scene does
+  not load (it would draw white); dropping a decal material adds the group to `requires`.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
@@ -376,6 +404,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
   [docs/OLD_STREET.md](docs/OLD_STREET.md), "Walk it".
+- **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
+  `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
+  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold,
+  and above Low a moving caster is drawn over the kept depth of the still ones.
+  In a scene, `environment.shadows.cascades`, which a baked scene carries too (TSCN v28, written only for a
+  scene that sets it: an older engine refuses that blob). The default of 1 draws as before; a preset caps the count
+  (Low 1). Consoles keep their blobs and planar shadows.
 - **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
   `*.impostor.ron`, `--material` on `cargo xtask impostor new`. A material edited, moved to another submesh
   or naming a texture no `[sprites.*]` declares is told.

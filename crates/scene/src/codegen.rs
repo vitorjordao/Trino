@@ -195,7 +195,7 @@ pub fn to_rust_of(
     // `set_shadow_receivers(RECEIVERS)` every frame.
     let shadows = match env.core_shadows() {
         Some(s) => format!(
-            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n}})",
+            "Some(ShadowSettings {{\n    tier_max: ShadowTier::{:?},\n    map_size: {},\n    distance: {},\n    softness: {},\n    color: {},\n    soft_growth: {},\n    fade_distance: {},\n    normal_bias: {},\n    cascades: {},\n    cascade_split: {},\n}})",
             s.tier_max,
             s.map_size,
             f(s.distance),
@@ -209,6 +209,8 @@ pub fn to_rust_of(
                 f(s.fade_distance)
             },
             f(s.normal_bias),
+            s.cascades,
+            f(s.cascade_split),
         ),
         None => "None".into(),
     };
@@ -471,7 +473,7 @@ pub fn to_rust_of(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n        light: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n        light: {},\n        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),

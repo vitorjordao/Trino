@@ -1,0 +1,9 @@
+// The starter paint wear mark (issue #373): the `wear` strip of
+// assets/trims/decals.trim.ron. On a decal:
+// rect: (0.0, 0.875, 1.0, 1.0), size: (2.0, 0.5, 0.5).
+(
+    version: 1,
+    texture: Some("sprites/decal_marks"),
+    maps: (normal: "sprites/decal_marks_n"),
+    decal: true,
+)

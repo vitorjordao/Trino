@@ -862,9 +862,11 @@ impl Project {
         changed
     }
 
-    /// The models somebody made: without the levels of detail the bake did.
+    /// The models somebody made: without the levels of detail the bake did,
+    /// and the meshes it cut for a scene (`scenes/<scene>/gen/...`: a decal).
     pub fn own_models(&self) -> impl Iterator<Item = &ModelAsset> {
-        self.models.values().filter(|m| m.lod.is_none())
+        let made = |m: &&ModelAsset| m.lod.is_none() && !m.logical.starts_with("scenes/");
+        self.models.values().filter(made)
     }
 
     /// A clip's timeline events (Animation tab): its manifest

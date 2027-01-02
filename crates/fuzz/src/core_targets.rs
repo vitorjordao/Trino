@@ -571,6 +571,15 @@ pub fn tscn(data: &[u8]) {
                 scene.light(),
                 scene.shadows(),
             ));
+            // v28's cascades (issue #379), through the splits a frame makes.
+            if let Some(s) = scene.shadows() {
+                keep(trino_core::shadow_cascades::Splits::new(
+                    0.1,
+                    s.distance,
+                    s.cascade_count(0),
+                    s.cascade_split,
+                ));
+            }
             for r in scene.receivers() {
                 keep(r);
             }
@@ -631,7 +640,7 @@ pub fn tscn(data: &[u8]) {
             for cell in 0..64 {
                 keep(scene.cell_env(cell));
             }
-            for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
+            for tag in [*b"DOOR", *b"CENV", *b"CASC", *b"AAA1"] {
                 keep(scene.chunk(tag));
             }
             // v26's plants (issue #374).
@@ -737,6 +746,19 @@ pub fn tpfx(data: &[u8]) {
     }
     sys.draw(&mut Null::default());
     keep(sys.len());
+}
+
+/// TPNM: a painted instance's mask, and every vertex color under it.
+pub fn tpnm(data: &[u8]) {
+    let Some(mask) = trino_core::paint::MaskBlob::parse(data) else {
+        return;
+    };
+    for (model, surf) in mask.meshes() {
+        for surf in surf {
+            keep(trino_core::paint::painted_color([200; 4], *surf));
+        }
+        keep(model);
+    }
 }
 
 /// TIMP: every region, the view picked from a few angles, a draw.

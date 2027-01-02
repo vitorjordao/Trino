@@ -43,6 +43,7 @@ fn node(lod: Lods) -> SceneNode {
         access: None,
         surfaces: None,
         light: 0,
+        mask: None,
     }
 }
 

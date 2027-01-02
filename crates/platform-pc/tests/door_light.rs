@@ -3,11 +3,11 @@
 //! passes, not even along the seams; open, both do. Each picture is held
 //! against the same one with that light off.
 //!
-//! The sun has one map, and a thin caster leaks at its foot by an amount that
-//! grows with the map's texel, so with the shadow distance: with this door
-//! nothing at 12 m, 37 pixels at 20 m, 369 at 40 m, 1023 at 60 m (the lamp's
-//! own map never leaks). The test holds the door at 12 m; ADR 0133 has the
-//! rule.
+//! With one sun map a thin caster leaks at its foot by an amount that grows
+//! with the map's texel, so with the shadow distance: with this door nothing
+//! at 12 m, 37 pixels at 20 m, 369 at 40 m, 1023 at 60 m (the lamp's own map
+//! never leaks). Three cascades hold it at 60 m. The tests hold both; ADR 0133
+//! has the rule.
 //!
 //! Evidence: `target/evidence/door-light/`.
 
@@ -246,13 +246,12 @@ fn a_shut_door_passes_no_sun_and_no_lamp_and_an_open_one_does() {
 }
 
 /// The street's distance, where one map leaks (1023 pixels): cascades give
-/// the near field a texel small enough (ADR 0133).
+/// the near field a texel small enough (ADR 0133, ADR 0135).
 #[test]
-#[ignore = "needs ShadowSettings::cascades (#379): add `cascades: 3` below and drop this"]
 fn a_shut_door_holds_at_the_streets_distance_with_cascades() {
     let shadows = ShadowSettings {
         distance: 60.0,
-        // cascades: 3,
+        cascades: 3,
         ..ShadowSettings::DEFAULT
     };
     hold(&shadows, "cascades");

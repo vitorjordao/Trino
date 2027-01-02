@@ -76,6 +76,9 @@ pub struct PrecompileRequest {
     /// Stylized toon ramp and outline pipelines ([`with_toon`](Self::with_toon)).
     /// `false`: built on first use, so games that never use toon pay nothing.
     pub toon: bool,
+    /// The sun's cascades' pipelines ([`with_cascades`](Self::with_cascades)).
+    /// `false`: built on first use, so one map pays nothing.
+    pub cascades: bool,
     /// The pipelines of the draws with maps ([`with_surfaces`](Self::with_surfaces)).
     /// `false`: built on first use.
     pub surfaces: bool,
@@ -142,6 +145,7 @@ impl PrecompileRequest {
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
+        cascades: false,
         surfaces: false,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
@@ -151,6 +155,7 @@ impl PrecompileRequest {
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
         toon: false,
+        cascades: false,
         surfaces: false,
     };
 
@@ -198,6 +203,15 @@ impl PrecompileRequest {
     /// The same and the stylized toon ramp and outline pipelines (ADR 0115).
     pub const fn with_toon(self) -> PrecompileRequest {
         PrecompileRequest { toon: true, ..self }
+    }
+
+    /// The same and the sun's cascades' pipelines (ADR 0135), for a game
+    /// that sets [`crate::ShadowSettings::cascades`] or lets the preset.
+    pub const fn with_cascades(self) -> PrecompileRequest {
+        PrecompileRequest {
+            cascades: true,
+            ..self
+        }
     }
 
     /// The same and the pipelines of the draws with maps

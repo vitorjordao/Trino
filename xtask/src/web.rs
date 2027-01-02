@@ -720,6 +720,7 @@ pub const GOLDENS: &[&str] = &[
     "story",
     "surface_maps",
     "parallax",
+    "decals_corner",
 ];
 pub const MAX_MEAN: f32 = 3.0;
 pub const MAX_FAR: f32 = 0.02;

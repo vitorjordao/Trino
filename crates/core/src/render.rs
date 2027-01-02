@@ -1516,6 +1516,13 @@ pub trait Renderer {
     /// native and the Web); the consoles and their PC profiles ignore it.
     fn set_alpha_cutoff(&mut self, _cutoff: Option<f32>) {}
 
+    /// Draw the next draws of the mask's model with a painted instance's
+    /// surfaces (a `TPNM` blob the host uploaded, issue #372, ADR 0128),
+    /// until `None`. An id nobody uploaded draws the model as it is. PC and
+    /// Web only: a console's painted instance is a model of its own.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn set_draw_mask(&mut self, _mask: Option<u32>) {}
+
     /// Draw only back faces (`only == true`) for subsequent single-sided 3D
     /// draws (`ModelParams::double_sided == false`), used for inverted-hull
     /// outlines (issue #222, ADR 0085). Composes with mirrored matrices
@@ -1542,6 +1549,15 @@ pub trait Renderer {
     /// (`None`: no wind), like the water. Where [`Caps::wind_sway`] is true
     /// (PC native and the Web); elsewhere plants stand still.
     fn set_wind(&mut self, _time: f32, _wind: Option<&crate::wind::Wind>) {}
+
+    /// The step the size of a plant that casts shadows moves in
+    /// ([`Foliage::draw`](crate::foliage::Foliage::draw)): with the sun's map
+    /// in cascades (ADR 0135), a size that changed at every step of the camera
+    /// would redraw the maps. 0 (no steps) elsewhere. Read after
+    /// [`set_shadows`](Self::set_shadows).
+    fn plant_size_step(&self) -> f32 {
+        0.0
+    }
 
     /// How much the following 3D draws move with the wind of
     /// [`set_wind`](Self::set_wind): 0 (the default) not at all, 1 fully, in

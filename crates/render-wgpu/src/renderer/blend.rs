@@ -334,10 +334,9 @@ pub(super) struct BlendSet {
     base: Option<Box<Base>>,
     /// The GPU path's translucent, additive and water ones.
     pub mesh: Option<gpu_tnl::BlendPipes>,
-    /// The linear-light tier's, by [`linear::Terms`].
-    pub linear: [Option<linear::LinearPipes>; linear::Terms::COUNT],
-    /// The same with the lamps' shadows (`LinearGpu::shadowed`).
-    pub lamps: [Option<linear::LinearPipes>; linear::Terms::COUNT],
+    /// The linear-light tier's, by [`linear::Maps::index`], then by
+    /// [`linear::Terms`].
+    pub linear: [[Option<linear::LinearPipes>; linear::Terms::COUNT]; 4],
     /// Blob and planar shadows over a scene of linear light.
     pub shadow: Option<shadow::ShadowPipes>,
     /// The copies, in and out (the copy route's).
@@ -353,7 +352,7 @@ pub(super) struct Needs<'a> {
     /// The GPU T&L path has draws among them.
     pub mesh: Option<&'a gpu_tnl::MeshSource>,
     /// The linear-light tier has: what its frame compiles.
-    pub linear: Option<(&'a linear::LinearSource, linear::Terms, bool)>,
+    pub linear: Option<(&'a linear::LinearSource, linear::Terms, linear::Maps)>,
     /// Blob or planar shadows are drawn over a scene of linear light.
     pub shadows: bool,
 }
@@ -363,7 +362,7 @@ pub(super) struct Needs<'a> {
 pub(crate) enum Part {
     Base,
     Mesh,
-    Linear(linear::Terms, bool),
+    Linear(linear::Terms, linear::Maps),
     Shadow,
     Copies,
 }
@@ -372,7 +371,7 @@ pub(crate) enum Part {
 pub(crate) enum BuiltPart {
     Base(Box<Base>),
     Mesh(Box<gpu_tnl::BlendPipes>),
-    Linear(linear::Terms, bool, Box<linear::LinearPipes>),
+    Linear(linear::Terms, linear::Maps, Box<linear::LinearPipes>),
     Shadow(Box<shadow::ShadowPipes>),
     Copies([wgpu::RenderPipeline; 2]),
 }
@@ -478,15 +477,15 @@ impl BlendSource {
                 format,
                 hdr,
             ))),
-            Part::Linear(terms, lamps) => {
+            Part::Linear(terms, maps) => {
                 let v = linear::Variant {
                     terms,
-                    lamps,
+                    maps,
                     hdr,
                     ms,
                 };
                 let src = linear.expect("asked for with the linear tier's");
-                BuiltPart::Linear(terms, lamps, Box::new(src.blend_pipes(device, v, float)))
+                BuiltPart::Linear(terms, maps, Box::new(src.blend_pipes(device, v, float)))
             }
             Part::Shadow => BuiltPart::Shadow(Box::new(shadow::ShadowPipes::linear(
                 device,
@@ -516,8 +515,7 @@ impl BlendSet {
         match part {
             Part::Base => self.base.is_some(),
             Part::Mesh => self.mesh.is_some(),
-            Part::Linear(t, false) => self.linear[t as usize].is_some(),
-            Part::Linear(t, true) => self.lamps[t as usize].is_some(),
+            Part::Linear(t, maps) => self.linear[maps.index()][t as usize].is_some(),
             Part::Shadow => self.shadow.is_some(),
             Part::Copies => self.copies.is_some(),
         }
@@ -532,8 +530,7 @@ impl BlendSet {
             Part::Base => (self.base.as_ref())
                 .map_or_else(Vec::new, |b| vec![b.scene.filler(), b.water.filler()]),
             Part::Mesh => self.mesh.iter().map(Family::filler).collect(),
-            Part::Linear(t, false) => linear(&self.linear[t as usize]),
-            Part::Linear(t, true) => linear(&self.lamps[t as usize]),
+            Part::Linear(t, maps) => linear(&self.linear[maps.index()][t as usize]),
             Part::Shadow => self.shadow.iter().map(|s| s.0.filler()).collect(),
             Part::Copies => Vec::new(),
         }
@@ -550,15 +547,11 @@ impl BlendSet {
                 None => self.base = Some(p),
             },
             BuiltPart::Mesh(p) => family::keep(&mut self.mesh, *p),
-            BuiltPart::Linear(t, lamps, p) => {
-                let by = if lamps {
-                    &mut self.lamps
-                } else {
-                    &mut self.linear
-                };
-                match &by[t as usize] {
+            BuiltPart::Linear(t, maps, p) => {
+                let slot = &mut self.linear[maps.index()][t as usize];
+                match slot {
                     Some(there) => there.adopt(&p),
-                    None => by[t as usize] = Some(*p),
+                    None => *slot = Some(*p),
                 }
             }
             BuiltPart::Shadow(p) => match &self.shadow {
@@ -666,7 +659,7 @@ impl LinearBlendGpu {
             needs.mesh.map(|_| Part::Mesh),
             needs
                 .linear
-                .map(|(_, terms, lamps)| Part::Linear(terms, lamps)),
+                .map(|(_, terms, maps)| Part::Linear(terms, maps)),
             needs.shadows.then_some(Part::Shadow),
             (needs.route == Route::Copy).then_some(Part::Copies),
         ];

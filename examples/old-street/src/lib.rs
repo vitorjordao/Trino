@@ -23,12 +23,13 @@ mod street;
 
 use core::fmt::Write as _;
 
+use trino_core::math3d::{cos, sin, sqrt};
 use trino_core::physics::{Aabb, MeshInstance, Solid};
 #[cfg(feature = "draw")]
 use trino_core::vis::{CellEnv, CellGroups, Cells, blend_env};
 use trino_core::{
-    Audio, Camera3, Color, Game, InputState, Light, Mat34, Material, ModelId, Platform, Renderer,
-    StateHasher, TextBuf, TextParams, Vec2, Vec3,
+    Audio, Camera3, Color, Game, InputState, Light, Mat34, Material, ModelId, Platform, Rect,
+    Renderer, StateHasher, TextBuf, TextParams, Vec2, Vec3,
 };
 #[cfg(feature = "draw")]
 use trino_core::{GroupId, LightPicker, LightView, LoadState};
@@ -58,6 +59,27 @@ const SWING: f32 = -96.0;
 /// The character model, and what scales it to about 1.6 m.
 const BODY_MODEL: &str = "models/robot";
 const BODY_SCALE: f32 = 0.8;
+
+/// The N64 draws the far land (`models/street_far_low`) as a flat band of the
+/// hills' color up to their skyline: the mesh, split for fog and clipped at
+/// the near plane, cost 10 ms of CPU a frame (`docs/OLD_STREET.md`).
+const FAR_BAND: bool = cfg!(target_os = "none");
+const FAR_LAND: ModelId = ModelId::from_path("models/street_far_low");
+/// The far hills' color, as the N64 drew them.
+const HILLS: Color = Color::rgb(80, 86, 46);
+/// How high their skyline stands over the horizon, as a slope.
+const SKYLINE: f32 = 0.1;
+
+/// The screen row of the far hills' skyline, on a screen `height` tall.
+fn skyline(camera: &Camera3, height: f32) -> f32 {
+    let d = camera.target - camera.eye;
+    let flat = sqrt(d.x * d.x + d.z * d.z).max(1e-3);
+    let pitch = d.y / flat;
+    // The skyline's angle above the view's, and half the view's, as slopes.
+    let above = (SKYLINE - pitch) / (1.0 + SKYLINE * pitch);
+    let half = sin(camera.fov_y * 0.5) / cos(camera.fov_y * 0.5);
+    (height * 0.5 * (1.0 - above / half)).clamp(0.0, height)
+}
 
 /// Sky while the street is not loaded.
 const SKY: Color = Color::rgb(168, 192, 218);
@@ -359,7 +381,7 @@ impl OldStreetGame {
         };
         let sets = code::surface_sets();
         for node in code::NODES {
-            if node.model.is_none() {
+            if node.model.is_none() || (FAR_BAND && node.model == Some(FAR_LAND)) {
                 continue;
             }
             // The leaves, where the simulation has the door. Swung, the room's
@@ -444,6 +466,11 @@ impl Game for OldStreetGame {
         #[cfg(not(feature = "draw"))]
         let drawn = false;
         if drawn {
+            if FAR_BAND {
+                // Before any 3D: 2D writes no depth, so the street draws over it.
+                let y = skyline(&camera, self.screen.y);
+                r.fill_rect(Rect::new(0.0, y, self.screen.x, self.screen.y - y), HILLS);
+            }
             #[cfg(feature = "draw")]
             self.draw_street(r, &camera);
         } else {
@@ -503,3 +530,30 @@ impl Game for OldStreetGame {
 
 #[cfg(feature = "hot-reload")]
 trino_game_api::export_game!(OldStreetGame);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The band starts where the far hills' skyline stands: above the middle
+    /// for a level camera, higher when it looks down.
+    #[test]
+    fn the_far_skyline_follows_the_cameras_pitch() {
+        let at = |drop: f32| {
+            let camera = Camera3 {
+                eye: Vec3::new(0.0, drop, 4.0),
+                target: Vec3::ZERO,
+                fov_y: 1.0,
+                ..Camera3::DEFAULT
+            };
+            skyline(&camera, 240.0)
+        };
+        let level = at(0.0);
+        assert!(
+            (level - (120.0 - 120.0 * SKYLINE / 0.5463)).abs() < 0.5,
+            "{level}"
+        );
+        assert!(at(1.0) < level && at(-1.0) > level);
+        assert_eq!(at(40.0), 0.0);
+    }
+}

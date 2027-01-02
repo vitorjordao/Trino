@@ -4505,7 +4505,10 @@ cargo test --workspace
   shears a piece with a collider (a run on a slope) must give physics an upright, turned box
   of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
-  add data as a new section instead of changing the base layout.
+  add data as a new section instead of changing the base layout. A new section the bake
+  writes goes into `products::merge::MERGEABLE` too, or every model that has it is left out
+  of static merging and proxies (`RLFW` did), and into `MeshData::from_tmdl`, or merged
+  clusters and burned decals drop it.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web
   (`MAX_JOINTS_WIDE`; `POSE_JOINTS` is the size of the stack arrays of the build you are in),
   parents before children, one skin per file, heaviest weight wins.

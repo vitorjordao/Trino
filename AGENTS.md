@@ -455,6 +455,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
   development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
   console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+  Its comparison with a shell on the edges and screen-space displacement is in the ADR: D is
+  closed, C is left open as a possible PC and Web feature.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -2841,6 +2843,9 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Parallax on a model with `relief_edges` tears its edges** into slivers at grazing angles
+  (ADR 0124 §6): the march's frame comes from the notches' leaning triangles. Give the model a
+  material without `parallax`. Fading the march by the lean only made saw teeth.
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles

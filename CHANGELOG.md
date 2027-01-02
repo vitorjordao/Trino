@@ -337,7 +337,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `divisions` names it (`n64`, `3ds`); the PC's console profiles draw the console's. `model inspect`
   and the editor (Model › Relief edges) count the triangles, and `model inspect` says when a closed
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
-  bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  bytes. Give such a model a material without `parallax`: together the edge tears at grazing
+  angles. Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
   GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or

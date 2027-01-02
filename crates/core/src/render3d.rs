@@ -966,6 +966,12 @@ impl<'a> Mesh<'a> {
             }
             at = body_at + len;
         }
+        // A skinned mesh's spare words are its joints': it marches whole,
+        // and no path reads a share (the bake writes none).
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if mesh.skeleton.is_some() {
+            mesh.march = None;
+        }
         // Four weights replace two.
         if mesh.wide.is_some() {
             mesh.blend = None;
@@ -6487,6 +6493,13 @@ pub(crate) mod tests {
         let mesh = Mesh::from_tmdl(&blob).unwrap();
         assert!(mesh.has_march_weights());
         assert_eq!(mesh.march_weight(n - 1), (n - 1) as u8);
+        // A skinned mesh marches whole.
+        let mut skinned = skinned_cube();
+        let n_skinned = Mesh::from_tmdl(&skinned).unwrap().vertex_count;
+        section(&mut skinned, b"RLFW", &std::vec![0; n_skinned]);
+        let skinned = Mesh::from_tmdl(&skinned).unwrap();
+        assert!(!skinned.has_march_weights());
+        assert_eq!(skinned.march_weight(0), 255);
         let again = Mesh::from_layout(&blob, &mesh.layout(&blob));
         assert_eq!(again.march_weight(1), 1);
         let mut bad = cube_tmdl();

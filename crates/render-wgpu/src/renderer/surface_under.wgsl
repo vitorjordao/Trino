@@ -42,7 +42,9 @@ fn surf_under_tri(w: vec4<f32>) -> vec4<f32> {
 // The GPU path's vertex: two numbers of 12.12, with a sign, in the bytes a
 // still mesh has no joint in (`gpu_tnl::under_bytes`).
 fn surf_under_mesh(skin: vec4<u32>, skin2: vec4<u32>) -> vec4<f32> {
-    let u = extractBits(i32(skin.x | (skin.y << 8u) | (skin.w << 16u)), 0u, 24u);
-    let v = extractBits(i32(skin2.y | (skin2.z << 8u) | (skin2.w << 16u)), 0u, 24u);
+    // (Sign extended by shifts: `extractBits` is `bitfieldExtract` in GLSL,
+    // which ES 3.00, so WebGL2, doesn't have.)
+    let u = bitcast<i32>((skin.x | (skin.y << 8u) | (skin.w << 16u)) << 8u) >> 8u;
+    let v = bitcast<i32>((skin2.y | (skin2.z << 8u) | (skin2.w << 16u)) << 8u) >> 8u;
     return vec4<f32>(f32(u) / 4096.0, f32(v) / 4096.0, 0.0, 1.0);
 }

@@ -208,10 +208,6 @@ fn a_console_session_streams_and_replays_through_its_debug_channel() {
         s.finish();
     }
     assert!(out.iter().any(|l| l.starts_with("TRINO_REPLAY: ok frames=90 checked=90") && l.contains("on 3ds")), "{out:?}");
-    assert!(
-        out.iter().any(|l| l == "TRINO_PROGRESS: replay frame 60\n"),
-        "{out:?}"
-    );
     // LineSink alone: the same bytes back.
     let mut lines2 = Vec::new();
     let mut sink = LineSink::new(|l: &str| lines2.push(l.to_string()));

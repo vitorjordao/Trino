@@ -163,7 +163,15 @@ pub struct OldStreetGame {
     covered: bool,
     room_ready: bool,
     near_door: bool,
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    frames: u32,
 }
+
+/// A console says how far the walk is this often (a second of play): its
+/// frames are slow enough for a silent replay to read as a hang to an
+/// emulator's idle limit.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+const PROGRESS_FRAMES: u32 = 60;
 
 impl OldStreetGame {
     pub fn new(screen: Vec2) -> Self {
@@ -176,6 +184,8 @@ impl OldStreetGame {
             covered: false,
             room_ready: false,
             near_door: false,
+            #[cfg(any(target_os = "none", target_os = "horizon"))]
+            frames: 0,
         }
     }
 
@@ -341,6 +351,18 @@ impl Game for OldStreetGame {
         dt: f32,
     ) {
         self.update(input, audio, dt);
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            self.frames = self.frames.wrapping_add(1);
+            if self.frames.is_multiple_of(PROGRESS_FRAMES) {
+                let mut line = trino_core::TextBuf::<48>::new();
+                let _ = core::fmt::Write::write_fmt(
+                    &mut line,
+                    format_args!("TRINO_PROGRESS: walk frame {}\n", self.frames),
+                );
+                platform.log(line.as_str());
+            }
+        }
         let ready = platform.load_group(GroupId::from_name(STREET_GROUP)) == LoadState::Ready;
         if self.view.is_none() && ready {
             self.view = Some(View::new());

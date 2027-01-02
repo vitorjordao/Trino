@@ -733,8 +733,8 @@ fn run_web(
 
 /// The walk draws the whole street: on an emulator or a software GPU a frame
 /// takes a second or more, so the whole-run limits are raised where the caller
-/// set none. The idle limit stays: the console prints its progress
-/// ([`trino_core::replay::PROGRESS_FRAMES`]).
+/// set none. The idle limit stays: on a console the walk's game prints its
+/// progress (`TRINO_PROGRESS`).
 fn patience() {
     for key in ["TRINO_EMU_TIMEOUT", "TRINO_WEB_TIMEOUT"] {
         if std::env::var_os(key).is_none() {

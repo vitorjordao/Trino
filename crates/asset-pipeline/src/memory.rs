@@ -356,6 +356,9 @@ pub fn plan_of_the_rest(
     if matches!(platform, Platform::Pc | Platform::Web) {
         for name in manifest.palettes.keys() {
             let logical = format!("surfaces/{name}");
+            if !manifest.palette_bakes_for(&logical, platform) {
+                continue;
+            }
             let bytes = crate::palette::texture_bytes(assets_root, &manifest, platform, &logical)?;
             add(&logical, "palette", MemoryCategory::Textures, bytes);
         }

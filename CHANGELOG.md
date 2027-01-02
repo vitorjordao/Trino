@@ -130,6 +130,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   surface first drawn after a background warm-up draws flat for the frames until they are in.
   After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
   `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
+- **A level that loads under a loading screen or a story's panel is warmed for its own light** (PC
+  and Web, [ADR 0123](docs/adr/0123-surface-palettes.md), GitHub #380). The pipelines of its palettes and
+  grounds followed what frames drew with, and a frame of 2D alone drew with no light: the level's first
+  frame compiled them. Now its request counts (`with_linear`, `with_cascades`); the scene player names
+  its scene's cascades and surfaces, and so does the old street's game.
 - **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
   with everything of this release, against a floor of 32 KB. Its steps are built by size and the
   probes no N64 reaches are left out of the ROM; no golden or ceiling moved.
@@ -375,7 +380,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   or the second color set), with dirt and occlusion beside it, and the PC and the Web blend them by height,
   tinted per instance (`palette_tint`) in one draw. The consoles draw each surface's mean color.
   A palette material takes `parallax`, which marches the palette's own heights. `cargo xtask palette
-  list|inspect|check`. A model without a palette bakes byte for byte as before.
+  list|inspect|check`. A model without a palette bakes byte for byte as before. A palette that only
+  models left out of the PC and the Web by `platforms` name is not baked for them. `access check` asks no
+  color-vision icon of a `palette_only` sprite, which is never drawn as one.
   `kit check` holds a kit's `palette` to its parts' palette models, and `model inspect` lists the surface
   masks of a glTF that names no palette.
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
@@ -441,6 +448,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
   working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
   until your own `unload_group`, even after `CellGroups` that streamed it lets go.
+- **The old street after the environment art** (GitHub #361): surface maps, levels of detail, trims,
+  kit runs, projected marks and house A's broken corners, cascades, AO Low and a warmer ground.
+  [docs/OLD_STREET.md](docs/OLD_STREET.md) has the baseline beside it, what each feature costs and
+  what is still over 16.6 ms at 1080p High.
 - **Walking into a house** (GitHub #361): `examples/old-street` is a game that walks from the old
   street into house A and back, on the character controller, with the door waiting for its room and a
   versioned recording that ends on one hash. `TRINO_GAME=old-street cargo run -p trino-app-pc`;
@@ -471,7 +482,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
-  target to those asset groups' models (the engine's own holds the old street alone).
+  target to those asset groups' models (the engine's own holds the old street alone). Surface palettes count:
+  `texture report` and the budget have a line for each on the PC and the Web, and a palette model's surfaces are
+  measured one by one on those platforms.
 - **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
   grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
   [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.

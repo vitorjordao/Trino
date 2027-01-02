@@ -297,20 +297,8 @@ def garden():
 
 
 def planting():
-    """Ivy on the walls, grass at their feet, bushes and trees."""
+    """Ivy on the walls, bushes and trees. The grass is the scene's lawn (`LAWN`)."""
     out, name = [], numbered()
-    tuft = lambda s, d, size=1.0: out.append(part(name("grass"), "grass_card", *at(s, d), ground(s, d) if abs(d) > 2.3 else rise(s), spread(0, 360, s * 31, d * 17), size=size))
-    for i in range(46):   # the feet of the walls, and between kerb and wall
-        s = -13.0 + 56.0 * (i + spread(0, 0.8, i, 1)) / 46
-        tuft(s, 2.80 + spread(-0.12, 0.06, i, 2), spread(0.55, 1.05, i, 3))
-        s = -13.0 + 56.0 * (i + spread(0, 0.8, i, 4)) / 46
-        if abs(s - STAIR_S) > 1.0:
-            tuft(s, -2.68 + spread(-0.05, 0.12, i, 5), spread(0.55, 1.05, i, 6))
-    for i in range(60):   # the gardens
-        s, d = spread(-12, 2, i, 7), spread(3.6, 9.0, i, 8)
-        tuft(s, d, spread(0.8, 1.5, i, 9))
-        s, d = spread(-12, 12, i, 10), spread(-3.9, -7.0, i, 11)
-        tuft(s, d, spread(0.8, 1.5, i, 12))
     for s, d, top in ((-9.6, -EDGE, TIER[0][2]), (-8.5, -EDGE, TIER[0][2]), (0.4, -EDGE, TIER[1][2]), (6.2, -EDGE, TIER[2][2]), (7.2, -EDGE, TIER[2][2])):
         x, y = at(s, d + 0.10)
         out.append(part(name("ivy"), "ivy_card", x, y, top - 2.15, heading(s), size=1.0))
@@ -509,11 +497,15 @@ def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
+    # The ground and the far ring are drawn after the other opaque meshes, as the sky is
+    # (`order: 1`): little of them shows past the houses, and a hidden pixel is not shaded.
     for m in ("ground", "cobbles", "far"):
-        worlds.append(ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"))', "" if m == "far" else STILL, NO_CONSOLE))
+        last = "" if m == "cobbles" else ', material: Some("materials/old-street/surroundings")'
+        worlds.append(ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"{last}))', "" if m == "far" else STILL, NO_CONSOLE))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
+    worlds.append(ent("lawn", pose(0, 0, 0), LAWN, NO_CONSOLE))
     for i in range(len(plan.STRETCHES)):
         worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE, MERGED))
     worlds.append(ent("far-light", pose(0, 0, 0), 'model: Some((path: "models/street_far_low"))', ONLY_CONSOLE, MERGED))
@@ -542,6 +534,7 @@ def scene():
         camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),
         light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236)),
         fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
+        wind: Some((direction: (1.0, 0.4), strength: 0.2, gust: 0.4)),
         ao: Some((radius: 0.55, intensity: 1.0, quality: Low)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),
         shadows: Some((distance: 60.0, map_size: 1024, cascades: 3)),
@@ -552,6 +545,11 @@ def scene():
     ],
 )
 """
+
+
+# The grass at the walls' feet and in the gardens (issue #374): a scatter over pieces of the
+# drawn ground (`old_street_layout.lawn_ground`), on the PC and the Web.
+LAWN = 'foliage: Some((rules: "foliage/street", area: Mesh("models/street_lawn")))'
 
 
 MATERIAL_FILES = {

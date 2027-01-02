@@ -40,7 +40,9 @@ the manifest, [ASSETS.md](ASSETS.md).
 
 Most places that look wrong were wrong at stage 4. Go back there before adding anything.
 
-<!-- PICTURE (another lane): the old street's `street` camera at stages 4, 6, 8 and 9. -->
+![Four views of the same crooked street: plain grey boxes under a sun; the finished stone and timber houses on a bare road; the same with a handcart, ivy, grass, bushes and stains; and the same under a low warm sun with long shadows](media/environment-art/stages.jpg)
+
+*The old street's `street` camera at stages 4, 6, 8 and 9, each derived from the finished scene.*
 
 ## Far, edge, near
 
@@ -51,7 +53,9 @@ Most places that look wrong were wrong at stage 4. Go back there before adding a
 
 Mark surfaces, not houses. The side of a house by the road is near, and its back is far.
 
-<!-- PICTURE (another lane): the old street's `birdseye` camera with far, edge and near in three colors. -->
+![The old street from above in three colors: the ground, the kerbs, the garden walls and the ground floors facing the road red; roofs, chimneys, corner stones and upper floors yellow; the backs of the houses, the trees and the land behind blue](media/environment-art/far-edge-near.jpg)
+
+*The `birdseye` camera by this rule: red is near, yellow is edge, blue is far. The ground is one mesh and has one color.*
 
 ## Build a house
 
@@ -78,7 +82,9 @@ from one that works:
 blender -b --factory-startup -P .agents/skills/environment-art/references/cottage.py -- <engine folder> <project folder>
 ```
 
-<!-- PICTURE (another lane): the drawing beside the finished front. -->
+![On the left a line drawing of a cottage front with a person 1.75 m tall, a door, a window, posts, stone below and plaster above; on the right the same front as the engine draws it, with the door, the window and the posts in the same places](media/environment-art/cottage.jpg)
+
+*The cottage's front: the drawing from the script's own measures, and the model it builds.*
 
 **In the manifest** (`assets/manifest.toml`): `mirror_x = true`, or the door is drawn on the other
 side; `submeshes = true` and `textures = { stone = "sprites/stone", .. }` for a house with several
@@ -145,7 +151,10 @@ Platforms).
 | A decal | Yes | Yes | Yes, but each costs the CPU: few, or painted into the colors |
 | Plants | Every plant | Merged patches, from models made for it | The same with the Expansion Pak; none without |
 
-<!-- PICTURE (another lane): the old street's `street` camera on PC, 3DS and N64. -->
+![The old street's street camera on PC, 3DS and N64](media/old-street/targets.jpg)
+
+The old street's `street` camera: PC, 3DS and N64, each drawn by the PC renderer in that target's
+look (not an ares or Azahar frame).
 
 ## What is there, and what is not
 

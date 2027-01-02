@@ -730,7 +730,14 @@ In the order of what paid (ares, frames 61 on; `docs/OLD_STREET.md` has the tabl
 - **Per-frame uploads:** `tex_upload` in the `--trace` counters; ordering RSP draws by texture halved
   them (1 ms).
 - **No gain:** snapping the camera so that its rotation stays bit for bit (`memo_miss` did not move:
-  textured commands are only reused unmoved).
+  textured commands were then only reused unmoved).
+- **A textured draw is moved from the memo when only its translation changed** (2027-01-02): count the
+  rebuilds first (a measurement patch on the runner: textured rebuilds, their µs, the ones whose
+  old entry only needed moving, frames the view turned). On the walk: 15.9 rebuilds a frame, 5.7 of
+  them movable, and 59% of frames turned the camera, which no memo covers.
+- **The CPU sampler on one part of the frame:** start and stop it around `update_with` only (patch
+  `prof::sample` to accumulate), then take self time per function from `nm -S -C`. The walk's
+  simulation was two thirds the ground's collision-mesh queries.
 
 ## Workflow for a perf change
 

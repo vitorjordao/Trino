@@ -1332,6 +1332,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
+/// | a table in the chunk directory (doors, cell environments) or a flagged cell volume | v22 ([`TSCN_CHUNKS_VERSION`]) |
 /// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
 /// | a palette, a fourth or projected slot or a waterline in a set | v24 ([`TSCN_PALETTE_VERSION`]) |
 /// | a painted instance, its `PNTM` chunk (with or without the rest) | v25 ([`TSCN_PAINT_VERSION`]) |
@@ -1339,10 +1340,6 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 /// | shadows that ask for sun cascades (with or without the rest) | v28 ([`TSCN_CASCADES_VERSION`]) |
 /// | a wind (with or without the rest) | v29 ([`TSCN_WIND_VERSION`]) |
-///
-/// v29 (issue #374, ADR 0130 §12): v23's environment, then 12 bytes of the
-/// scene's wind at [`TSCN_ENV_WIND_AT`]: its direction as two `i16`, its
-/// strength and its gust ([`BakedScene::wind`]).
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -1430,6 +1427,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// one ([`node_surfaces_with_sets`]). Only the PC's and the Web's bakes write
 /// it. `parse` does not look at it ([`BakedScene::validate_surface_sets`]).
 ///
+/// v24 (issues #367 and #188, ADR 0123): v23's layout, with a surface set
+/// that has a palette, a fourth or projected slot or a waterline.
+///
+/// v25 (issue #372, ADR 0128): some instance is painted. v23's layout, with
+/// the chunk `PNTM`: each painted node and the blob of its mask.
+///
 /// v26 (issue #374, ADR 0130): the scene has plants. v22's layout with the 8
 /// bytes of v23 at the environment's end (zero without that table), and the
 /// chunk `FOLI` ([`crate::foliage::foli_ids`]) names the blobs they are in.
@@ -1438,7 +1441,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// ([`LOD_LINES`]), with its reach in the word an impostor has its size in
 /// ([`Lods::reach`]). v23's layout otherwise, with a table of sets of length 0
 /// where no material has maps; an older reader would square the distance and
-/// never move it with the picture. (v24 and v25 are other parts of issue #381.)
+/// never move it with the picture.
 ///
 /// v28 (issue #379, ADR 0135): the scene's shadows ask for sun cascades.
 /// v27's layout, with a chunk [`TSCN_CASCADES_TAG`] of
@@ -1446,8 +1449,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// `f32` cascade split. [`BakedScene::shadows`] reads it on the PC and the
 /// Web; the consoles draw no shadow map and leave it alone.
 ///
-/// Readers take v8 to v23 and v26 to v28; an older reader refuses what is
-/// above its version.
+/// v29 (issue #374, ADR 0130 §12): v23's environment, then 12 bytes of the
+/// scene's wind at [`TSCN_ENV_WIND_AT`]: its direction as two `i16`, its
+/// strength and its gust ([`BakedScene::wind`]).
+///
+/// Readers take v8 to v29; an older reader refuses what is above its
+/// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).

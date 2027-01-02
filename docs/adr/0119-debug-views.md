@@ -92,13 +92,16 @@ What follows from it:
 | `depth` | meters along the view | white at the near end of the range, black at the far one (0 to 50 m unless asked) |
 | `gloss`, `metal` | 0 to 1 | the occlusion / roughness / metalness map's where the surface has one, else the material's; the frame's wetness is not in it |
 | `occlusion` | 0 to 1 | the surface's own (its map's, else 1) times the screen's, when the scene asks for it |
-| `masks` | three weights | a layered surface's control (times the vertex color of a weighted one), else the vertex color as baked. The dirt and index channels of #367 don't exist yet |
+| `masks` | three weights | a layered surface's control (times the vertex color of a weighted one), else the vertex color as baked. A palette draw (ADR 0123): how much the triangle's first and second corners weigh, and the painted dirt; its occlusion is the `occlusion` view's |
 | `lod` | the level picked | §4 |
 | `batches` | the draw call's number | copies merged into one call have one color |
 | `overdraw` | how many times the pixel was shaded | counts the 3D, shadows once each, and the holes of a cut texture (they were shaded). An upper bound: the GPU may skip more |
 | `wire` | the triangles' edges | over the lit frame |
 | `steps` | samples of a parallax's march | ADR 0122 §9: none past its fade or with none; the shadow's and the normal's reads are not counted |
 | `density` | texels of the surface's own texture per meter of the world | grey within the tolerance of the target, toward blue to a quarter of it, toward red to four times it (`texel_density::view_color`); dark grey (64) without a texture |
+
+A palette surface's index has no look of its own: `masks` shows weights, a triangle names up to
+three surfaces and a pixel has no single index. `base` shows what each surface puts there.
 
 **`density`** is worked out per pixel from the screen's derivatives of `uv × texture size` and of the
 world position: `sqrt(texels / area)`, ADR 0120's number, exact inside a triangle because both are
@@ -186,6 +189,12 @@ so that water, liquids, cutoffs, toon bands and outlines are in it. The thumbnai
   (`what_a_view_costs_at_1080p`, run before the levels of detail were merged. The CPU T&L cells of
   `overdraw` and `wire` were measured later the same day, alone, with
   `TRINO_VIEW_COST=overdraw,wire`: median clocks 1,875 and 1,800 MHz.)
+
+  `steps` and `density` were measured on 2027-01-02 with
+  `TRINO_VIEW_COST=steps,density`, on a later tree whose lit frame took 9.3 ms (GPU
+  T&L) and 13.9 ms (CPU T&L), median clock 2,000 MHz: `steps` added 0.65 and 3.65 ms,
+  `density` 1.22 and 3.64 ms. The scene has no parallax surface, so `steps` marched
+  nothing: that is the cost of the view, not of a march.
 - A new kind of `Segment` or `MeshPass` must be drawn by `draw_view` too, or it is missing from every
   view. `crates/platform-pc/tests/debug_view.rs` holds each view to a ray cast against the scene on
   both T&L paths.

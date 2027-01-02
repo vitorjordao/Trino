@@ -1,0 +1,14 @@
+// The consoles' palette wall (issue #367): `tools/palette_wall.py` makes its
+// model and textures. Only the N64 and the 3DS bake the model, and the
+// `surface palette` step of their self-tests draws it.
+(
+    version: 1,
+    span_m: 1.0,
+    entries: [
+        (index: 0, name: "plaster", color: "sprites/selftest_pal_plaster", tint: "walls"),
+        (index: 1, name: "brick", color: "sprites/selftest_pal_brick"),
+        (index: 2, name: "moss", color: "sprites/selftest_pal_moss"),
+    ],
+    tints: [(name: "walls", color: "#ffffff")],
+    dirt: "sprites/selftest_pal_dirt",
+)

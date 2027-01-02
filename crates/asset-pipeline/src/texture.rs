@@ -671,6 +671,9 @@ pub struct TextureReport {
     /// Every format `auto` measured, at level 0 (empty for a declared
     /// format).
     pub candidates: Vec<Candidate>,
+    /// What a surface palette's arrays and dirt would take as RGBA8 (`None`:
+    /// one image of `width`×`height`).
+    pub rgba8: Option<u64>,
 }
 
 impl TextureReport {
@@ -682,6 +685,9 @@ impl TextureReport {
 
     /// The same texture as RGBA8, its levels counted.
     pub fn rgba8_bytes(&self) -> u64 {
+        if let Some(bytes) = self.rgba8 {
+            return bytes;
+        }
         match self.levels {
             1 => self.width as u64 * self.height as u64 * 4,
             _ => trino_core::mip::rgba8_chain_bytes(self.width, self.height) as u64,
@@ -839,7 +845,8 @@ pub fn inspect(
         .collect()
 }
 
-/// One texture of a project in `texture report`.
+/// One texture of a project in `texture report`: a sprite, a font atlas or a
+/// surface palette (`surfaces/<name>`, its two arrays and its dirt).
 #[derive(Clone, Debug)]
 pub struct TextureEntry {
     pub logical: String,
@@ -848,7 +855,9 @@ pub struct TextureEntry {
 }
 
 /// Every sprite and font atlas of the project at `assets_root` on each of
-/// `platforms`, in manifest order (`texture report` sorts them).
+/// `platforms`, then every surface palette on the PC and the Web (a console
+/// holds none: its models have the mean colors), in manifest order
+/// (`texture report` sorts them).
 pub fn report_project(
     assets_root: &std::path::Path,
     platforms: &[crate::Platform],
@@ -861,6 +870,18 @@ pub fn report_project(
         .filter(|(_, d)| !d.palette_only)
         .map(|(n, _)| format!("sprites/{n}"))
         .chain(manifest.fonts.keys().map(|n| format!("fonts/{n}")));
+    let palettes = manifest.palettes.keys().filter_map(|name| {
+        let logical = format!("surfaces/{name}");
+        let platforms: Vec<_> = platforms
+            .iter()
+            .filter(|p| matches!(p, crate::Platform::Pc | crate::Platform::Web))
+            .map(|&p| {
+                let r = crate::palette::report(assets_root, &manifest, p, &logical);
+                (p, r)
+            })
+            .collect();
+        (!platforms.is_empty()).then_some(TextureEntry { logical, platforms })
+    });
     Ok(logicals
         .map(|logical| {
             let platforms = platforms
@@ -880,6 +901,7 @@ pub fn report_project(
                 .collect();
             TextureEntry { logical, platforms }
         })
+        .chain(palettes)
         .collect())
 }
 
@@ -946,6 +968,7 @@ pub fn report(platform: crate::Platform, choice: Choice, width: u32, height: u32
         } else {
             Vec::new()
         },
+        rgba8: None,
     }
 }
 

@@ -3,7 +3,7 @@
 Status: accepted (January 2027). Issue #374. Formats: `assets/foliage/<name>.foliage.ron` v1,
 `TFOL` v1, the scene's `foliage` field (scene v18, prefab v15), `<paint>.plants.ron` v1, the
 `FOLI` chunk (TSCN v26), the scene's `environment.wind` (TSCN v29). Impostors far away were
-measured and left out (§13); the overdraw view (issue #362) is open.
+measured and left out (§13).
 
 ## Context
 
@@ -81,8 +81,8 @@ The flutter's mask is the height above the root, unless the model says (§12).
 `tools/blender/foliage_models.py` makes a grass tuft (24 triangles), a fern (60), a patch of
 ivy (36) and a bush (72): flat vertex colors, no textures, roots at the origin, normals leaning
 up so both sides of a blade are lit alike. Origin `original`, CC0-1.0. They are in the
-manifest in their own group, on the PC and the Web only: no console bake changes until the
-console patches exist.
+manifest in their own group, on the PC and the Web only: no console bake changes, and a console
+scene that uses them grows nothing (§7).
 
 ### 6. The scene's `foliage` is a products stage
 
@@ -295,6 +295,9 @@ drawn) and 5.72 ms from the middle (12 362 drawn), the frame with plants less th
 | Raster and shading at one sample | 0.96 | 0.86 |
 | 4x MSAA on top | 3.91 | 3.34 |
 
+(§13's 1.6 ms is the same lawn without MSAA from another camera, so the two agree: the plants
+are cheap and the four samples are not.)
+
 Overdraw is low (1.54 and 2.07 shaded fragments per covered pixel with the plants) and the
 plants have no alpha test. `xtask --test foliage_bench` measures it.
 
@@ -311,6 +314,11 @@ edges smooth. It comes within 0.31 ms from the edge and meets 3 ms from the midd
 30 m alone give 5.26 / 5.04 and half the plants alone 4.40 / 3.34, so it takes both. MSAA is
 the largest single part (3.91 of the 6.98 ms) but is a quality preset's choice for the whole
 picture, not the foliage's.
+
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): a lawn of 9,325 plants (144 draws) at
+Medium adds 1.15 ms of GPU to the bare ground, and 1.07 ms with the wind: the wind is not measurable
+apart (two rounds).
 
 ## Rejected
 

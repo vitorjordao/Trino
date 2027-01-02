@@ -1571,10 +1571,16 @@ fn boot_test(
         let msg =
             crate::fbgolden::check_close(root, "3ds", "texture_formats", img, bless, 3.0, 0.02)?;
         println!("[3ds] golden frame (texture formats): {msg}");
-        // The demo story (issue #380), top and touch screen. Its goldens
-        // are blessed on a machine with Azahar: without them the frames are
-        // only written to `target/3ds/`.
-        for (i, name) in [(5, "story"), (6, "story_bottom")] {
+        // The demo story (issue #380), top and touch screen, then the decal
+        // corner and the palette wall (ADR 0129, 0123). These goldens are
+        // blessed on a machine with Azahar: without one a frame is only
+        // written to `target/3ds/`.
+        for (i, name) in [
+            (5, "story"),
+            (6, "story_bottom"),
+            (7, "decals_corner"),
+            (8, "palette_mean"),
+        ] {
             let img = frames
                 .get(i)
                 .ok_or_else(|| format!("{name} golden frame: not dumped"))?

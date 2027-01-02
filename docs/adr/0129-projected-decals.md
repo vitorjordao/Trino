@@ -123,10 +123,9 @@ the N64 is alpha tested, not blended, so the marks have hard dithered edges ther
 
 `sprites/decals` (64 × 64, `tools/decal_sheet.py`, material `materials/grime`) stays as the
 self-test's sheet. Its step (`decals`, every target) draws the corner of two walls and a
-sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares and
-the browsers keep the frame as a golden, `decals_corner`. Azahar runs the step and its probes
-but keeps no picture of it: the 3DS host was never told to dump that frame. No flicker over small camera moves at 1, 10
-and 50 m is `crates/platform-pc/tests/decal_corner.rs`.
+sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares,
+Azahar and the browsers keep the frame as a golden, `decals_corner`. No flicker over small camera moves
+at 1, 10 and 50 m is `crates/platform-pc/tests/decal_corner.rs`.
 
 ### 8. Over a parallax (issue #366)
 
@@ -196,6 +195,10 @@ angle: marks need a clear border, as the starter's have.
 
 ## Measured
 
+**In a browser** (WebGL2 at 1080p on the Renoir iGPU, GPU time;
+[how](0118-old-street.md#a-features-time-in-a-browser)): the old street without its decals is 0.7 ms
+cheaper at the street camera (rounds 0.5 to 1.0) and 0.1 ms at a house's wall, at Medium.
+
 A GitHub runner (4 CPUs, 16 GB), release build, 2027-01-01
 (`tests/decals.rs::cut_time_on_ten_thousand_entities`): 10,000 entities, 100 of them decals
 on 9,900 static posts.
@@ -222,11 +225,11 @@ editor's kept resolve would remove it, but an open prefab instance renames owner
 that record. The figure was accepted as it is (2027-01-01).
 
 `cargo xtask scene check` on the whole repository, five runs each, alternating: 0.84 s on
-`main` before the products stage, on the epic before this branch and with it; the
-differences are within the runs' spread.
+`main` before the products stage, and on the epic's work without projected decals and with
+them; the differences are within the runs' spread.
 
-The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the branch
-it started from: the self-test step and the two flag bits a baked node now reads. The
+The base N64's image grows by 600 bytes (320 of `.text`, 280 of `.rodata`) over the build
+without projected decals: the self-test step and the two flag bits a baked node now reads. The
 self-test's slack there with the corner step is 65,536 bytes against a gate of 32,768
 (ares, on a GitHub runner).
 

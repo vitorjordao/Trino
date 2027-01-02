@@ -189,6 +189,74 @@ pub struct Shown {
     pub room_drawn: bool,
     /// The eye is in the room.
     pub indoors: bool,
+    /// The lawns' plants sent (the consoles draw theirs as nodes).
+    pub plants: u32,
+}
+
+/// The scene's lawns on the PC and the Web: a copy of their blobs (they are
+/// in the street's group), the clock of the wind and the preset's density.
+#[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+#[derive(Default)]
+struct Plants {
+    blobs: Vec<Vec<u8>>,
+    clock: f32,
+    quality: Option<trino_core::QualitySettings>,
+}
+
+#[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+impl Plants {
+    fn load(&mut self, platform: &dyn Platform) {
+        self.quality = Some(platform.quality());
+        if self.blobs.len() != code::PLANTS.blobs.len() {
+            let found = code::PLANTS.blobs.iter();
+            self.blobs = found
+                .map_while(|&id| platform.group_blob(id).map(<[u8]>::to_vec))
+                .collect();
+        }
+    }
+
+    /// Draw them as `eye`, in the street's metres, sees them.
+    fn draw(&self, r: &mut dyn Renderer, eye: Vec3, visible: u64, scale: Scale) -> u32 {
+        use trino_core::foliage::{Foliage, FoliageView};
+        if !trino_core::vis::in_view(code::PLANTS.cell, visible) {
+            return 0;
+        }
+        let view = self
+            .quality
+            .as_ref()
+            .map_or(FoliageView::new(eye), |q| FoliageView::with_quality(eye, q));
+        let world = (scale.0 != 1.0).then(|| scale.root());
+        self.blobs
+            .iter()
+            .filter_map(|b| Foliage::parse(b).ok())
+            .map(|lawn| lawn.draw_under(r, &view, world.as_ref()))
+            .sum()
+    }
+}
+
+/// Ask `r` to build what the street is drawn with, while its group loads: its
+/// light, its sun cascades, its post stack. Its surfaces are shown first, as a
+/// renderer builds only the kinds it has seen (a parallax, a ground of
+/// layers). Without it the first frame of the street builds them.
+#[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+pub fn warm_up(r: &mut dyn Renderer) -> trino_core::PrecompileStatus {
+    for surface in code::surface_sets().iter() {
+        r.surface(&surface);
+    }
+    let mut request = trino_core::PrecompileRequest::EVERYTHING.with_surfaces();
+    if let Some(light) = &code::LINEAR_LIGHT {
+        request = request.with_linear(trino_core::LinearPasses::of(light));
+    }
+    if let Some(blend) = code::LINEAR_BLEND {
+        request = request.with_linear_blend(blend);
+    }
+    if code::SHADOWS.is_some_and(|s| s.cascades != 1) {
+        request = request.with_cascades();
+    }
+    if let Some(post) = &code::POST {
+        request = request.with_precision(post.precision);
+    }
+    r.precompile(&request)
 }
 
 /// The game: the simulation, and what this machine shows of it.
@@ -198,12 +266,17 @@ pub struct OldStreetGame {
     walls: Walls,
     #[cfg(feature = "draw")]
     view: Option<View>,
+    #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+    plants: Plants,
     screen: Vec2,
     scale: Scale,
     shown: Shown,
     covered: bool,
     room_ready: bool,
     near_door: bool,
+    /// [`warm_up`] is still to ask.
+    #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+    warm: bool,
     #[cfg(any(target_os = "none", target_os = "horizon"))]
     frames: u32,
 }
@@ -222,15 +295,28 @@ impl OldStreetGame {
             walls: Walls::load(),
             #[cfg(feature = "draw")]
             view: None,
+            #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+            plants: Plants::default(),
             screen,
             scale: Scale(DRAW_SCALE),
             shown: Shown::default(),
             covered: false,
             room_ready: false,
             near_door: false,
+            #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+            warm: false,
             #[cfg(any(target_os = "none", target_os = "horizon"))]
             frames: 0,
         }
+    }
+
+    /// Warm the renderer up for the street ([`warm_up`]) from the first frame
+    /// on. For a host with a window: a headless run takes the same pictures on
+    /// every machine without it.
+    #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+    pub fn warming(mut self) -> Self {
+        self.warm = true;
+        self
     }
 
     /// Draw at `k` times the street's size, as the N64 does at [`DRAW_SCALE`]:
@@ -306,6 +392,10 @@ impl OldStreetGame {
         }
         let camera = self.camera();
         let amount = self.sim.door.amount();
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if ready {
+            self.plants.load(platform);
+        }
         if let Some(v) = &mut self.view {
             if let Some(portal) = v.portal {
                 v.cells.set_open(portal, amount);
@@ -388,6 +478,9 @@ impl OldStreetGame {
             visible,
             access: &trino_core::scene::NodeAccess::NONE,
         };
+        // The wind that moves the lawns; the consoles' plants stand still.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        r.set_wind(self.plants.clock, code::WIND.as_ref());
         let sets = code::surface_sets();
         for node in code::NODES {
             if node.model.is_none() || (FAR_BAND && node.model == Some(FAR_LAND)) {
@@ -410,6 +503,11 @@ impl OldStreetGame {
                 sets,
             );
         }
+        // The scene's lawns, after its nodes.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let plants = self.plants.draw(r, camera.eye, visible, scale);
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let plants = 0;
         // While the door waits for its room, the stand-in fills the doorway.
         let mut covered = false;
         if self.covered
@@ -426,6 +524,7 @@ impl OldStreetGame {
             covered,
             room_drawn: v.room.is_some_and(|c| visible & (1 << c) != 0),
             indoors: v.indoors(camera.eye),
+            plants,
         };
     }
 }
@@ -434,6 +533,10 @@ impl Game for OldStreetGame {
     fn update(&mut self, input: &InputState, _audio: &mut dyn Audio, dt: f32) {
         self.sim.update(input, dt, &self.mesh, &self.walls);
         self.near_door = self.sim.near_door();
+        #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+        {
+            self.plants.clock += dt;
+        }
     }
 
     fn update_with(
@@ -468,6 +571,10 @@ impl Game for OldStreetGame {
         let clear = self.view.as_ref().map_or(SKY, |_| code::CLEAR);
         #[cfg(not(feature = "draw"))]
         let clear = SKY;
+        #[cfg(all(feature = "draw", not(any(target_os = "none", target_os = "horizon"))))]
+        if core::mem::take(&mut self.warm) {
+            warm_up(r);
+        }
         r.begin_frame(clear);
         r.set_camera(&self.scale.camera(camera));
         #[cfg(feature = "draw")]

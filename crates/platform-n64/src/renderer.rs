@@ -1816,6 +1816,26 @@ impl N64Renderer {
             _ => None,
         };
         let rsp = rsp.filter(|(rm, ..)| !rm.textured || tex.is_some());
+        // MEASUREMENT ONLY (not committed): why a draw leaves the RSP.
+        if rsp.is_none() && self.rsp_on {
+            static mut SEEN: [(u32, u32); 128] = [(0, 0); 128];
+            let reason = match self.rsp_copy(model.0, slot) {
+                None => trino_core::render3d::rsp_mesh_check(&mesh).err(),
+                Some(_) => {
+                    let mv = self.tnl_ctx.projection().0.mul(matrix);
+                    trino_core::render3d::rsp_check_mv(&self.tnl_ctx, &mesh, matrix, &mv, params).err()
+                }
+            };
+            let code = reason.map_or(99, |r| r as u32);
+            // SAFETY: one thread.
+            let seen = unsafe { &mut *core::ptr::addr_of_mut!(SEEN) };
+            if !seen.contains(&(model.0, code)) {
+                if let Some(s) = seen.iter_mut().find(|s| **s == (0, 0)) {
+                    *s = (model.0, code);
+                }
+                crate::runtime::log(&alloc::format!("TRINO_WHY: {:08x} {reason:?}\n", model.0));
+            }
+        }
         if let Some((rm, d, mv)) = rsp {
             // The overlay transforms, lights and rasterizes the whole draw;
             // the command goes out with the batch (flush_model_batch).

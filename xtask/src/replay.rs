@@ -604,7 +604,7 @@ fn run_console(
             }
             return false;
         }
-        if line.contains("TRINO_REPLAY") {
+        if line.contains("TRINO_") {
             println!("[{platform}] {}", line.trim());
         }
         if let Some(v) = parse_verdict(line) {
@@ -613,7 +613,11 @@ fn run_console(
         line.contains("TRINO_REPLAY_DONE")
     };
     match platform {
-        "n64" => crate::n64::boot_for_lines(project, true, &mut on_line)?,
+        "n64" => crate::n64::boot_for_lines(
+            project,
+            std::env::var("TRINO_PAK").map_or(true, |v| v != "0"),
+            &mut on_line,
+        )?,
         _ => crate::n3ds::boot_for_lines(&project.app_3dsx(), &mut on_line)?,
     }
     if let (Some(path), Some((w, h, rgba))) = (shot, shot_img) {

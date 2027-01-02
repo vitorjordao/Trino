@@ -56,6 +56,22 @@ const BODY_SCALE: f32 = 0.8;
 /// Sky while the street is not loaded.
 const SKY: Color = Color::rgb(168, 192, 218);
 
+/// MEASUREMENT: the N64 draws the world this much smaller.
+#[cfg(target_os = "none")]
+pub const DRAW_SCALE: f32 = match option_env!("TRINO_WALK_SCALE") {
+    Some("2") => 0.5,
+    Some("4") => 0.25,
+    Some("8") => 0.125,
+    Some("16") => 0.0625,
+    _ => 1.0,
+};
+#[cfg(not(target_os = "none"))]
+pub const DRAW_SCALE: f32 = 1.0;
+
+fn scaled(v: Vec3) -> Vec3 {
+    v * DRAW_SCALE
+}
+
 /// The yaw of the door leaf at `amount` (0 shut, 1 open), radians.
 pub fn leaf_yaw(amount: f32) -> f32 {
     (LEAF_SHUT + SWING * amount).to_radians()
@@ -215,14 +231,17 @@ impl OldStreetGame {
     fn draw_body(&self, r: &mut dyn Renderer) {
         let b = &self.sim.body;
         let feet = Vec3::from(b.pos) - Vec3::new(0.0, b.cfg.half.y, 0.0);
+        let k = BODY_SCALE * DRAW_SCALE;
         let m = Mat34::from_rotation_scale_translation(
             Vec3::new(0.0, self.sim.facing, 0.0),
-            Vec3::new(BODY_SCALE, BODY_SCALE, BODY_SCALE),
-            feet,
+            Vec3::new(k, k, k),
+            scaled(feet),
         );
         let clip = if self.sim.moving { "walk" } else { "idle" };
         let params = trino_core::ModelParams {
-            shadow: trino_core::ShadowCast::Auto { blob_radius: 0.35 },
+            shadow: trino_core::ShadowCast::Auto {
+                blob_radius: 0.35 * DRAW_SCALE,
+            },
             anim: Some(trino_core::AnimRef::new(
                 trino_core::ClipId::from_name(clip),
                 self.sim.walk_time,
@@ -256,7 +275,11 @@ impl OldStreetGame {
             color: Color::rgb(dim(light.color.r), dim(light.color.g), dim(light.color.b)),
             ambient: env.ambient,
             ambient_color: env.ambient_color,
-            fog: env.fog,
+            fog: trino_core::Fog {
+                near: env.fog.near * DRAW_SCALE,
+                far: env.fog.far * DRAW_SCALE,
+                ..env.fog
+            },
             ..light
         };
         r.set_light(&light);
@@ -275,10 +298,18 @@ impl OldStreetGame {
             });
             r.set_post(post.as_ref());
         }
-        r.set_shadows(code::SHADOWS.as_ref());
+        let shadows = code::SHADOWS.map(|s| trino_core::ShadowSettings {
+            distance: s.distance * DRAW_SCALE,
+            ..s
+        });
+        r.set_shadows(shadows.as_ref());
         r.set_shadow_receivers(code::RECEIVERS);
         let visible = v.cells.visible(camera, self.screen);
-        let root = Mat34::IDENTITY;
+        let root = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(DRAW_SCALE, DRAW_SCALE, DRAW_SCALE),
+            Vec3::ZERO,
+        );
         // The scene's lamps of the cells in view: the fire, the candle and
         // the lantern of the room.
         let mut lamps = LightPicker::new();
@@ -325,7 +356,8 @@ impl OldStreetGame {
             && let Some(s) = v.stand_in.map(|i| code::NODES[i])
             && let Some(model) = s.model
         {
-            r.draw_model_matrix(model, &s.matrix, Material::VertexLit, &s.params);
+            let m = root.mul(&s.matrix);
+            r.draw_model_matrix(model, &m, Material::VertexLit, &s.params);
             covered = true;
         }
         self.shown = Shown {
@@ -389,7 +421,11 @@ impl Game for OldStreetGame {
         let camera = self.camera();
         let clear = self.view.as_ref().map_or(SKY, |_| code::CLEAR);
         r.begin_frame(clear);
-        r.set_camera(&camera);
+        r.set_camera(&Camera3 {
+            eye: scaled(camera.eye),
+            target: scaled(camera.target),
+            ..camera
+        });
         match self.view {
             Some(_) => self.draw_street(r, &camera),
             None => {

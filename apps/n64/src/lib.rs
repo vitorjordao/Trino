@@ -70,11 +70,52 @@ mod n64 {
                 input,
                 platform,
             };
+            walk_times(&mut host, &mut walk);
             host.run_named(&mut walk, "n64-old-street")
         }
 
         #[cfg(not(feature = "old-street"))]
         castle64_rom(renderer, audio, input, platform)
+    }
+
+    /// MEASUREMENT ONLY (not committed): the replay, each frame timed.
+    #[cfg(feature = "old-street")]
+    fn walk_times(host: &mut trino_platform_n64::N64Host, walk: &mut old_street::OldStreetGame) {
+        let Some(mut s) = host.channel_session(walk) else {
+            return;
+        };
+        let mut i = 0u32;
+        loop {
+            let live = host.poll_players();
+            let Some((players, dt)) = s.input(&live, 1.0 / 60.0) else {
+                break;
+            };
+            host.platform.players.publish_players(&players);
+            N64Assets::pump(&mut host.renderer, &mut host.audio, &mut host.platform);
+            let input = players.players[0];
+            let r = host.measure(walk, 1, dt, |_| input);
+            host.platform.sample_heap();
+            host.platform.tick();
+            runtime::log(&format!(
+                "TRINO_FT:{i} us={} upd={} tnl={} sort={} sub={} spr={} end={} drain={} draws={} rsp={} culled={} d2={}\n",
+                r.avg_us, r.update_us, r.tnl_us, r.sort_us, r.submit_us, r.sprites_us,
+                r.end_us, r.drain_us, r.draws, r.rsp_draws, r.culled, r.draws2d
+            ));
+            if i % 20 == 0 {
+                let p = trino_platform_n64::prof::window_report("walk", 1);
+                if !p.is_empty() {
+                    runtime::log(&format!("TRINO_RSPSAMPLE:{i}\n"));
+                    runtime::log(&p);
+                }
+            }
+            s.after(walk, &players, dt);
+            i += 1;
+        }
+        s.finish();
+        runtime::log("TRINO_REPLAY_DONE\n");
+        loop {
+            walk.render(&mut host.renderer);
+        }
     }
 
     #[cfg(not(feature = "old-street"))]

@@ -33,6 +33,45 @@ mod n3ds {
         N3dsAssets, N3dsAudio, N3dsInput, N3dsPlatform, N3dsRenderer, runtime,
     };
 
+    /// MEASUREMENT ONLY (not committed): the replay, each frame timed.
+    #[cfg(feature = "old-street")]
+    fn walk_times(host: &mut trino_platform_3ds::N3dsHost, walk: &mut old_street::OldStreetGame) {
+        unsafe extern "C" {
+            fn C3D_GetDrawingTime() -> f32;
+        }
+        let Some(mut s) = host.channel_session(walk) else {
+            return;
+        };
+        let mut i = 0u32;
+        while host.running() {
+            let live = host.poll_players();
+            let Some((players, dt)) = s.input(&live, 1.0 / 60.0) else {
+                break;
+            };
+            host.platform.players.publish_players(&players);
+            let input = players.players[0];
+            let r = host.measure(walk, 1, dt, |_| input);
+            let gpu = (unsafe { C3D_GetDrawingTime() } * 1000.0) as u32;
+            let mut off = alloc::string::String::new();
+            for (reason, n) in trino_core::render3d::GpuReject::ALL.iter().zip(r.off_gpu) {
+                if n > 0 {
+                    off.push_str(&format!("[{}]:{n},", reason.label()));
+                }
+            }
+            runtime::log(&format!(
+                "TRINO_FT:{i} us={} cpu={} gpu={gpu} gpu_draws={} cpu_draws={} gpu_tris={} cpu_tris={} off={off}\n",
+                r.avg_us, r.cpu_us, r.gpu_draws, r.cpu_draws, r.gpu_tris, r.cpu_tris
+            ));
+            s.after(walk, &players, dt);
+            i += 1;
+        }
+        s.finish();
+        runtime::log("TRINO_REPLAY_DONE\n");
+        while host.running() {
+            walk.render(&mut host.renderer);
+        }
+    }
+
     #[unsafe(no_mangle)]
     pub extern "C" fn trino_rust_main() {
         runtime::init();
@@ -56,6 +95,7 @@ mod n3ds {
                 input,
                 platform,
             };
+            walk_times(&mut host, &mut walk);
             host.run_named(&mut walk, "3ds-old-street");
         }
 

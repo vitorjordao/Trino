@@ -8,16 +8,25 @@
 //! GPU that drew it: the Renoir iGPU, and lavapipe (`*.lavapipe.png`, CI's
 //! Linux). Elsewhere a shadow that moved still fails.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, Light};
+use trino_core::trace::{self, TracePlatform, track};
 use trino_core::{
     Color, LinearPasses, Material, ModelId, ModelParams, PrecompileRequest, Renderer, ShadowCast,
     ShadowSettings, Transform3, Vec3,
 };
+use trino_platform_pc::trace_host::TraceHost;
 use trino_platform_pc::{PcRenderer, SimProfile};
+
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const GROUND: ModelId = ModelId(0x6200);
 const BEAM: ModelId = ModelId(0x6201);
@@ -146,6 +155,7 @@ fn golden(r: &PcRenderer, img: &[u8], name: &str) {
 
 #[test]
 fn one_map_draws_what_main_draws() {
+    let _g = gpu();
     // The pipelines a run without a warm-up builds, as on `main`.
     let Some(mut r) = headless() else { return };
     for (linear, name, pipes) in [
@@ -167,4 +177,75 @@ fn one_map_draws_what_main_draws() {
     let before = r.pipeline_counts().precompiled;
     r.precompile(&all.with_cascades());
     assert!(r.pipeline_counts().precompiled > before);
+}
+
+/// With one cascade (`cascades_off`), the GPU pass zones' names and count
+/// match `main`'s (`["scene", "sun map", "shadow apply"]` on the base tier,
+/// `["sun map", "scene"]` on the linear tier, and no `cascade N` zone).
+/// Recorded when built with `--features trino-core/trace` (CI's Trace step).
+#[test]
+fn one_map_keeps_its_gpu_zones() {
+    let _g = gpu();
+    if !trace::ENABLED {
+        let host = TraceHost::start(TracePlatform::Pc, "cascades-off", Box::new(|_| {}));
+        assert!(host.is_none(), "no trace ring without trino-core/trace");
+        return;
+    }
+    let Some(mut r) = headless() else { return };
+    for (linear, want) in [
+        (false, &["scene", "sun map", "shadow apply"][..]),
+        (true, &["sun map", "scene"][..]),
+    ] {
+        let lines = Rc::new(RefCell::new(String::new()));
+        let sink = lines.clone();
+        let mut host = TraceHost::start(
+            TracePlatform::Pc,
+            "cascades-off",
+            Box::new(move |l: &str| sink.borrow_mut().push_str(l)),
+        )
+        .expect("the ring installs");
+        for _ in 0..8 {
+            let _ = frame(&mut r, linear);
+            host.frame();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let has_timestamps = r.has_gpu_timer();
+        host.finish();
+        let t = trino_trace::collect(&lines.borrow()).unwrap();
+        let s = t.session("cascades-off").unwrap();
+        assert_eq!(s.frames.len(), 8);
+        if !has_timestamps {
+            eprintln!("adapter has no timestamp queries: skipping GPU zones");
+            return;
+        }
+        let gpu_zones: Vec<&str> = s
+            .zones
+            .iter()
+            .filter(|z| z.track == track::GPU)
+            .map(|z| s.name_of(z.name))
+            .filter(|n| *n != "gpu frame")
+            .collect();
+        assert!(
+            !gpu_zones.iter().any(|n| n.starts_with("cascade ")),
+            "linear {linear}: cascade zone appeared when off: {gpu_zones:?}"
+        );
+        let first = gpu_zones
+            .windows(want.len())
+            .position(|w| w == want)
+            .unwrap_or_else(|| panic!("linear {linear}: {want:?} not found in {gpu_zones:?}"));
+        assert!(first <= 3 * want.len(), "linear {linear}: {gpu_zones:?}");
+        let tail = &gpu_zones[first..];
+        assert_eq!(
+            tail.len() % want.len(),
+            0,
+            "linear {linear}: zone count drifted across frames: {gpu_zones:?}"
+        );
+        assert!(
+            tail.len() >= 3 * want.len(),
+            "linear {linear}: too few GPU frames read back: {gpu_zones:?}"
+        );
+        for chunk in tail.chunks_exact(want.len()) {
+            assert_eq!(chunk, want, "linear {linear}");
+        }
+    }
 }

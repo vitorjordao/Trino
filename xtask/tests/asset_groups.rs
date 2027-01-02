@@ -146,6 +146,10 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         // The bar animates: a load takes at least the frame it was asked in.
         let m = host.platform.memory();
         assert_eq!(m.groups_loading, 0);
+        for name in host.loader.group_names() {
+            let id = trino_core::GroupId::from_name(name);
+            eprintln!("DBG {name} {:?}", trino_core::Platform::group_state(&host.platform, id));
+        }
         assert_eq!(m.groups_resident, 1, "boot only after the check");
         println!("{profile:?} {tier:?}: {r:?}");
     }

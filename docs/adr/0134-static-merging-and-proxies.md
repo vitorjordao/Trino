@@ -70,12 +70,17 @@ pieces hide with it.
 | Target | Square | Radius | Vertices | Largest piece |
 |---|---|---|---|---|
 | PC, Web | 8 m | 6 m | 65 535 | 2 m |
-| 3DS | 8 m | 8 m | 8 192 | the radius |
+| 3DS | 16 m | 16 m | 8 192 | the radius |
 | N64 | 8 m | 8 m | 1 536 | the radius |
 
-The piece is the half-diagonal of its box. The consoles' clusters are small: a
-draw the camera or a lamp reaches leaves the fast path (the RSP, the PICA200)
-whole, and the CPU transforms all of it.
+The piece is the half-diagonal of its box. The N64's clusters are small: a
+draw the camera or a lamp reaches leaves the RSP whole, and the CPU transforms
+all of it. The 3DS's are larger: of the clusters the PICA200 can take (static,
+untextured, opaque), only one with a vertex at the near plane, or that a lamp
+reaches, goes to the CPU. Its check was the bounding sphere's; a draw centered
+ahead whose sphere reaches the near plane now has its vertices walked
+(`gpu_check_mv`, as `rsp_hull_check` on the N64), and the PICA200 clips the
+rest in hardware.
 An item is merged only if all its parts are; it then leaves the export (`Drop`)
 or stays a marker without a model (collider, sound, glow, light, tags, cell).
 
@@ -223,7 +228,7 @@ own looks of the street):
 | from the street camera | plain | `static` | `static` + `proxy: Auto` |
 |---|---|---|---|
 | PC, Web draws / calls | 1445 / 194 | 1445 / 194 | 1445 / 194 |
-| 3DS draws | 45 | 45 | 42 |
+| 3DS draws | 45 | 33 | 42 |
 | N64 draws | 45 | 45 | 42 |
 | N64 frame in ares, street camera | 317.6 ms | 317.6 ms | 311.5 ms |
 | N64 frame in ares, wall camera | 234.8 ms | 234.8 ms | 235.1 ms |
@@ -240,10 +245,38 @@ own looks of the street):
   would split, 4 are past a cluster's vertices and 3 are the doorway's. The
   proxies are 19 KB. The street as a whole is far past the N64 (textured draws
   split on the CPU), with or without this stage.
-- 3DS: nothing merges in clusters of 8 m (12 of 18 are too big, 3 are the
-  doorway's). Clusters of 16 m merged 6 (45 to 33 draws, 41.2 KB): given up so
-  that a cluster around the camera is not a large CPU draw. Not timed: nothing
-  in Azahar plays a scene of the project.
+- 3DS: 6 of 18 static entities merge (45 to 33 draws, 41.2 KB); the numbers are
+  below.
+
+**The 3DS: the check by vertex and its 16 m clusters.** `cpu_us` of the ARM11 in
+Azahar as a New 3DS, the sphere test and 8 m clusters against what ships. Two
+runs of one build are within 8 µs.
+
+| castle64 level | mono | stereo |
+|---|---|---|
+| hub | 3327 to 3181 | 6088 to 5808 |
+| lava-land | 2895 to 2733 | 5216 to 4911 |
+| green-hills | 2736 to 2741 | 4888 to 4895 |
+| sky-tower | 2676 to 2683 | 4793 to 4803 |
+| throne | 3849 to 3860 | 7022 to 7036 |
+
+The hub and lava-land each had draws that only their sphere kept off the GPU. In
+the other three the check walks no vertex (the throne room's near draws are
+reached by a torch, which is tested first), so it costs them nothing by what the
+code does. They still read 5 to 14 µs higher (at most 0.4 %), more than two runs
+of one build differ; that is put down to the rebuilt binary and was not isolated.
+
+| the street (`cpu_us`) | plain | `static` | `static` + `proxy: Auto` |
+|---|---|---|---|
+| street camera | 34 031 to 34 035 | 34 029 to 31 661 | 32 883 to 32 885 |
+| wall camera | 26 668 to 26 677 | 26 672 to 26 882 | 26 653 to 26 658 |
+
+Nearly every draw of the street is textured, so the CPU makes it whatever the
+check says, and the differences are the clusters' (the PICA200 takes 3 draws,
+180 triangles, of the `static` street). From the street camera they save 2.4 ms
+(7 %). At the wall they cost 0.2 ms (0.8 %). Two merged draws there reach the
+near plane; the likely cost is that a cluster is transformed whole where its
+pieces apart were culled one by one.
 
 **Why only pieces up to 2 m on the PC and the Web.** A first rule took any
 piece up to the cluster radius (24 m). On the street that was slower: 7.81 to
@@ -258,15 +291,20 @@ a normal turned at the bake round their last bit the other way from the
 original's, and a color is cut to 8 bits, not rounded. Where the picture is
 smooth that is 1 level of 255 on the 3DS look; on the N64 look 1 level before
 the 16-bit write, so one 5-bit step (9 of 255) after it. The PC stays within
-1/255 in the mean, with a few pixels up to 12 apart (at
-most 8 a view further than 8 apart). The sixty
+1/255 in the mean (0.0002 on the tests' scenes), which is what the issue asks
+of the picture, but not at every pixel: in three 640 × 480 views of 54 draws
+merged into 10, 1 to 4 pixels a view are more than 1 level apart. Each is a
+single pixel on the line where two faces or two pieces meet: the baked vertex
+differs in its last bit from the one the node's matrix places, so the
+rasterizer gives that pixel to the other side. That is up to 12 levels where
+the two sides' colors are close, and up to 61 across a strong edge. The sixty
 pieces on the N64 look: 11 pixels apart, 5 at most, together on one smooth face
 of a tree-top cone; with no 16-bit write (`TRINO_LOOK=off`), 19 pixels of that
 face, all 1 level apart. On an edge (a silhouette, a crease, a texel) the other
 side may show; those pixels are bounded by count, at most 16 a view
 (`xtask/tests/merge.rs`).
 
-Not measured: Azahar times, WebGPU times, a real console.
+Not measured: WebGPU times, an old 3DS, a real console.
 
 ## Consequences
 

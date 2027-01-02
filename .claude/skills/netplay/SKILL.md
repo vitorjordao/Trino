@@ -124,6 +124,9 @@ A game crate's own walk-through recording: a waypoint bot over the simulation al
 (`examples/old-street/src/bot.rs`), recorded and replayed by the crate's test
 (`TRINO_BLESS=1 cargo test -p old-street --test walk` rewrites `walk.trec`). Keep the simulation
 off assets and platform state, and the recording ends on the same hash everywhere.
+A console replay prints `TRINO_PROGRESS: replay frame N` every 60 frames: a hang reads as
+silence (`TRINO_EMU_IDLE`), a slow game only needs a longer `TRINO_EMU_TIMEOUT`. A console game of
+its own is a build of the engine's app (`TRINO_N64_GAME` / `TRINO_3DS_GAME`), not a self-test step.
 
 ## Netplay (`trino-net`)
 

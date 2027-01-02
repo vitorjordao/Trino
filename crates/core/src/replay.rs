@@ -341,6 +341,10 @@ impl<F: FnMut(&str)> LineSink<F> {
     }
 }
 
+/// A replay on a console says how far it is this often: a few seconds of play,
+/// so that a hang reads as silence and a slow game does not.
+pub const PROGRESS_FRAMES: u32 = 60;
+
 /// A [`Session`] over a console's debug channel (the N64's and the 3DS's
 /// hosts, issue #67): a replay of bytes the build put in the image
 /// (`replay.trec`), its verdict logged; or a recording of the live input
@@ -413,6 +417,15 @@ impl<'a, F: FnMut(&str)> ChannelSession<'a, F> {
                     "TRINO_REPLAY: first divergence at frame {} (expected {:#018x}, got {:#018x})\n",
                     d.frame, d.expected, d.got
                 ),
+            );
+            self.channel.log(line.as_str());
+        }
+        let frames = self.session.frames();
+        if self.session.is_replay() && frames.is_multiple_of(PROGRESS_FRAMES) {
+            let mut line = crate::TextBuf::<48>::new();
+            let _ = core::fmt::Write::write_fmt(
+                &mut line,
+                format_args!("TRINO_PROGRESS: replay frame {frames}\n"),
             );
             self.channel.log(line.as_str());
         }

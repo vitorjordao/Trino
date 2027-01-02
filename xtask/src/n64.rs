@@ -809,7 +809,10 @@ fn pack_rom(p: &Project, test_mode: bool) -> Result<(), String> {
         std::fs::read_to_string(&syms_path).map_err(|e| format!("{}: {e}", syms_path.display()))?;
     println!("[n64] {}", check_hot_symbols(&syms, p.trace)?);
     // The walk's ROM has no animation graph, so not the whole hot block.
-    println!("[n64] {}", check_hot_block(&syms, p.is_engine && !walk_rom(p))?);
+    println!(
+        "[n64] {}",
+        check_hot_block(&syms, p.is_engine && !walk_rom(p))?
+    );
     println!("[n64] ROM: {}", p.rom().display());
     Ok(())
 }

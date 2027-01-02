@@ -731,6 +731,19 @@ fn run_web(
     })
 }
 
+/// The walk draws the whole street: on an emulator or a software GPU a frame
+/// takes a second or more, so the whole-run limits are raised where the caller
+/// set none. The idle limit stays: the console prints its progress
+/// ([`trino_core::replay::PROGRESS_FRAMES`]).
+fn patience() {
+    for key in ["TRINO_EMU_TIMEOUT", "TRINO_WEB_TIMEOUT"] {
+        if std::env::var_os(key).is_none() {
+            // SAFETY: xtask is single-threaded here (before the build).
+            unsafe { std::env::set_var(key, "3600") };
+        }
+    }
+}
+
 /// `run` on one platform.
 fn run_on(
     project: &Project,
@@ -750,6 +763,9 @@ fn run_on(
             file.display()
         )
     })?;
+    if name == "old-street" {
+        patience();
+    }
     match platform {
         "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot, !window),
         "pc" => run_headless(&bytes, &name, until),

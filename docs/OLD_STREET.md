@@ -75,6 +75,13 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
   (pictures in `target/evidence/old-street-walk`), and `cargo xtask replay run
   examples/old-street/walk.trec --platform pc|n64|web` replays it on a target.
   `TRINO_BLESS=1 cargo test -p old-street --test walk` records it again.
+- **On the consoles** the walk is its own build, not a step of castle64's: the base N64's self-test
+  has no heap for the street. `TRINO_N64_GAME=old-street cargo xtask build n64` (and
+  `TRINO_3DS_GAME=old-street ... build 3ds`) makes it. In ares the recording ends on the PC's hash
+  (896 frames, 30 hashes checked), with and without the Expansion Pak. The frame is slow there
+  (about 260 ms estimated), so the replay prints `TRINO_PROGRESS` every 60 frames (a hang still reads
+  as silence) and `replay run` raises the whole-run limit for this game. castle64's ROM takes the
+  mesh-floor fix (576 bytes of code) and the progress line.
 
 ## Pictures
 
@@ -257,7 +264,7 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 | #377 doors | The kit's walls belong to the street, so the room needs its own front and side walls to be there with the door shut. A room's box must reach the outer face of its doorway (`scene check` says by how much). The room's opening must be a hair wider than the street's jambs, or it shows as a second frame from outside. |
 | #379 shadows | One map of 2048 over 60 m: what stands farther casts nothing, and a closer limit would take the shadows out of the street view. |
 | #363 density | Metres per repeat are a table in the kit (`TILE`); nobody checks what a wall gets. The PC's bake encodes the 3DS preview from the 1024 master even where the 3DS has its own 256 one: with `ETC1` on the 3DS a clean bake of the street's assets took 256 s of CPU, with `RGB565`, which the scene uses now, 26 s (`bake_cost`). |
-| Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. Nobody can walk here on the PC before that (#361, #377). |
+| Scene player | It does not load the asset groups a scene requires, so a scene with its own group is empty in `TRINO_SCENE`. The walk above is a game of its own (`examples/old-street`). |
 | #362 look development | `scene shot` has no MSAA, no mip chains, no cells and ignores a submesh's material, so its picture of the street is not the street. The harness exists for that reason. |
 | Consoles | See below. |
 
@@ -270,8 +277,9 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
   (#378), or a world drawn at a smaller scale.
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
   models. No time is claimed: nothing of ours has timed it.
-- **No console or browser plays the scene**: no host loads a scene file there. Their pictures here are
-  the PC's simulation, and WebGL2 is not measured. `scene budget --platform web` counts 166 calls.
+- **No console or browser loads the scene file**: they play it compiled in, through the walk (above).
+  The console pictures here are the PC's simulation, and WebGL2 is not measured. `scene budget
+  --platform web` counts 166 calls.
 
 ## Where things are
 

@@ -618,7 +618,20 @@ def light_street(i, s0, s1):
                 m.face([(p[0], p[1], zs), (q[0], q[1], ze), (q[0], q[1], top + 0.13), (p[0], p[1], top + 0.13)], "stone",
                        [(u0, zs / 3), (u1, ze / 3), (u1, top / 3), (u0, top / 3)], [(0.66, 0.65, 0.58)] * 2 + [(0.96, 0.94, 0.86)] * 2,
                        out=(at(s, 0)[0] - p[0], at(s, 0)[1] - p[1], 0), smooth=False)
+    near_zero(m)
     return m
+
+
+def near_zero(m):
+    """Each material's UVs moved by whole repeats, which a tiling texture doesn't show, until
+    their middle is within one of 0: the N64's RSP reads them as s5.10, and a mesh with one
+    past 32 repeats is the CPU's whole (`RspReject::TexturedMesh`)."""
+    shift = {}
+    for mat in {f[1] for f in m.faces}:
+        uvs = [c for f in m.faces if f[1] == mat for c in f[2]]
+        shift[mat] = tuple(math.floor((min(c[k] for c in uvs) + max(c[k] for c in uvs)) / 2) for k in (0, 1))
+    m.faces = [(pts, mat, [(u - shift[mat][0], v - shift[mat][1]) for u, v in uv], cols, smooth_)
+               for pts, mat, uv, cols, smooth_ in m.faces]
 
 
 STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0), (31.0, 43.0)]

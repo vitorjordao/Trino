@@ -91,6 +91,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A surface without a parallax costs what it did before parallax** (PC and Web,
+  [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
+  surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
+  surface first drawn after a background warm-up draws flat for the frames until they are in.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.

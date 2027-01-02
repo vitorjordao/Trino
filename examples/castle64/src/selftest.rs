@@ -10,6 +10,7 @@
 #![allow(clippy::items_after_test_module)]
 
 use trino_core::HwTier;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 use trino_core::Mat34;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};

@@ -751,12 +751,17 @@ mod reference {
     /// 0..=1 (the height map, or [`march_height`] of its layers); `v` is the
     /// unit direction from the point to the eye and `dist` how far the eye
     /// is. Past the fade, at `Off`, and without a frame, nothing is sampled.
+    /// `left` is the share of the depth left to the march here
+    /// ([`Mesh::march_weight`](crate::render3d::Mesh) over 255; 1 but along
+    /// the strip of `relief_edges`, whose vertices have moved by the rest).
+    #[allow(clippy::too_many_arguments)]
     pub fn march(
         height: &dyn Fn(Vec2) -> f32,
         uv: Vec2,
         f: &Frame,
         v: Vec3,
         p: &Parallax,
+        left: f32,
         dist: f32,
         level: SurfaceSetting,
     ) -> Hit {
@@ -767,10 +772,10 @@ mod reference {
             lift: 0.0,
         };
         let t = fade_of(p, dist);
-        if !f.ok || t >= 1.0 || level == SurfaceSetting::Off || p.depth_mm == 0 {
+        if !f.ok || t >= 1.0 || level == SurfaceSetting::Off || p.depth_mm == 0 || left <= 0.0 {
             return flat;
         }
-        let depth = p.depth() * (1.0 - t);
+        let depth = p.depth() * (1.0 - t) * left;
         let view = in_frame(f, v);
         if level == SurfaceSetting::Low {
             // Offset limiting (Welsh 2004): the shift of the one height here,
@@ -824,16 +829,17 @@ mod reference {
         f: &Frame,
         to_sun: Vec3,
         p: &Parallax,
+        left: f32,
         dist: f32,
     ) -> f32 {
         let t = fade_of(p, dist);
         let deep = 1.0 - hit.height;
-        if !f.ok || t >= 1.0 || deep <= 0.0 || f.n.dot(to_sun) <= 0.0 {
+        if !f.ok || t >= 1.0 || left <= 0.0 || deep <= 0.0 || f.n.dot(to_sun) <= 0.0 {
             return 1.0;
         }
         let sun = in_frame(f, to_sun);
         // (Toward the sun: against `along`, which goes down the ray.)
-        let full = along(f, sun, -p.depth() * (1.0 - t) / sun.z);
+        let full = along(f, sun, -p.depth() * (1.0 - t) * left / sun.z);
         let mut over = 0.0f32;
         for k in 1..=Parallax::SHADOW_STEPS {
             let rise = deep * k as f32 / Parallax::SHADOW_STEPS as f32;

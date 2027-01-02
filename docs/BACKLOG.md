@@ -13,8 +13,10 @@ shipping a 3D game first**, then by cost:
 
 - **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
   bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
-  the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
-  screen-space displacement prototypes, measured against the strip. From its review: many
+  parallax on a skinned model with a strip (it marches whole and tears at grazing angles, ADR
+  0124 §6: the march's share needs a stream beside the joints); the shell on the edges
+  as a feature of its own, if the strip's edges are not enough (ADR 0124, "The comparison with C
+  and D"). From its review: many
   separate stones hit the vertex and triangle limits with a message that does not name
   `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
   editor reads a relieved model's master a second time to count the strip.

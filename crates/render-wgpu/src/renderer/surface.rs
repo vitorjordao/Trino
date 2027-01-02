@@ -132,7 +132,7 @@ fn linear_patched(source: &str) -> String {
             (
                 "var lamps_seen = 0xffffffffu;",
                 "let lit_by = lin_bits(in.glow.w) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
+    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights, lin_sets.sets[lit_by].eye.xyz, lin_sets.sets[lit_by].to_sun.xyz);
     var lamps_seen = 0xffffffffu;",
             ),
             (
@@ -196,7 +196,7 @@ pub(crate) fn tri_base_wgsl(webgl2: bool) -> String {
             (
                 BASE,
                 "let lit_by = u32(in.params.y + 0.5) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
+    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
     let base = sp.base;",
             ),
             (LAYERED, "let surf = sp.surf;"),
@@ -241,7 +241,7 @@ pub(crate) fn mesh_base_wgsl() -> String {
             (
                 BASE,
                 "let lit_by = u32(in.params.y + 0.5) & 31u;
-    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
+    let sp = surf_pixel(in.uv, in.world, in.normal, in.weights, light_sets.sets[lit_by].eye.xyz, -light_sets.sets[lit_by].sun_dir.xyz);
     let base = sp.base;",
             ),
             (LAYERED, "let surf = sp.surf;"),
@@ -522,6 +522,13 @@ pub(crate) struct SurfaceSource {
     linear: Option<[wgpu::PipelineLayout; 2]>,
 }
 
+/// `MeshIn`'s march weight into the weights' alpha, which no layer reads.
+/// (`gpu_tnl::MARCH_MARK` is the joint no skeleton has.)
+const MARCH_WEIGHT: &str = "out.weights = vec4<f32>(
+        m.weights.rgb,
+        select(1.0, 1.0 - f32(v.skin2.x) / 255.0, v.skin.w == 255u),
+    );";
+
 /// The CPU path's module and the GPU path's. Only a parallax's `relief` has
 /// the march and the entries that write depth.
 fn surface_wgsl(
@@ -547,6 +554,14 @@ fn surface_wgsl(
     }
     // (After the twin: the depth entries return what the entries do.)
     let [tri, mesh] = sources;
+    // Under a march, a mesh's vertex says how much of the depth is left to it
+    // (`gpu_tnl::MARCH_MARK`); the CPU path's triangles carry it in the same
+    // alpha already.
+    let (entry, entry_of) = match linear {
+        None => ("vs_mesh_lit", "out.weights = m.weights;"),
+        Some(_) => ("vs_mesh_linear", "out.weights = m.weights;"),
+    };
+    let mesh = patched(&mesh, entry, &[(entry_of, MARCH_WEIGHT)]);
     match linear {
         None => [
             with_depth(tri, &["fs_tri_lit", "fs_tri_lit_cut"]),

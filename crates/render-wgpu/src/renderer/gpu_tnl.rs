@@ -82,7 +82,8 @@ pub struct MeshVertex {
     pub color: [u8; 4],
     pub uv: [f32; 2],
     /// Joint, second joint (`SKW2`, `SKW4`), color slot, third joint
-    /// (`SKW4`).
+    /// (`SKW4`). On a still mesh with `RLFW` the fourth is `MARCH_MARK`
+    /// and `skin2[0]` 255 minus the vertex's march weight.
     pub skin: [u8; 4],
     /// Fourth joint (`SKW4`), then the second, third and fourth joints'
     /// weights in 1/255 (`SKW2`: only the second; 0 = the first joint only).
@@ -215,6 +216,10 @@ impl LitDraw {
     }
 }
 
+/// [`MeshVertex::skin`]'s fourth byte where its `skin2` is the march's
+/// weight and no joint.
+pub(crate) const MARCH_MARK: u8 = 255;
+
 const MESH_VERTEX_STRIDE: u64 = core::mem::size_of::<MeshVertex>() as u64;
 const INSTANCE_STRIDE: u64 = core::mem::size_of::<GpuInstance>() as u64;
 
@@ -244,7 +249,15 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
             let joint = if skinned { mesh.joint_of_vertex(i) } else { 0 } as u8;
             // Four weights: the three extra joints and their bytes; two:
             // the second joint and its byte; else the first joint alone.
-            let (skin, skin2) = if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
+            let (skin, skin2) = if !skinned && mesh.has_march_weights() {
+                // A still mesh with `relief_edges`: what the march leaves
+                // out here, behind a joint no skeleton has (the march's
+                // vertex stage reads it, `surface.rs`; no other does).
+                (
+                    [0, 0, mesh.slot(i), MARCH_MARK],
+                    [255 - mesh.march_weight(i), 0, 0, 0],
+                )
+            } else if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
                 ([joint, j1, mesh.slot(i), j2], [j3, w1, w2, w3])
             } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
                 ([joint, j1, mesh.slot(i), 0], [0, w1, 0, 0])

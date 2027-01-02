@@ -455,6 +455,9 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
   development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
   console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+  Its comparison with a shell on the edges and screen-space displacement is in the ADR: D is
+  closed, C is left open as a possible PC and Web feature. A parallax on the same model marches
+  only the share its strip left (`RLFW`, per vertex, still models, PC and Web; ADR 0124 §6).
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -2903,6 +2906,13 @@ cargo test --workspace
 - **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
   `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
 
+- **A march on displaced triangles tears** into slivers at grazing angles (its frame comes from
+  the leaning triangles). `relief_edges` leaves the march only what its strip did not move, per
+  vertex (`RLFW`, ADR 0124 §6); a skinned model has no room for it and marches whole, so it takes
+  a material without `parallax`. Fading the march by the lean only made saw teeth.
+- **A vertex's spare bytes are not spare on every draw:** `MeshVertex::skin2` is the joints'
+  (`SKW4`), so what a still mesh puts there is marked by a joint no skeleton has (255) and read by
+  one shader variant alone.
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles

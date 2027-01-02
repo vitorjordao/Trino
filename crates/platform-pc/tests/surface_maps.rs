@@ -239,6 +239,7 @@ fn panel(name: &str, at: Vec3, yaw: f32, lean: f32, uv: [Vec2; 4], surface: Surf
             filter: TexFilter::Bilinear,
             ..ModelParams::DEFAULT
         },
+        march: [255; 4],
     }
 }
 

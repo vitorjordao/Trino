@@ -215,6 +215,7 @@ pub fn check_parallax(
                 &frame,
                 to.normalized(),
                 &parallax_of(card),
+                1.0,
                 dist,
                 SurfaceSetting::Medium,
             );

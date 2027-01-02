@@ -30,7 +30,8 @@ use trino_platform_pc::PcRenderer;
 /// How a parallax's ray is followed: the core's [`set::march`] at a level,
 /// or a test's finer one. The height, the coordinate, its frame, the
 /// direction to the eye, the parallax and how far the eye is.
-pub type March = dyn Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32) -> set::Hit;
+pub type March =
+    dyn Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32, f32) -> set::Hit;
 
 /// A texture as it is uploaded: level 0 alone.
 #[derive(Clone)]
@@ -117,6 +118,9 @@ pub struct Panel {
     pub surface: Surface,
     /// Its gloss, metal, tint and emissive.
     pub params: ModelParams,
+    /// What of a parallax's depth each corner leaves to the march (`RLFW`,
+    /// 255 all of it).
+    pub march: [u8; 4],
 }
 
 impl Panel {
@@ -133,6 +137,18 @@ impl Panel {
             ..self.params
         };
         self.surface.over(r, &given)
+    }
+
+    /// [`march`](Self::march) at a point of it: bilinear over its edges,
+    /// which is what its two triangles interpolate where it is linear.
+    fn left(&self, at: Vec3) -> f32 {
+        let (a, b) = (self.p[1] - self.p[0], self.p[3] - self.p[0]);
+        let q = at - self.p[0];
+        // (A rectangle's edges are at right angles.)
+        let (s, r) = (q.dot(a) / a.dot(a), q.dot(b) / b.dot(b));
+        let [w0, w1, w2, w3] = self.march.map(f32::from);
+        let (near, far) = (w0 + (w1 - w0) * s, w3 + (w2 - w3) * s);
+        (near + (far - near) * r) / 255.0
     }
 
     /// Where the ray from `o` along `d` meets it: how far, and its texture
@@ -173,6 +189,11 @@ pub fn blob_of(panels: &[Panel]) -> Vec<u8> {
     let mesh = DynamicMesh::new(&verts, &indices).textured(panels[0].base);
     let mut blob = vec![0; mesh.tmdl_len().unwrap()];
     mesh.write_tmdl(&mut blob).unwrap();
+    if panels.iter().any(|p| p.march != [255; 4]) {
+        blob.extend_from_slice(b"RLFW");
+        blob.extend((verts.len() as u32).to_le_bytes());
+        blob.extend(panels.iter().flat_map(|p| p.march));
+    }
     blob
 }
 
@@ -193,6 +214,8 @@ struct Hit {
     panel: usize,
     world: Vec3,
     uv: Vec2,
+    /// [`Panel::march`] there, 0..=1.
+    left: f32,
 }
 
 /// What a pixel is made of, before any light.
@@ -212,10 +235,8 @@ struct Made {
 }
 
 /// The core's march at a `surface` level.
-fn march_at(
-    level: SurfaceSetting,
-) -> impl Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32) -> set::Hit {
-    move |h, uv, f, v, p, dist| set::march(h, uv, f, v, p, dist, level)
+fn march_at(level: SurfaceSetting) -> Box<March> {
+    Box::new(move |h, uv, f, v, p, left, dist| set::march(h, uv, f, v, p, left, dist, level))
 }
 
 fn vec3(c: [f32; 3]) -> Vec3 {
@@ -294,10 +315,12 @@ impl RefScene {
         let hits = self.panels.iter().enumerate();
         let hits = hits.filter_map(|(i, p)| p.hit(self.camera.eye, d).map(|(t, uv)| (i, t, uv)));
         let (panel, t, uv) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let world = self.camera.eye + d * t;
         Some(Hit {
             panel,
-            world: self.camera.eye + d * t,
+            world,
             uv,
+            left: self.panels[panel].left(world),
         })
     }
 
@@ -497,11 +520,11 @@ impl RefScene {
             let height = self.height_field(p, at.uv);
             let to = self.camera.eye - at.world;
             let (v, dist) = (to.normalized(), math3d::sqrt(to.dot(to)));
-            let hit = march(&height, at.uv, &frame, v, q, dist);
+            let hit = march(&height, at.uv, &frame, v, q, at.left, dist);
             uv = hit.uv;
             if q.casts_shadow() && level == SurfaceSetting::High {
                 let to_sun = self.light.dir.normalized() * -1.0;
-                shadow = set::self_shadow(&height, &hit, &frame, to_sun, q, dist);
+                shadow = set::self_shadow(&height, &hit, &frame, to_sun, q, at.left, dist);
             }
             let span = match &p.surface.layers {
                 Some(l) => l.relief(),
@@ -519,7 +542,7 @@ impl RefScene {
                     let to = self.camera.eye - h.world;
                     let (v, dist) = (to.normalized(), math3d::sqrt(to.dot(to)));
                     let field = self.height_field(p, h.uv);
-                    let uv = march(&field, h.uv, &frame, v, q, dist).uv;
+                    let uv = march(&field, h.uv, &frame, v, q, h.left, dist).uv;
                     match &p.surface.layers {
                         Some(_) => self.layered(p, uv).1,
                         None => field(uv) * span,

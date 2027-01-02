@@ -118,6 +118,11 @@ relief, in the middle the march is, and across the band between them the two add
 Left marched whole, right with the share. At that angle a few short dark lines, a pixel or two
 wide, are still left at some upright joints.
 
+Cost, GPU time at 1920×1080 on a Radeon iGPU (RADV Renoir), medians of six alternating runs: a
+relieved wall filling the screen 4.45 ms marched whole and 4.30 ms with the share (the march has
+less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the parallax (2.5 to
+2.9 ms) and the strip without a parallax (3.46 ms) did not move.
+
 - **Data:** TMDL section `RLFW`, a byte a vertex (255 all), written by the PC and Web bakes of a
   still model with `relief_edges`. Every other model bakes the bytes it did.
 - **Who reads it:** the march's shader variant alone. The GPU's vertex stream marks such a vertex

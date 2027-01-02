@@ -656,7 +656,7 @@ groups = ["selftest_level2"]
 [models.foliage_grass]
 file = "models/foliage/grass.glb"
 platforms = ["pc"]
-groups = ["foliage"]
+groups = ["foliage", "old_street"]
 topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
 
 [models.foliage_grass.origin]
@@ -2385,6 +2385,14 @@ mirror_x = true
 collision = "visual"
 groups = ["old_street"]
 topology = { allow = ["open-borders"], reason = "a strip a step wide, open at its edges" }
+
+# What the street's lawn is scattered on (issue #374): pieces of the drawn ground, drawn nowhere.
+[models.street_lawn]
+file = "models/old_street/street_lawn.glb"
+mirror_x = true
+platforms = ["pc"]
+groups = ["old_street"]
+topology = { allow = ["open-borders", "islands"], reason = "strips and beds of ground" }
 
 [models.street_cobbles]
 file = "models/old_street/street_cobbles.glb"

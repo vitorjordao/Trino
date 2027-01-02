@@ -2,8 +2,10 @@
 //! with no window: the game draws the baked street, ends on the recording's
 //! hashes, goes into the house and comes back. The room is not drawn while the
 //! door is shut, and one that loads late is behind the stand-in, on the same
-//! hashes. The walls and the floor are checked frame by frame in the game's own
-//! `walk` test.
+//! hashes. 30 s after the door shuts the room's group is unloaded, and the walk
+//! in again loads it before the door is open. The scene's lawns are drawn
+//! (`Shown::plants`). The walls and the floor are checked frame by frame in the
+//! game's own `walk` test.
 //! Pictures go to `target/evidence/old-street-walk`. GPU-gated like the goldens
 //! (`TRINO_REQUIRE_GPU=1` turns a missing adapter into a failure).
 //!
@@ -17,7 +19,9 @@ use std::path::PathBuf;
 
 use old_street::{HINGE, OldStreetGame, Shown};
 use trino_core::replay::{Check, Replay};
-use trino_core::{Audio, BlobId, Game, GroupId, InputState, LoadState, Platform, Renderer};
+use trino_core::{
+    Audio, BlobId, Game, GroupId, InputState, LoadState, Platform, PlayersInput, Renderer,
+};
 use trino_platform_pc::SimProfile;
 use trino_runner_pc::golden::headless_or_skip;
 use trino_runner_pc::headless::{AssetSource, Headless, HeadlessConfig};
@@ -127,6 +131,40 @@ impl Walk for Late {
     }
 }
 
+/// The walk, with the room's group watched from outside.
+struct Watched {
+    game: OldStreetGame,
+    room: LoadState,
+}
+
+impl Game for Watched {
+    fn update(&mut self, input: &InputState, audio: &mut dyn Audio, dt: f32) {
+        self.game.update(input, audio, dt);
+    }
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        input: &InputState,
+        audio: &mut dyn Audio,
+        dt: f32,
+    ) {
+        self.game.update_with(platform, input, audio, dt);
+        self.room = platform.group_state(GroupId::from_name("old_street_room"));
+    }
+    fn render(&mut self, r: &mut dyn Renderer) {
+        self.game.render(r);
+    }
+    fn state_hash(&self) -> Option<u64> {
+        self.game.state_hash()
+    }
+}
+
+impl Walk for Watched {
+    fn walk(&self) -> &OldStreetGame {
+        &self.game
+    }
+}
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -201,6 +239,7 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
     let mut wanted = vec!["street", "threshold", "room"];
     let (mut deepest, mut opened) = (0.0f32, false);
     let (mut fewest, mut room_seen, mut street_only) = (u32::MAX, 0, 0);
+    let mut plants = 0;
     replay(&mut h, stride, |h, frames, shown, drawn| {
         let game = h.game();
         let feet = game.sim.feet();
@@ -216,6 +255,7 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
             // The street is drawn, with everything it asks for; only the
             // room's may be coming, behind the stand-in.
             fewest = fewest.min(stats.models);
+            plants = plants.max(shown.plants);
             assert!(
                 (!shown.loaded && shown.room_drawn) || stats.not_loaded == 0,
                 "frame {frames}: {} draws not loaded, {shown:?}",
@@ -244,6 +284,10 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
     });
     assert!(wanted.is_empty(), "never reached {wanted:?}");
     assert!(opened, "the door never opened");
+    assert!(
+        plants > 150,
+        "the lawns: {plants} plants at most in a frame"
+    );
     assert!(deepest > 4.9, "never deep in the room: {deepest}");
     println!("at least {fewest} models a frame, the room in {room_seen}, not in {street_only}");
     assert!(
@@ -261,6 +305,74 @@ fn walk_in_and_back(name: &str, stride: u32, size: (u32, u32)) {
         feet.x.abs() < 0.2 && (feet.z + 2.0).abs() < 0.2,
         "not back on the street: {feet:?}"
     );
+}
+
+/// Thirty seconds on the street, at the harness's 60 steps a second.
+const AWAY: u32 = 30 * 60;
+
+#[test]
+fn a_shut_room_is_unloaded_and_loaded_again_on_the_way_back_in() {
+    let watched = |screen| Watched {
+        game: OldStreetGame::new(screen),
+        room: LoadState::Unloaded,
+    };
+    let Some(mut h) = harness("old-street-again", (320, 180), watched) else {
+        return;
+    };
+    let mut loaded = false;
+    replay(&mut h, STRIDE, |h, _, _, _| {
+        loaded |= h.game().room == LoadState::Ready;
+    });
+    assert!(loaded, "the room never loaded");
+    stand(&mut h);
+
+    // In again, by the same bot from where the recording ends.
+    let mut bot = old_street::bot::Bot::new();
+    let (mut frames, mut inside, mut opened) = (0u32, false, false);
+    while !bot.done() {
+        let mut players = PlayersInput::default();
+        players.players[0] = bot.input(&h.game().game.sim);
+        let drawn = frames.is_multiple_of(STRIDE);
+        if drawn {
+            h.step(&players);
+        } else {
+            h.step_no_render(&players);
+        }
+        frames += 1;
+        assert!(
+            frames < 3000,
+            "the bot is stuck at {:?}",
+            h.game().game.sim.feet()
+        );
+        let shown = h.game().game.shown();
+        assert!(
+            !shown.open || shown.loaded || shown.covered,
+            "frame {frames}: an empty room behind the open door"
+        );
+        if drawn && shown.loaded {
+            assert_eq!(h.stats().not_loaded, 0, "frame {frames}: {shown:?}");
+        }
+        opened |= shown.open && h.game().room == LoadState::Ready;
+        inside |= drawn && shown.indoors && shown.room_drawn && shown.loaded;
+    }
+    assert!(opened, "the door opened on a room that was not loaded");
+    assert!(inside, "never drawn from inside the room");
+    stand(&mut h);
+}
+
+/// Stand on the street with the door shut: the room's group leaves.
+fn stand(h: &mut Headless<Watched>) {
+    assert_eq!(h.game().game.sim.door.amount(), 0.0);
+    let players = PlayersInput::default();
+    for frame in 0..AWAY {
+        if frame.is_multiple_of(AWAY / 4) {
+            h.step(&players);
+            assert_eq!(h.stats().not_loaded, 0, "away {frame}");
+        } else {
+            h.step_no_render(&players);
+        }
+    }
+    assert_eq!(h.game().room, LoadState::Unloaded, "the room never left");
 }
 
 #[test]

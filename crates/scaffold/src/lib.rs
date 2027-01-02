@@ -541,12 +541,13 @@ const STREET_DIRS: [&str; 6] = [
     "prefabs/old-street",
 ];
 
-/// Its single files: the scenes (the street, and the walk's colliders) and
-/// its kit.
-const STREET_FILES: [&str; 3] = [
+/// Its single files: the scenes (the street, and the walk's colliders), its
+/// kit and its lawn's rules.
+const STREET_FILES: [&str; 4] = [
     "scenes/old-street.scene.ron",
     "scenes/walk-street.scene.ron",
     "kits/old_street.kit.ron",
+    "assets/foliage/street.foliage.ron",
 ];
 
 /// A manifest's text without the old street's groups, models, sprites, scene

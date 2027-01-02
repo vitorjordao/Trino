@@ -338,6 +338,26 @@ Two choices were then measured against each other, in one session:
 The "before" of the first table is the street of "now" above, and it measures 2.1 to 2.4 ms more
 at every camera than it did then: something merged since. Lane `perf` of the epic has it.
 
+### Draw order, and the street on 2027-01-02 (#381)
+
+The far ring, the sky and the ground each hold the camera inside their bounds, so they were
+drawn among the nearest and painted over (ADR 0090 §6). `order: 1` on their materials draws them
+after what covers them. GPU ms at High 1920x1080 on the Radeon integrated GPU (`trun --bench`,
+variants alternated, medians of 12 rounds), on the street as it stood at 1074fc2a (weathering
+marks, planting, AO Low, a 1024 sun map in three cascades; 286 / 205 / 145 / 361 draws):
+
+| GPU ms | `street` | `wall` | `threshold` | `inside` |
+|---|---|---|---|---|
+| without the order | 20.6 | 19.3 | 23.3 | 16.3 |
+| with it | 20.7 | 19.1 | 17.9 | 16.3 |
+| with it and no parallax on house A's stone | 20.2 | 16.7 | 16.5 | 16.5 |
+
+- The order takes 5.4 ms off `threshold` and changes 5, 6, 3 and 0 pixels of the four pictures
+  (two surfaces at one depth).
+- The third line is a separate run, paired against "with it": -0.9, -2.8, -1.6 and +0.1 ms. The
+  parallax now costs more than the table above says. That table's engine linked the march into
+  every surface shader, so it did not show what the march's shader costs the pixels that use it.
+
 ## The ground's round trip (for #375)
 
 The ground is a mesh from a script (`street_ground`, 6,832 triangles: height and color from

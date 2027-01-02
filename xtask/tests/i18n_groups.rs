@@ -77,6 +77,8 @@ fn a_languages_atlas_loads_and_unloads_with_its_group() {
     let mut platform = PcPlatform::new(&profile.caps());
     trino_runner_pc::upload_assets(&baked, &mut renderer, &mut audio, &mut platform, None).unwrap();
     let mut loader = GroupLoader::new(&baked, &renderer, &mut platform);
+    // Frames are counted below: a load waits for its thread.
+    loader.set_budget(std::time::Duration::MAX);
 
     let mut loc: Localizer<'static, 2> = Localizer::new();
     assert_eq!(loc.load(&platform), 2);

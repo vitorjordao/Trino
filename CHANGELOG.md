@@ -105,6 +105,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A scaled, sharpened picture costs less** (PC and Web, ADR 0023, GitHub #381): with post-processing on and
+  the 3D drawn below the window's size, the tone map runs once a texel and not five times a pixel. Medium
+  under dynamic resolution saves about 1.1 to 1.4 ms at 1080p on an integrated GPU, and the picture moves by about 1 of 255.
+- **The PC reads an asset group on a thread of its own** (GitHub #380). A load took frames of 80 ms on a level's
+  first step; a frame now uploads what is ready, one asset at a time, and stops at the budget.
 - **A surface without a parallax costs what it did before parallax** (PC and Web,
   [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
   surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
@@ -372,7 +377,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `divisions` names it (`n64`, `3ds`); the PC's console profiles draw the console's. `model inspect`
   and the editor (Model › Relief edges) count the triangles, and `model inspect` says when a closed
   piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
-  bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  bytes. Its material may have a `parallax` for the
+  middle: on the PC and the Web the bake leaves the march only what the strip did not move
+  (TMDL's new `RLFW` section; not on skinned models), and `SurfaceVert` gained a `march` field.
+  Tools that build `ModelDecl` or `ModelOptions` field by field
   have new fields (`relief_edges`, `relief_source`, `relief`).
 - **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
   GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
@@ -396,8 +404,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
-- **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
-  was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
+  `StoryPlayer::set_hold` keeps a story up while the game prepares more, like a level's pipelines.
+- **`Platform::load_group_for` / `unload_group_for`** with a `GroupHolder`: a group is held by each who asked
+  for it (the game, `CellGroups`, a story) and freed when the last lets go. A story's groups are read ahead of
+  the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
+  working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
+  until your own `unload_group`, even after `CellGroups` that streamed it lets go.
 - **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
   `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
   shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold,

@@ -455,6 +455,9 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
   development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
   console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+  Its comparison with a shell on the edges and screen-space displacement is in the ADR: D is
+  closed, C is left open as a possible PC and Web feature. A parallax on the same model marches
+  only the share its strip left (`RLFW`, per vertex, still models, PC and Web; ADR 0124 §6).
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -2543,8 +2546,9 @@ since #122.
   rectangles and text only) runs on `dt` alone: a voiced panel's length is baked from its
   longest voice, the audio clock is never read. Per-panel asset groups; a story started
   with `start(Some(group))` covers that load, its panels' groups asked with
-  `Platform::load_group_first` (every loader serves those first and takes the other
-  bundle up where it was). `voice_language` names the default voices' language; a player
+  `Platform::load_group_for(group, GroupHolder::Story)` (every loader serves those first
+  and takes the other bundle up where it was; a group goes when the game, the cells and a
+  story have all let go of it). `voice_language` names the default voices' language; a player
   without a recording reads the caption. A advances, Start pauses, held B skips
   (toggle with hold-to-toggle); reduced motion holds the camera and fades; 3DS layers at
   stereo depths, captions on the touch screen; N64 two layers (its bake and check refuse
@@ -2902,6 +2906,13 @@ cargo test --workspace
 - **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
   `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
 
+- **A march on displaced triangles tears** into slivers at grazing angles (its frame comes from
+  the leaning triangles). `relief_edges` leaves the march only what its strip did not move, per
+  vertex (`RLFW`, ADR 0124 §6); a skinned model has no room for it and marches whole, so it takes
+  a material without `parallax`. Fading the march by the lean only made saw teeth.
+- **A vertex's spare bytes are not spare on every draw:** `MeshVertex::skin2` is the joints'
+  (`SKW4`), so what a still mesh puts there is marked by a joint no skeleton has (255) and read by
+  one shader variant alone.
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
@@ -3599,6 +3610,13 @@ cargo test --workspace
   160×120 layers panicked in the N64 profile's `asset groups` test though the story tools'
   own renders passed (they are not strict). `StoryPlayer` draws strips; run a new
   full-screen picture through a strict host.
+- **`PcRenderer::precompile_status` doesn't move by itself:** a headless measurement that
+  sleeps until it is done hangs. Ask `precompile(&PrecompileRequest::EVERYTHING.blocking())`.
+- **A manifest's `formats` reads the key `3ds`,** and `n3ds` is ignored without a word:
+  the PC bake then measures every format for the 3DS preview (`auto`), minutes in a dev
+  build.
+- **The Web self-test pumps its asset loads itself** (`WebHost::pump_groups`): a stage that
+  only polls `group_state` waits forever at `Loading { progress: 0 }`.
 - **`story check` measures texture memory on the consoles only:** choosing the Web's KTX2
   format takes minutes a picture in a dev build, and the editor's check timed out on it.
 - **Content added to the engine's `assets/` reaches the castle64 and showcase templates**
@@ -3653,6 +3671,11 @@ cargo test --workspace
 - **A local run keeps the player's quality in `target/save/<game>.quality`.** After a
   game's `set_quality` or a bench, later runs start there, not at the project default;
   delete the file or force `TRINO_QUALITY` when comparing presets.
+- **A filter over a scaled scene must not repeat the per-pixel work in each tap.** The
+  post composite's CAS tone mapped all five of its taps (+2.1 ms at 1080p on an iGPU, as
+  much as a scale of 0.9 saves). It reads a target tone mapped once at the render size now
+  (`post::ScaledPass`, ADR 0023 §3). Price a sharpen or a blur with the scale it comes
+  with, and with the sharpen at 0.
 - **Draw the HUD after the frame's last 3D draw.** Below or above a render scale of 1,
   everything up to the last 3D draw (2D included) renders at the preset's scale and is
   upscaled; only the 2D after it draws at the window's resolution. 2D coordinates are

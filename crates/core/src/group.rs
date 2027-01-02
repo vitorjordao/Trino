@@ -93,6 +93,19 @@ impl LoadState {
     }
 }
 
+/// Who keeps a group in memory: it is freed when the last holder lets go,
+/// whichever asked first ([`crate::Platform::load_group_for`]). A holder that
+/// asks again does not add to its hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GroupHolder {
+    /// The game's `load_group` and `unload_group`.
+    Game = 1,
+    /// `CellGroups`, for the cells in view.
+    Cells = 2,
+    /// A story, for its panels: they are on screen, so its loads go first.
+    Story = 4,
+}
+
 /// How many groups a build can hold (boot included). A slot is 16 bytes, so
 /// the table is 2 KiB on every platform; a lookup scans it linearly, a few
 /// times a frame at most. The asset pipeline refuses a manifest that
@@ -107,9 +120,11 @@ struct Slot {
     /// What the group holds must be freed before anything else happens to
     /// it (an unload or a cancel the backend hasn't processed yet).
     free: bool,
-    /// Asked for with [`GroupTable::request_load_first`]: served before
-    /// every load that wasn't.
+    /// Held by [`GroupHolder::Story`]: served before every load that
+    /// isn't.
     first: bool,
+    /// The holders' bits ([`GroupHolder`]).
+    holders: u8,
     /// Request order: loads of the same priority are served first come,
     /// first served.
     order: u32,
@@ -139,6 +154,7 @@ impl GroupTable {
             state: LoadState::Unloaded,
             free: false,
             first: false,
+            holders: 0,
             order: 0,
         };
         let mut slots = [empty; MAX_GROUPS];
@@ -147,6 +163,7 @@ impl GroupTable {
             state: LoadState::Ready,
             free: false,
             first: false,
+            holders: 0,
             order: 0,
         };
         GroupTable {
@@ -170,6 +187,7 @@ impl GroupTable {
             state: LoadState::Unloaded,
             free: false,
             first: false,
+            holders: 0,
             order: 0,
         };
         self.len += 1;
@@ -188,48 +206,78 @@ impl GroupTable {
     /// The game's [`crate::Platform::load_group`]: start loading an unloaded
     /// group, or report where it is. Unknown groups are [`LoadState::Failed`].
     pub fn request_load(&mut self, id: GroupId) -> LoadState {
+        self.request_hold(id, GroupHolder::Game)
+    }
+
+    /// [`request_load`](Self::request_load) for `by`, which holds the group
+    /// from now until its [`release`](Self::release). A story's load goes
+    /// before every other, one half done too (the loader sets it aside and
+    /// takes it up where it was).
+    pub fn request_hold(&mut self, id: GroupId, by: GroupHolder) -> LoadState {
         let Some(i) = self.find(id) else {
             return LoadState::Failed;
         };
         let s = &mut self.slots[i];
+        s.holders |= by as u8;
         if s.state == LoadState::Unloaded {
             s.state = LoadState::Loading { progress: 0 };
             s.first = false;
             s.order = self.next_order;
             self.next_order = self.next_order.wrapping_add(1);
         }
+        if by == GroupHolder::Story {
+            s.first = true;
+        }
         s.state
     }
 
-    /// The game's [`crate::Platform::load_group_first`]:
-    /// [`request_load`](Self::request_load), and this load goes before every
-    /// one not asked this way, one half done too (the loader sets it aside
-    /// and takes it up where it was).
-    pub fn request_load_first(&mut self, id: GroupId) -> LoadState {
-        let state = self.request_load(id);
-        if matches!(state, LoadState::Loading { .. })
-            && let Some(i) = self.find(id)
-        {
-            self.slots[i].first = true;
-        }
-        state
+    /// The game's [`crate::Platform::unload_group`]:
+    /// [`release`](Self::release) of its own hold.
+    pub fn request_unload(&mut self, id: GroupId) {
+        self.release(id, GroupHolder::Game);
     }
 
-    /// The game's [`crate::Platform::unload_group`]: the group reads as
-    /// unloaded at once (a load in progress is cancelled); the backend frees
-    /// its memory before the next frame ([`take_free`](Self::take_free)).
-    /// `boot` and unknown groups are left alone.
-    pub fn request_unload(&mut self, id: GroupId) {
+    /// `by` lets go of `id`. When nobody else holds it, the group reads as
+    /// unloaded at once (a load in progress is cancelled) and the backend
+    /// frees its memory before the next frame
+    /// ([`take_free`](Self::take_free)). A failed group holds nothing, so the
+    /// game's unload clears it for a later load to try again, whoever else
+    /// asked for it. `boot` and unknown groups are left alone.
+    pub fn release(&mut self, id: GroupId, by: GroupHolder) {
         if id == GroupId::BOOT {
             return;
         }
         if let Some(i) = self.find(id) {
             let s = &mut self.slots[i];
-            if s.state != LoadState::Unloaded {
-                s.state = LoadState::Unloaded;
-                s.free = true;
+            s.holders &= !(by as u8);
+            if by == GroupHolder::Story {
+                s.first = false;
+            }
+            if s.holders == 0 || (s.state == LoadState::Failed && by == GroupHolder::Game) {
+                s.holders = 0;
+                if s.state != LoadState::Unloaded {
+                    s.state = LoadState::Unloaded;
+                    s.free = true;
+                }
             }
         }
+    }
+
+    /// The backend: free `id` and read it again, for the same holders (the
+    /// Web's GPU refused it). `false` when it is neither loaded nor loading.
+    pub fn request_reload(&mut self, id: GroupId) -> bool {
+        let Some(i) = self.find(id) else {
+            return false;
+        };
+        let s = &mut self.slots[i];
+        if !matches!(s.state, LoadState::Ready | LoadState::Loading { .. }) || id == GroupId::BOOT {
+            return false;
+        }
+        s.state = LoadState::Loading { progress: 0 };
+        s.free = true;
+        s.order = self.next_order;
+        self.next_order = self.next_order.wrapping_add(1);
+        true
     }
 
     /// Where `id` is (`Failed` when unknown).
@@ -247,13 +295,18 @@ impl GroupTable {
     }
 
     /// The loader: the group to work on, if any: the oldest request among
-    /// those asked first, else the oldest. A loader asks before each step:
-    /// the answer can change under a load it has begun, which it keeps for
-    /// later.
+    /// a story's, else the oldest. A loader asks before each step: the answer
+    /// can change under a load it has begun, which it keeps for later.
     pub fn current_load(&self) -> Option<GroupId> {
+        self.current_load_where(|_| true)
+    }
+
+    /// [`current_load`](Self::current_load) among the groups `can` accepts:
+    /// a loader whose bytes come over a network takes the next one it has.
+    pub fn current_load_where(&self, can: impl Fn(GroupId) -> bool) -> Option<GroupId> {
         self.slots[..self.len]
             .iter()
-            .filter(|s| matches!(s.state, LoadState::Loading { .. }) && !s.free)
+            .filter(|s| matches!(s.state, LoadState::Loading { .. }) && !s.free && can(s.id))
             .min_by_key(|s| (!s.first, s.order))
             .map(|s| s.id)
     }
@@ -494,21 +547,64 @@ mod tests {
         t.request_load(level);
         t.set_progress(level, 50, 100);
         assert_eq!(t.current_load(), Some(level));
-        t.request_load_first(panel);
+        t.request_hold(panel, GroupHolder::Story);
         assert_eq!(t.current_load(), Some(panel));
         assert_eq!(t.state(level), LoadState::Loading { progress: 50 });
         t.finish(panel, true);
         assert_eq!(t.current_load(), Some(level));
         assert_eq!(t.state(level), LoadState::Loading { progress: 50 });
-        // A load already queued can be asked first later, and an unload
+        // A load already queued can be asked first later, and letting go
         // forgets that it was.
-        t.request_unload(panel);
+        t.release(panel, GroupHolder::Story);
         t.take_free();
         t.request_load(panel);
         assert_eq!(t.current_load(), Some(level));
-        t.request_load_first(panel);
+        t.request_hold(panel, GroupHolder::Story);
         assert_eq!(t.current_load(), Some(panel));
-        assert_eq!(t.request_load_first(GroupId::BOOT), LoadState::Ready);
+        assert_eq!(
+            t.request_hold(GroupId::BOOT, GroupHolder::Story),
+            LoadState::Ready
+        );
+    }
+
+    #[test]
+    fn a_group_goes_when_its_last_holder_lets_go() {
+        use GroupHolder::{Cells, Game, Story};
+        let mut t = table();
+        // Asked by all three; asking again adds nothing.
+        t.request_hold(L1, Story);
+        t.request_hold(L1, Cells);
+        t.request_load(L1);
+        t.request_load(L1);
+        t.finish(L1, true);
+        for by in [Story, Cells] {
+            t.release(L1, by);
+            assert_eq!(t.state(L1), LoadState::Ready, "{by:?} was not the last");
+            assert_eq!(t.take_free(), None);
+        }
+        t.release(L1, Game);
+        assert_eq!(t.state(L1), LoadState::Unloaded);
+        assert_eq!(t.take_free(), Some(L1));
+        // A failed group holds nothing: the game's unload clears it.
+        t.request_load(L1);
+        t.request_hold(L1, Cells);
+        t.finish(L1, false);
+        t.take_free();
+        t.release(L1, Story);
+        assert_eq!(t.state(L1), LoadState::Failed);
+        t.request_unload(L1);
+        assert_eq!(t.state(L1), LoadState::Unloaded);
+        // A reload keeps the holders.
+        t.request_hold(L1, Cells);
+        t.finish(L1, true);
+        assert!(t.request_reload(L1));
+        assert_eq!(t.take_free(), Some(L1));
+        assert_eq!(t.current_load(), Some(L1));
+        t.request_unload(L1);
+        assert_eq!(t.state(L1), LoadState::Loading { progress: 0 });
+        t.release(L1, Cells);
+        assert_eq!(t.state(L1), LoadState::Unloaded);
+        assert!(!t.request_reload(L1));
     }
 
     #[test]

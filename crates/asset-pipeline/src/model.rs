@@ -443,6 +443,11 @@ pub struct MeshData {
     /// less than 0 first of all. Empty = no attribute. The bake's alone,
     /// never in the TMDL.
     pub lod_priority: Vec<f32>,
+    /// What of a material's parallax depth the march draws at each vertex
+    /// (`relief_edges` on the PC and the Web, issue #368): 255 all of it, 0
+    /// none, where the strip's triangles are the relief -> `RLFW`. Empty =
+    /// all of it everywhere.
+    pub relief: Vec<u8>,
 }
 
 /// The first section of a TMDL that is not one of `kept`, or `None` when all
@@ -626,6 +631,7 @@ impl MeshData {
         permute(&mut self.toon_attrs, &order);
         permute(&mut self.toon_normals, &order);
         permute(&mut self.lod_priority, &order);
+        permute(&mut self.relief, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -774,6 +780,9 @@ impl MeshData {
             for i in 0..base_v {
                 self.toon_attrs.push(self.toon_attrs[i]);
             }
+        }
+        if self.relief.len() == base_v {
+            self.relief.extend_from_within(..);
         }
         if has_toon_normals {
             self.toon_normals.reserve(base_v);
@@ -1192,6 +1201,16 @@ impl MeshData {
                 return Err(format!("color slot {s} is out of range 0..={MAX_SLOT}"));
             }
             section(&mut blob, b"SLOT", &self.slots);
+        }
+        if !self.relief.is_empty() {
+            let v = self.positions.len();
+            if self.relief.len() != v {
+                return Err(format!(
+                    "{} relief weights for {v} vertices",
+                    self.relief.len()
+                ));
+            }
+            section(&mut blob, b"RLFW", &self.relief);
         }
 
         if !self.markers.is_empty() {

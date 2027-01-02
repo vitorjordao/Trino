@@ -38,17 +38,29 @@ done, showing a progress bar. `state_hash` maps loading onto playing and waiting
 and holds the panel, its time, the skip, the pause and the skipped flag. A game that
 records must hash only frames whose panel time moved, or accept that load frames differ.
 
-The player loads the current panel's group, preloads the next one and unloads the ones it
-loaded. It never unloads the group it waits for, nor one the game had asked for before. A
-skip shows no further panel, so a panel group still on its way is unloaded at once: asked
-ahead, it would have been read before the group the story waits for.
+A level may need more than its group: `StoryPlayer::set_hold(true)` keeps the story from
+ending. A PC or Web game holds its recap until the level's pipelines are built: at the
+load's start it asks `Renderer::precompile` for what the level draws with (`with_linear`,
+`with_precision`, `with_surfaces`; plain `EVERYTHING` leaves those to the first frame),
+and says `set_hold(!renderer.precompile_status().is_done())` before each update. The
+engine's scene player asks when it opens a scene (`ScenePlayer::precompile_request`).
+
+The player holds the current panel's group and the next one's, and lets go of the others.
+A group is held by each who asked for it (`trino_core::GroupHolder`: the game's
+`load_group`, `CellGroups`, a story) and is freed when the last lets go, whichever asked
+first: a story never frees a level or a door's room, and a cell leaving never takes a
+panel off the screen. A skip shows no further panel, so the story lets go at once of a
+panel group still on its way: held by nobody else, its load stops.
 
 A story covers a load, so its own groups must not queue behind it. The panels' groups are
-asked with `Platform::load_group_first` (a default method; no `GAME_API_VERSION` bump).
-`trino_core::group::GroupTable` serves those before plain requests, and each host's loader
+asked with `Platform::load_group_for(.., GroupHolder::Story)` (`unload_group_for` lets go;
+both are default methods, no `GAME_API_VERSION` bump). `trino_core::group::GroupTable`
+serves those before the others, and each host's loader
 sets the bundle it was reading aside, keeps its position and what it installed, and takes
 it up afterwards. Nothing is read twice. On the Web the load is set aside once the other's
-bytes have arrived, and a download that fails fails its own group only.
+bytes have arrived; while they are on the way it goes on, and a load whose bytes are here
+begins. A download that fails fails its own group only. A panel group the story lets go of
+before it arrived, and that nobody else holds, is aborted.
 
 The limit: a recording stores buttons by frame and no loads. A skip or an A pressed while
 something loads can land on another step on a slower machine. `TREC` was not changed for
@@ -102,10 +114,52 @@ longer than its camera and twice its fade, so the preview is not the black of it
 
 ## Measured
 
-**The recap over a real level** (PC, release, the old street of #361 at 8 ms of loading a
-frame; `cargo test --release -p trino-runner-pc --test story_priority -- --ignored
---nocapture`). Alone, the street is ready 4 frames after it is asked for and its longest
-frame is 82.9 ms. Under the recap the first panel is up after 2 frames, the street is ready
-after 6, and the longest frame while loading is 87.9 ms. That frame is the street's own
-first load step, which the loader cannot split, so a recap over this level is not free of a
-long frame yet. The street has no interior group of its own.
+**Base N64** (CI, ares without the Expansion Pak, run 53174957405 against
+`env/wave3` at 1c32289b). `.text` is 320 bytes larger, `.rodata` 16, `heap_total`
+336 bytes smaller, and the heap's slack over the whole self-test is 73 728 bytes on both
+(the gate is 32 768). The story step is opt-in and needs the Pak: its ROM's `.text` is
+30 KB larger than the default one.
+
+**The recap over a real level** (the old street of #361, whole: it has no interior
+group of its own). PC, release, 8 ms of loading a frame, each frame waiting for the GPU,
+the loaders before and after alternated in one `trun --bench` call, two runs of each
+(`cargo test --release -p trino-app-pc recap -- --ignored --nocapture`):
+
+| under the recap | before | after |
+|---|---|---|
+| frames until the street is ready | 7–9 | 105–114 |
+| longest frame while it loads | 94–135 ms | 14–15 ms |
+| first frame that draws the street, after the recap | 83–109 ms | 105–117 ms |
+| a steady frame of the street | 52–58 ms | 52–58 ms |
+
+The load itself is covered. The table's first frame of the street built pipelines: the boot's
+plain `EVERYTHING` warm-up leaves the linear tier and the post stack's 32 bits to it. With the
+level's own request at the load's start (`ScenePlayer::precompile_request`, the recap held
+until it is done), that frame builds none (`pipes=0`; 24 without the request, which the test's
+assert catches). Measured in a later `trun --bench` call, two runs:
+
+| under the recap | first 3D frame of the street | a steady frame |
+|---|---|---|
+| CPU | 20–24 ms | 6–8 ms |
+| of it `end_frame`'s uploads and submits | 14–18 ms | 1.3–1.9 ms |
+| wait for the GPU | 17–21 ms | 13–19 ms |
+| static shadow casters sent | 13 MB | none |
+| frame time | 37–46 ms | about 20–27 ms |
+
+Every frame under the recap stays at 12–16 ms. The one long frame left is the cut to the
+street, and it is over 16.6 ms: the scene's steady frame already is on this integrated GPU,
+and the first one also sends 13 MB of static shadow casters and makes the driver's first
+submit of the level. Drawing the level once under the last panel moves that cost (54–64 ms)
+under a still picture, and the cut to the street is 36–38 ms. Without a recap the longest frame
+while loading went from 126–155 ms to 96–105 ms (the loader's measurement). No asset alone
+took more than the budget on the quiet machine. Over 40 synthetic textures of 1 MB the longest
+pump is 8.5 ms (`group_stream.rs`).
+
+**The Web** keeps its loader (it decodes and uploads in the pump). The same group loaded
+over animation frames in Chromium on CI's software GPU, without drawing it: with block
+compressed textures it is ready after 8 frames, the longest frame 19 ms against 17 ms
+idle and the longest pump 15 ms; without (`noblocks`, RGBA8) after 12 frames, with a
+pump of 53 ms and 8 frames over 20 ms. That one is over budget and is not fixed here.
+
+**Consoles:** their loaders did not change, and were measured with a stand-in level group
+only.

@@ -172,15 +172,22 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
 - Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
   load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
   draw of that frame.
+- On the PC and the Web, ask `Renderer::precompile` for the level's own passes as its load
+  starts (`with_linear`, `with_precision`, `with_surfaces`) and hold the recap until they
+  are built (`set_hold(!renderer.precompile_status().is_done())`): else its first frame
+  builds them.
 - The engine's `story` self-test step runs on the N64 only with
   `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on` (its golden too).
-- The panels' groups are asked with `Platform::load_group_first`: the loader sets a level
-  aside, keeps what it read and takes it up after. Ask your own level with `load_group`.
+- The panels' groups are asked with `Platform::load_group_for(group, GroupHolder::Story)`:
+  the loader sets a level aside, keeps what it read and takes it up after. Ask your own
+  level with `load_group`. A group goes when its last holder lets go (the game, the cells,
+  a story).
 - The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.
-- A recording is exact only over the same loads. How many frames a panel or the level
-  takes differs by machine, and A or skip pressed during a load is part of the replay, so
-  a replay on a slower disk can end at another step. Record a story from `start(None)`
-  with its groups already loaded when that matters.
+- A recording is exact only over the same loads. On the PC a recording, its replay and a
+  smoke run wait for every load, so they agree; on the Web and the consoles, and in a
+  crash report's tail, the frames a load takes differ, and A or skip pressed during one is
+  part of the replay. Record a story from `start(None)` with its groups already loaded
+  when that matters.
 
 ## Verifying engine-side UI changes
 

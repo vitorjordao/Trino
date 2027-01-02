@@ -17,9 +17,9 @@ use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::post::{Lut, grade_mix, tone};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    AmbientOcclusion, Bloom, Color, CvdMode, Fog, LocalLight, LutId, Material, ModelId,
-    ModelParams, PostSettings, Renderer, Shading, ShadowCast, ShadowSettings, SpeedBlur, Tonemap,
-    Transform3, Vec2, Vec3,
+    AmbientOcclusion, Bloom, Color, CvdMode, DynRes, Fog, LocalLight, LutId, Material, ModelId,
+    ModelParams, PostSettings, QualitySettings, Renderer, Shading, ShadowCast, ShadowSettings,
+    SpeedBlur, Tonemap, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, PostView, SimProfile};
 
@@ -1098,4 +1098,108 @@ fn console_profiles_ignore_the_speed_blur() {
         assert_eq!(plain, with, "{profile:?}");
         assert_eq!(r.frame_times().speed_blurs, 0);
     }
+}
+
+/// `upscale.wgsl`'s sharpening of the pixel `c` between its four neighbours.
+fn cas(c: [f32; 3], around: [[f32; 3]; 4], sharpen: f32) -> [u8; 3] {
+    let peak = -1.0 / (8.0 + (5.0 - 8.0) * sharpen.clamp(0.0, 1.0));
+    [0, 1, 2].map(|k| {
+        let n = around.map(|a| a[k]);
+        let lo = n.into_iter().fold(c[k], f32::min);
+        let hi = n.into_iter().fold(c[k], f32::max);
+        let amp = (lo.min(1.0 - hi) / hi.max(1.0 / 255.0))
+            .clamp(0.0, 1.0)
+            .sqrt();
+        let w = amp * peak;
+        let v = (c[k] + n.into_iter().sum::<f32>() * w) / (1.0 + 4.0 * w);
+        (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    })
+}
+
+/// A scaled scene that is sharpened is toned in a pass of its own, once a
+/// texel, then stretched and sharpened: over every pixel, what the CPU makes
+/// of the toned picture of the scene's size. With a fixed scale and with
+/// dynamic resolution, whose targets are larger than what is drawn.
+#[test]
+fn the_scaled_sharpened_composite_matches_the_cpu_reference() {
+    let _g = gpu();
+    let (Some(mut r), Some(mut small)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    setup(&mut r);
+    setup(&mut small);
+    let (w, h) = r.internal_size();
+    small.set_internal_size(w / 2, h / 2);
+    let post = PostSettings {
+        exposure: 1.4,
+        tonemap: Tonemap::Aces,
+        ..PostSettings::DEFAULT
+    };
+    let quality = |render_scale, sharpen| QualitySettings {
+        render_scale,
+        sharpen,
+        msaa: 1,
+        dynamic_resolution: None,
+        ..QualitySettings::HIGH
+    };
+    small.apply_quality(&quality(1.0, 0.0));
+    let toned = frame(&mut small, Some(Some(post)), Extra::default());
+    assert_eq!(small.frame_times().tone_passes, 0);
+    let (sw, sh) = small.internal_size();
+    let texel = Vec2::new(1.0 / sw as f32, 1.0 / sh as f32);
+    const SHARPEN: f32 = 0.8;
+    let mut want = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let uv = Vec2::new((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+            let tap = |dx: f32, dy: f32| {
+                let at = Vec2::new(uv.x + dx * texel.x, uv.y + dy * texel.y);
+                bilinear(&small, &toned, at)
+            };
+            let around = [tap(0.0, -1.0), tap(-1.0, 0.0), tap(1.0, 0.0), tap(0.0, 1.0)];
+            want.push(cas(tap(0.0, 0.0), around, SHARPEN));
+        }
+    }
+    let dynres = QualitySettings {
+        dynamic_resolution: Some(DynRes {
+            min_scale: 0.5,
+            max_scale: 1.0,
+            ..DynRes::DEFAULT
+        }),
+        ..quality(1.0, SHARPEN)
+    };
+    for (what, q) in [("fixed", quality(0.5, SHARPEN)), ("dynres", dynres)] {
+        r.apply_quality(&q);
+        r.set_render_scale(0.5);
+        assert_eq!(r.scene_size(), (sw, sh), "{what}");
+        let out = frame(&mut r, Some(Some(post)), Extra::default());
+        shots(&r, &format!("scaled_sharpened_{what}"), &out);
+        assert_eq!(r.frame_times().tone_passes, 1, "{what}");
+        let (pixels, _) = out.as_chunks::<4>();
+        let mut worst = 0;
+        for (got, want) in pixels.iter().zip(&want) {
+            for k in 0..3 {
+                worst = worst.max(got[k].abs_diff(want[k]));
+            }
+        }
+        // 1/255 measured. The reference sharpens an 8-bit read-back and the
+        // pass a 10-bit target.
+        assert!(worst <= 2, "{what}: {worst}/255 off the reference");
+    }
+    // Nothing to sharpen: one pass, as without a scale.
+    r.apply_quality(&quality(0.5, 0.0));
+    let soft = frame(&mut r, Some(Some(post)), Extra::default());
+    assert_eq!(r.frame_times().tone_passes, 0);
+    let (pixels, _) = soft.as_chunks::<4>();
+    let moved = pixels
+        .iter()
+        .zip(&want)
+        .filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 4))
+        .count();
+    assert!(moved > 0, "the reference's sharpening changes nothing");
+    r.apply_quality(&quality(1.0, SHARPEN));
+    frame(&mut r, Some(Some(post)), Extra::default());
+    assert_eq!(r.frame_times().tone_passes, 0);
 }

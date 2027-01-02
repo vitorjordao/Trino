@@ -18,7 +18,8 @@ use trino_core::bundle::{EntryKind as K, MemoryCategory};
 use trino_core::group::HeapMeter;
 use trino_core::mem::HeapStats;
 use trino_core::{
-    FontId, GroupId, LoadState, MemoryReport, ModelId, MusicId, Renderer, SoundId, SpriteId,
+    FontId, GroupHolder, GroupId, LoadState, MemoryReport, ModelId, MusicId, Renderer, SoundId,
+    SpriteId,
 };
 use trino_render_wgpu::PcRenderer;
 
@@ -60,9 +61,9 @@ impl Groups {
         }
     }
 
-    /// `Platform::load_group`: fetches the bundle when it must.
-    pub(crate) fn load(&mut self, g: GroupId) -> LoadState {
-        self.bundles.load(g, send)
+    /// `Platform::load_group_for`: fetches the bundle when it must.
+    pub(crate) fn load(&mut self, g: GroupId, by: GroupHolder) -> LoadState {
+        self.bundles.load(g, by, send)
     }
 
     /// The GPU refused something since `g` went up, maybe an asset of it.
@@ -125,8 +126,14 @@ impl Groups {
 
 /// Fetch a bundle.
 fn send(r: crate::bundles::Request) {
+    // (A browser without `AbortController` fetches to the end.)
+    let controller = web_sys::AbortController::new().ok();
+    let signal = controller.as_ref().map(web_sys::AbortController::signal);
+    if let Some(c) = controller {
+        *r.abort.borrow_mut() = Some(Box::new(move || c.abort()));
+    }
     wasm_bindgen_futures::spawn_local(async move {
-        let answer = crate::runtime::fetch_with(&r.url, r.cache).await;
+        let answer = crate::runtime::fetch_with(&r.url, r.cache, signal.as_ref()).await;
         *r.slot.borrow_mut() = Some(answer);
     });
 }

@@ -19,7 +19,7 @@ pub(super) const MAX_MARKS: u32 = 24;
 
 /// Every zone, in the order of a frame. The sun's and the lamps' maps come
 /// before the scene under the linear tier; the base tier's sun map after it.
-pub(super) const ZONES: [&str; 22] = [
+pub(super) const ZONES: [&str; 23] = [
     "sun map",
     "cascade 0",
     "cascade 1",
@@ -36,6 +36,7 @@ pub(super) const ZONES: [&str; 22] = [
     "atmosphere",
     "bloom",
     "speed blur",
+    "tone",
     "composite",
     "upscale",
     "2d",

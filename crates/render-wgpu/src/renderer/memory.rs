@@ -537,6 +537,7 @@ impl PcRenderer {
                 .flatten()
                 .map(|p| p.bytes())
                 .sum::<u64>()
+            + self.post_scaled.as_ref().map_or(0, |p| p.bytes())
             + self.layer.as_ref().map_or(0, |l| l.bytes())
             + self.linear_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
@@ -580,6 +581,9 @@ impl PcRenderer {
             .into_iter()
             .flatten()
         {
+            p.release();
+        }
+        if let Some(p) = &mut self.post_scaled {
             p.release();
         }
         self.layer = None;

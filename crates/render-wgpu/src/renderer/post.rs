@@ -28,6 +28,13 @@
 //! fade in from the sharp pixel. Light is the square of the display value
 //! (gamma 2) and the gather stores its root, so an 8-bit chain keeps the
 //! darks. Inside the inner radius the composite runs exactly the old code.
+//!
+//! A scaled scene that is sharpened ([`sharpens`]) takes two passes
+//! ([`ScaledPass`], built on the first such frame or by a precompile job):
+//! one tone map per texel of the scene into a 10-bit target of its size,
+//! then the upscale and the sharpening from it. In one pass the sharpening's
+//! five taps tone map five times a pixel: 2.1 ms of a 1080p frame at 0.9 on
+//! the iGPU that measured it, more than the scale saved.
 
 use trino_core::post::{Lut, PostSettings, SpeedBlur};
 
@@ -280,11 +287,156 @@ pub(super) struct PostWork {
     pub bloom_levels: u32,
     pub upload: u32,
     pub speed_blur: bool,
+    /// The scene was toned in its own pass first ([`ScaledPass`]).
+    pub toned: bool,
 }
 
 struct Level {
     size: (u32, u32),
     view: wgpu::TextureView,
+}
+
+fn module(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("post.wgsl"),
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    })
+}
+
+/// The composite's bindings (`Comp` and its textures).
+fn comp_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-post-comp-bgl"),
+        entries: &[
+            tex_entry(0, wgpu::TextureViewDimension::D2),
+            tex_entry(1, wgpu::TextureViewDimension::D2),
+            tex_entry(2, wgpu::TextureViewDimension::D3),
+            sampler_entry(3),
+            uniform_entry(4),
+            tex_entry(5, wgpu::TextureViewDimension::D2),
+            tex_entry(6, wgpu::TextureViewDimension::D3),
+        ],
+    })
+}
+
+fn layout(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, label: &str) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(label),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    })
+}
+
+/// A full-screen pass of `post.wgsl`'s fragment `entry`.
+fn pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    entry: &str,
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    super::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some(entry),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_post"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        },
+    )
+}
+
+fn linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("trino-post-sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// The toned scene's format: 10 bits a channel. The sharpening amplifies the
+/// difference between neighbours (up to 6 times at 1.0), and with it what 8
+/// bits round away (3/255 in flat areas). Its 2 bits of alpha hold the
+/// opaque scene's 1.
+const TONED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb10a2Unorm;
+
+/// The composite sharpens a scene `scene` texels wide onto a picture `dst`
+/// pixels wide, and so takes the two passes of [`ScaledPass`].
+pub(super) fn sharpens(scene: u32, dst: u32, sharpen: f32, bloom_only: bool) -> bool {
+    scene < dst && sharpen > 0.0 && !bloom_only
+}
+
+/// The two passes of a scaled, sharpened composite: the tone map at the
+/// scene's size into a target of [`TONED_FORMAT`], then the upscale and the
+/// sharpening.
+pub(super) struct ScaledPass {
+    tone: wgpu::RenderPipeline,
+    sharpen: wgpu::RenderPipeline,
+    /// The toned scene, of the scene targets' allocation (under dynamic
+    /// resolution its top-left corner is drawn, as theirs).
+    toned: Option<Level>,
+}
+
+impl ScaledPass {
+    pub fn new(device: &wgpu::Device) -> ScaledPass {
+        let shader = module(device);
+        let layout = layout(device, &comp_bgl(device), "trino-post-scaled-layout");
+        let make = |entry: &str, format| pipeline(device, &shader, &layout, entry, format, None);
+        ScaledPass {
+            tone: make("fs_tone", TONED_FORMAT),
+            sharpen: make("fs_post_scaled", super::OFFSCREEN_FORMAT),
+            toned: None,
+        }
+    }
+
+    /// Bytes of the toned target.
+    pub fn bytes(&self) -> u64 {
+        let texels = |l: &Level| u64::from(l.size.0) * u64::from(l.size.1);
+        self.toned.as_ref().map_or(0, texels) * texel(TONED_FORMAT)
+    }
+
+    /// Let go of the target, which the next frame makes again.
+    pub fn release(&mut self) {
+        self.toned = None;
+    }
+
+    fn ensure(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+        if self.toned.as_ref().is_some_and(|l| l.size == size) {
+            return;
+        }
+        let tex = texture(
+            device,
+            "trino-post-toned",
+            size,
+            TONED_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        self.toned = Some(Level {
+            size,
+            view: tex.create_view(&wgpu::TextureViewDescriptor::default()),
+        });
+    }
 }
 
 /// The bloom chain and the composite (built on the first post frame, or
@@ -379,10 +531,7 @@ impl PostPass {
     /// for adapters without float targets).
     pub fn new(device: &wgpu::Device, float: Option<wgpu::TextureFormat>) -> PostPass {
         let chain_format = float.unwrap_or(super::OFFSCREEN_FORMAT);
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("post.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
+        let shader = module(device);
         let blur_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-post-blur-bgl"),
             entries: &[
@@ -391,59 +540,11 @@ impl PostPass {
                 uniform_entry(2),
             ],
         });
-        let comp_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trino-post-comp-bgl"),
-            entries: &[
-                tex_entry(0, wgpu::TextureViewDimension::D2),
-                tex_entry(1, wgpu::TextureViewDimension::D2),
-                tex_entry(2, wgpu::TextureViewDimension::D3),
-                sampler_entry(3),
-                uniform_entry(4),
-                tex_entry(5, wgpu::TextureViewDimension::D2),
-                tex_entry(6, wgpu::TextureViewDimension::D3),
-            ],
-        });
-        let layout = |bgl: &wgpu::BindGroupLayout, label: &str| {
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(bgl)],
-                immediate_size: 0,
-            })
-        };
-        let blur_layout = layout(&blur_bgl, "trino-post-blur-layout");
-        let comp_layout = layout(&comp_bgl, "trino-post-comp-layout");
-        let make = |layout: &wgpu::PipelineLayout,
-                    entry: &str,
-                    format: wgpu::TextureFormat,
-                    blend: Option<wgpu::BlendState>| {
-            super::pipes::render(
-                device,
-                wgpu::RenderPipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_post"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: None,
-                },
-            )
+        let comp_bgl = comp_bgl(device);
+        let blur_layout = layout(device, &blur_bgl, "trino-post-blur-layout");
+        let comp_layout = layout(device, &comp_bgl, "trino-post-comp-layout");
+        let make = |layout: &wgpu::PipelineLayout, entry: &str, format, blend| {
+            pipeline(device, &shader, layout, entry, format, blend)
         };
         let add = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
@@ -459,12 +560,7 @@ impl PostPass {
         let up = make(&blur_layout, "fs_up", chain_format, Some(additive));
         let composite = make(&comp_layout, "fs_post", super::OFFSCREEN_FORMAT, None);
         let gather = make(&blur_layout, "fs_speed_gather", chain_format, None);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("trino-post-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
+        let sampler = linear_sampler(device);
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trino-post-params"),
             size: SLOT * (SPEED_SLOT + 1),
@@ -595,15 +691,13 @@ impl PostPass {
         })
     }
 
-    fn draw(
-        encoder: &mut wgpu::CommandEncoder,
+    fn begin<'e>(
+        encoder: &'e mut wgpu::CommandEncoder,
         label: &str,
         target: &wgpu::TextureView,
         load: wgpu::LoadOp<wgpu::Color>,
-        pipeline: &wgpu::RenderPipeline,
-        group: &wgpu::BindGroup,
-    ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    ) -> wgpu::RenderPass<'e> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
@@ -618,7 +712,18 @@ impl PostPass {
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
-        });
+        })
+    }
+
+    fn draw(
+        encoder: &mut wgpu::CommandEncoder,
+        label: &str,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        pipeline: &wgpu::RenderPipeline,
+        group: &wgpu::BindGroup,
+    ) {
+        let mut pass = Self::begin(encoder, label, target, load);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
@@ -632,6 +737,7 @@ impl PostPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &PostFrame<'_>,
+        scaled: Option<&mut ScaledPass>,
         zone: super::gpu_zones::Mark<'_>,
     ) -> PostWork {
         let s = frame.settings;
@@ -786,7 +892,6 @@ impl PostPass {
                 );
             }
         }
-        zone(encoder, "composite");
         let bloom_view = if bloom.is_some() {
             &self.chain[0].view
         } else {
@@ -798,52 +903,82 @@ impl PostPass {
         };
         let lut_view = frame.lut.map_or(&self.no_lut, |l| &l.view);
         let lut_b_view = frame.lut_b.map_or(&self.no_lut, |l| &l.view);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("trino-post-comp-bg"),
-            layout: &self.comp_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&scene.color_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(bloom_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(lut_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &self.params,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(COMP_BYTES),
-                    }),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(speed_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::TextureView(lut_b_view),
-                },
-            ],
-        });
-        Self::draw(
-            encoder,
-            "trino-post-composite",
-            dst,
-            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-            &self.composite,
-            &group,
-        );
+        let bind = |source: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("trino-post-comp-bg"),
+                layout: &self.comp_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(bloom_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(lut_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.params,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(COMP_BYTES),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(speed_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::TextureView(lut_b_view),
+                    },
+                ],
+            })
+        };
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        let two = sharpens(scene.size.0, out.0, frame.sharpen, frame.bloom_only);
+        if let Some(pass) = scaled.filter(|_| two) {
+            zone(encoder, "tone");
+            pass.ensure(device, scene.extent);
+            if let Some(toned) = &pass.toned {
+                let mut tone = Self::begin(encoder, "trino-post-tone", &toned.view, clear);
+                tone.set_viewport(0.0, 0.0, sw, sh, 0.0, 1.0);
+                tone.set_pipeline(&pass.tone);
+                tone.set_bind_group(0, &bind(&scene.color_view), &[]);
+                tone.draw(0..3, 0..1);
+                drop(tone);
+                zone(encoder, "composite");
+                let group = bind(&toned.view);
+                Self::draw(
+                    encoder,
+                    "trino-post-composite",
+                    dst,
+                    clear,
+                    &pass.sharpen,
+                    &group,
+                );
+                work.toned = true;
+            }
+        } else {
+            zone(encoder, "composite");
+            let group = bind(&scene.color_view);
+            Self::draw(
+                encoder,
+                "trino-post-composite",
+                dst,
+                clear,
+                &self.composite,
+                &group,
+            );
+        }
         work
     }
 

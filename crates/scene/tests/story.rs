@@ -8,8 +8,8 @@ use trino_core::story::{
 };
 use trino_core::ui::UiStrings;
 use trino_core::{
-    AccessSettings, Audio, AudioFeatures, Bus, GroupId, LangId, LoadState, MusicId, Platform,
-    SoundId, SoundParams, StateHasher, Vec2, VoiceId,
+    AccessSettings, Audio, AudioFeatures, Bus, GroupHolder, GroupId, GroupTable, LangId, LoadState,
+    MusicId, Platform, SoundId, SoundParams, StateHasher, Vec2, VoiceId,
 };
 use trino_scene::story::{StoryDef, VOICE_TAIL, to_tsto, validate};
 use trino_scene::ui::Platform as Family;
@@ -65,6 +65,8 @@ struct Loads {
     /// Frames each group takes to load.
     slow: u32,
     asked: Vec<(u32, u32)>,
+    /// Who holds what, as a backend keeps it.
+    holds: GroupTable,
     first: Vec<u32>,
     freed: Vec<u32>,
 }
@@ -75,39 +77,36 @@ impl Platform for Loads {
     }
     fn log(&self, _: &str) {}
     fn load_group(&mut self, group: GroupId) -> LoadState {
-        match self.asked.iter_mut().find(|(g, _)| *g == group.0) {
-            Some((_, n)) => {
-                *n += 1;
-                if *n > self.slow {
-                    LoadState::Ready
-                } else {
-                    LoadState::Loading {
-                        progress: (*n * 100 / (self.slow + 1)) as u8,
-                    }
-                }
-            }
-            None => {
-                self.asked.push((group.0, 0));
-                if self.slow == 0 {
-                    LoadState::Ready
-                } else {
-                    LoadState::Loading { progress: 0 }
-                }
-            }
-        }
-    }
-    fn load_group_first(&mut self, group: GroupId) -> LoadState {
-        self.first.push(group.0);
-        self.load_group(group)
+        self.load_group_for(group, GroupHolder::Game)
     }
     fn unload_group(&mut self, group: GroupId) {
-        self.freed.push(group.0);
-        self.asked.retain(|(g, _)| *g != group.0);
+        self.unload_group_for(group, GroupHolder::Game);
+    }
+    fn load_group_for(&mut self, group: GroupId, by: GroupHolder) -> LoadState {
+        if by == GroupHolder::Story {
+            self.first.push(group.0);
+        }
+        self.holds.add(group);
+        self.holds.request_hold(group, by);
+        match self.asked.iter_mut().find(|(g, _)| *g == group.0) {
+            Some((_, n)) => *n += 1,
+            None => self.asked.push((group.0, 0)),
+        }
+        self.group_state(group)
+    }
+    fn unload_group_for(&mut self, group: GroupId, by: GroupHolder) {
+        self.holds.release(group, by);
+        while let Some(g) = self.holds.take_free() {
+            self.freed.push(g.0);
+            self.asked.retain(|(a, _)| *a != g.0);
+        }
     }
     fn group_state(&self, group: GroupId) -> LoadState {
         match self.asked.iter().find(|(g, _)| *g == group.0) {
             Some((_, n)) if *n >= self.slow => LoadState::Ready,
-            Some(_) => LoadState::Loading { progress: 0 },
+            Some((_, n)) => LoadState::Loading {
+                progress: (*n * 100 / (self.slow + 1)) as u8,
+            },
             None => LoadState::Unloaded,
         }
     }
@@ -341,7 +340,8 @@ fn a_group_behind_the_story_holds_its_end() {
     rig.player.start(Some(GroupId::from_name("interior")));
     // The panels' groups load at once here: only the wait is slow.
     for name in ["p1", "p2"] {
-        rig.loads.asked.push((GroupId::from_name(name).0, 10_000));
+        rig.loads.load_group(GroupId::from_name(name));
+        rig.loads.asked.last_mut().unwrap().1 = 10_000;
     }
     rig.run(200);
     rig.step(advance());
@@ -351,6 +351,28 @@ fn a_group_behind_the_story_holds_its_end() {
     let events = rig.run(600);
     assert_eq!(events.last().map(|e| e.1), Some(StoryEvent::Finished));
     assert!(!rig.loads.freed.contains(&GroupId::from_name("interior").0));
+}
+
+#[test]
+fn a_held_story_waits_for_what_the_game_prepares() {
+    let mut rig = Rig::new();
+    rig.player.start(Some(GroupId::from_name("interior")));
+    rig.player.set_hold(true);
+    rig.run(200);
+    rig.step(advance());
+    let events = rig.run(200);
+    // The panels are over and the group is in: only the hold is left.
+    assert_eq!(rig.player.state(), StoryState::Waiting);
+    assert!(events.iter().all(|e| e.1 != StoryEvent::Finished));
+    rig.player.set_hold(false);
+    let events = rig.run(2);
+    assert_eq!(events.first().map(|e| e.1), Some(StoryEvent::Finished));
+    // A restart forgets it.
+    rig.player.set_hold(true);
+    rig.player.start(None);
+    rig.player.skip(&mut rig.heard);
+    rig.run(2);
+    assert_eq!(rig.player.state(), StoryState::Done);
 }
 
 #[test]
@@ -485,7 +507,8 @@ fn a_skip_stops_the_panels_loads_so_the_group_behind_is_read_first() {
     let mut rig = Rig::new();
     rig.loads.slow = 600;
     // The first panel's group is the game's and in; the second is on its way.
-    rig.loads.asked.push((p1, 10_000));
+    rig.loads.load_group(GroupId(p1));
+    rig.loads.asked[0].1 = 10_000;
     rig.player.start(Some(GroupId(behind)));
     rig.run(30);
     assert_eq!(rig.player.state(), StoryState::Playing);
@@ -511,6 +534,58 @@ fn a_group_the_game_loaded_stays_loaded() {
     rig.run(120);
     assert_eq!(rig.player.state(), StoryState::Done);
     assert_eq!(rig.loads.freed, [GroupId::from_name("p2").0]);
+}
+
+#[test]
+fn a_cell_that_asks_for_a_panels_group_after_the_story_keeps_it() {
+    let p1 = GroupId::from_name("p1");
+    let mut rig = Rig::new();
+    rig.run(10);
+    rig.loads.load_group_for(p1, GroupHolder::Cells);
+    rig.run(200);
+    rig.step(advance());
+    rig.run(120);
+    assert_eq!(rig.player.state(), StoryState::Done);
+    assert_eq!(rig.loads.group_state(p1), LoadState::Ready);
+    assert!(!rig.loads.freed.contains(&p1.0));
+    rig.loads.unload_group_for(p1, GroupHolder::Cells);
+    assert_eq!(rig.loads.group_state(p1), LoadState::Unloaded);
+}
+
+#[test]
+fn a_cell_letting_go_leaves_the_panel_on_screen() {
+    let p1 = GroupId::from_name("p1");
+    let mut rig = Rig::new();
+    rig.loads.load_group_for(p1, GroupHolder::Cells);
+    rig.run(30);
+    let voices = rig.heard.count(&voice("sounds/one"));
+    rig.loads.unload_group_for(p1, GroupHolder::Cells);
+    rig.run(5);
+    assert_eq!(rig.player.state(), StoryState::Playing);
+    assert!(rig.player.shows_panel());
+    assert_eq!(rig.heard.count(&voice("sounds/one")), voices);
+    assert!(rig.loads.freed.is_empty());
+}
+
+#[test]
+fn a_skip_held_on_past_a_panel_that_never_came_draws_nothing_of_it() {
+    let p1 = GroupId::from_name("p1");
+    let mut rig = Rig::new();
+    rig.loads.slow = 10_000;
+    // The game's own load of the panel's group, which it comes in during.
+    rig.loads.load_group(p1);
+    rig.player.start(Some(GroupId::from_name("interior")));
+    let held = StoryButtons {
+        skip_held: true,
+        skip_pressed: false,
+        ..StoryButtons::default()
+    };
+    // Held well past two holds of the button.
+    for _ in 0..180 {
+        rig.step(held);
+    }
+    assert_eq!(rig.player.state(), StoryState::Waiting);
+    assert!(!rig.player.shows_panel());
 }
 
 #[test]

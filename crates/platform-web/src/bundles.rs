@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use trino_core::bundle::{Bundle, Entry, EntryKind as K};
-use trino_core::{GroupId, GroupTable, HwTier, LoadState};
+use trino_core::{GroupHolder, GroupId, GroupTable, HwTier, LoadState};
 
 /// A download in flight: its bytes (or error) once the browser has them.
 pub type Slot = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
@@ -34,15 +34,19 @@ pub enum Cache {
     Skip,
 }
 
+/// How to stop a fetch nobody wants any more: the page leaves it here.
+pub type Abort = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+
 /// A bundle to fetch into `slot`.
 pub struct Request {
     pub url: String,
     pub cache: Cache,
     pub slot: Slot,
+    pub abort: Abort,
 }
 
 enum Download {
-    Pending(Slot),
+    Pending(Slot, Abort),
     Ready(Rc<Vec<u8>>),
 }
 
@@ -124,23 +128,28 @@ impl Bundles {
         Some(crate::pack::bundle_url(self.pack_url.as_deref()?, name))
     }
 
-    /// `Platform::load_group`: a load that begins fetches the bundle with
-    /// `send`, unless its bytes are still here or on their way.
-    pub fn load(&mut self, g: GroupId, send: impl FnOnce(Request)) -> LoadState {
+    /// `Platform::load_group_for`: a load that begins fetches the bundle
+    /// with `send`, unless its bytes are still here or on their way.
+    pub fn load(&mut self, g: GroupId, by: GroupHolder, send: impl FnOnce(Request)) -> LoadState {
         let begins = self.table.state(g) == LoadState::Unloaded;
-        let state = self.table.request_load(g);
-        if !begins || !matches!(state, LoadState::Loading { .. }) {
-            return state;
+        let state = self.table.request_hold(g, by);
+        if begins && matches!(state, LoadState::Loading { .. }) {
+            self.fetch(g, send);
         }
+        state
+    }
+
+    fn fetch(&mut self, g: GroupId, send: impl FnOnce(Request)) {
         match self.downloads.get(&g.0) {
             // It failed after the game had cancelled the load it was for.
-            Some(Download::Pending(slot)) if matches!(*slot.borrow(), Some(Err(_))) => {
+            Some(Download::Pending(slot, _)) if matches!(*slot.borrow(), Some(Err(_))) => {
                 self.spoiled.insert(g.0);
             }
-            Some(_) => return state,
+            Some(_) => return,
             None => {}
         }
         let slot = Slot::default();
+        let abort = Abort::default();
         match self.url(g) {
             Some(url) => send(Request {
                 url,
@@ -152,22 +161,18 @@ impl Bundles {
                     Cache::Default
                 },
                 slot: slot.clone(),
+                abort: abort.clone(),
             }),
             _ => *slot.borrow_mut() = Some(Err("no pack URL for its bundle".into())),
         }
-        self.downloads.insert(g.0, Download::Pending(slot));
-        state
+        self.downloads.insert(g.0, Download::Pending(slot, abort));
     }
 
     /// The GPU had no room for `g`'s assets (issue #287): free them and load
     /// it again. The game sees it loading.
     pub fn reload(&mut self, g: GroupId, send: impl FnOnce(Request)) {
-        if matches!(
-            self.table.state(g),
-            LoadState::Ready | LoadState::Loading { .. }
-        ) {
-            self.table.request_unload(g);
-            self.load(g, send);
+        if self.table.request_reload(g) {
+            self.fetch(g, send);
         }
     }
 
@@ -185,7 +190,7 @@ impl Bundles {
         if !keep {
             let table = &self.table;
             self.downloads.retain(|&g, d| {
-                matches!(d, Download::Pending(_))
+                matches!(d, Download::Pending(..))
                     || matches!(table.state(GroupId(g)), LoadState::Loading { .. })
             });
         }
@@ -197,7 +202,7 @@ impl Bundles {
             .values()
             .map(|d| match d {
                 Download::Ready(b) => b.len(),
-                Download::Pending(_) => 0,
+                Download::Pending(..) => 0,
             })
             .sum()
     }
@@ -205,6 +210,24 @@ impl Bundles {
     /// `Platform::unload_group`.
     pub fn unload(&mut self, g: GroupId) {
         self.table.request_unload(g);
+    }
+
+    /// `Platform::unload_group_for`. What a story lets go of while it is on
+    /// its way stops downloading (a skip: the level gets the connection). A
+    /// game's or a cell's unload lets it arrive, for a load that comes back.
+    pub fn release(&mut self, g: GroupId, by: GroupHolder) {
+        self.table.release(g, by);
+        if by == GroupHolder::Story
+            && !self.keep
+            && self.table.state(g) == LoadState::Unloaded
+            && let Some(Download::Pending(slot, abort)) = self.downloads.get(&g.0)
+            && slot.borrow().is_none()
+        {
+            if let Some(stop) = abort.borrow_mut().take() {
+                stop();
+            }
+            self.downloads.remove(&g.0);
+        }
     }
 
     /// A group whose memory must be freed now; a load of it in progress
@@ -230,7 +253,7 @@ impl Bundles {
     fn download(&mut self, g: GroupId) -> Option<Result<Rc<Vec<u8>>, String>> {
         let done = match self.downloads.get(&g.0)? {
             Download::Ready(b) => return Some(Ok(b.clone())),
-            Download::Pending(slot) => slot.borrow_mut().take()?,
+            Download::Pending(slot, _) => slot.borrow_mut().take()?,
         };
         Some(match done {
             Ok(bytes) => {
@@ -284,18 +307,30 @@ impl Bundles {
                 self.parked.push(c);
             }
         }
+        let mut open_next = want;
         if self.current.is_none() {
             let g = want?;
             if let Some(i) = self.parked.iter().position(|c| c.group == g) {
                 self.current = Some(self.parked.swap_remove(i));
-            } else if matches!(self.downloads.get(&g.0), Some(Download::Pending(s)) if s.borrow().is_none())
+            } else if matches!(self.downloads.get(&g.0), Some(Download::Pending(s, _)) if s.borrow().is_none())
             {
-                // Its bytes are on the way: a load set aside goes on.
+                // Its bytes are on the way: a load set aside goes on, or
+                // one whose bytes are here begins.
                 self.current = self.parked.pop();
+                if self.current.is_none() {
+                    let downloads = &self.downloads;
+                    open_next = self
+                        .table
+                        .current_load_where(|g| match downloads.get(&g.0) {
+                            Some(Download::Ready(_)) => true,
+                            Some(Download::Pending(s, _)) => s.borrow().is_some(),
+                            None => false,
+                        });
+                }
             }
         }
         if self.current.is_none() {
-            let g = want?;
+            let g = open_next?;
             match self.download(g)? {
                 Err(e) => {
                     self.fail(g);
@@ -457,6 +492,8 @@ mod tests {
         waiting: Vec<(Slot, Result<Vec<u8>, String>)>,
         loaded: Vec<u32>,
         why: Vec<String>,
+        /// The addresses of the fetches stopped.
+        aborted: Rc<RefCell<Vec<String>>>,
     }
 
     impl Page {
@@ -471,9 +508,15 @@ mod tests {
         }
 
         fn load(&mut self, g: GroupId) -> LoadState {
+            self.load_for(g, GroupHolder::Game)
+        }
+
+        fn load_for(&mut self, g: GroupId, by: GroupHolder) -> LoadState {
             let (sent, waiting) = (&mut self.sent, &mut self.waiting);
-            let answers = &mut self.answers;
-            self.b.load(g, |r| {
+            let (answers, aborted) = (&mut self.answers, &self.aborted);
+            self.b.load(g, by, |r| {
+                let (url, told) = (r.url.clone(), aborted.clone());
+                *r.abort.borrow_mut() = Some(Box::new(move || told.borrow_mut().push(url)));
                 sent.push((r.url, r.cache));
                 waiting.push((r.slot, answers.remove(0)));
             })
@@ -538,7 +581,7 @@ mod tests {
         assert_eq!(one(&mut p), (LEVEL, 7));
         // Asked first, its bytes on the way: the level goes on meanwhile.
         p.load(OTHER);
-        p.b.table.request_load_first(OTHER);
+        p.load_for(OTHER, GroupHolder::Story);
         assert_eq!(one(&mut p), (LEVEL, 9));
         p.arrive();
         assert_eq!(one(&mut p), (OTHER, 7));
@@ -556,7 +599,7 @@ mod tests {
         p.arrive();
         assert!(matches!(p.b.next(HwTier::Base), Some(Step::Asset { .. })));
         p.load(OTHER);
-        p.b.table.request_load_first(OTHER);
+        p.load_for(OTHER, GroupHolder::Story);
         p.arrive();
         p.frame();
         assert_eq!(p.b.table.state(OTHER), LoadState::Failed);
@@ -576,7 +619,7 @@ mod tests {
         p.arrive();
         assert!(matches!(p.b.next(HwTier::Base), Some(Step::Asset { .. })));
         p.load(OTHER);
-        p.b.table.request_load_first(OTHER);
+        p.load_for(OTHER, GroupHolder::Story);
         p.arrive();
         // The level is set aside for the other, which loads whole.
         for _ in 0..3 {
@@ -584,12 +627,54 @@ mod tests {
         }
         assert_eq!(p.b.table.state(OTHER), LoadState::Ready);
         p.load(NEXT);
-        p.b.table.request_load_first(NEXT);
+        p.load_for(NEXT, GroupHolder::Story);
         // The next one has not arrived: the level goes on.
         assert!(matches!(
             p.b.next(HwTier::Base),
             Some(Step::Asset { group: LEVEL, .. })
         ));
+    }
+
+    /// A story's first frame asks for the level and its panel at once.
+    #[test]
+    fn a_level_that_arrived_begins_while_a_panels_bytes_are_on_the_way() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)), Ok(bundle_of(OTHER))]);
+        p.b.add(OTHER.0, "level2", Some("assets/g.pak"));
+        p.load(LEVEL);
+        p.load_for(OTHER, GroupHolder::Story);
+        // Only the level's answer comes: the panel's fetch stalls.
+        let (slot, answer) = p.waiting.remove(0);
+        *slot.borrow_mut() = Some(answer);
+        p.slow = true;
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!(p.b.table.state(OTHER), LoadState::Loading { progress: 0 });
+        p.arrive();
+        p.frame();
+        assert_eq!(p.b.table.state(OTHER), LoadState::Ready);
+    }
+
+    #[test]
+    fn a_skipped_panels_download_is_stopped() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)); 2]);
+        p.slow = true;
+        p.load_for(LEVEL, GroupHolder::Story);
+        p.load(LEVEL);
+        p.b.release(LEVEL, GroupHolder::Story);
+        p.frame();
+        assert!(p.aborted.borrow().is_empty(), "the game still wants it");
+        p.b.unload(LEVEL);
+        p.load_for(LEVEL, GroupHolder::Story);
+        p.b.release(LEVEL, GroupHolder::Story);
+        p.frame();
+        assert_eq!(*p.aborted.borrow(), ["assets/g.level1.tbnd"]);
+        // Its answer, late, is nobody's; the next load asks again.
+        p.arrive();
+        p.frame();
+        assert_eq!(p.b.held_bytes(), 0);
+        p.slow = false;
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        assert_eq!(p.sent.len(), 2);
     }
 
     #[test]

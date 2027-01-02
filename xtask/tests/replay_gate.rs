@@ -47,7 +47,9 @@ fn pc_host(profile: SimProfile, baked: &std::path::Path) -> Option<PcHost> {
     let mut audio = PcAudio::new_offline(48_000);
     let mut platform = PcPlatform::new(&profile.caps());
     trino_runner_pc::upload_assets(baked, &mut renderer, &mut audio, &mut platform, None).unwrap();
-    let loader = GroupLoader::new(baked, &renderer, &mut platform);
+    let mut loader = GroupLoader::new(baked, &renderer, &mut platform);
+    // The self-test counts its loads in frames: none waits for the disk.
+    loader.set_budget(std::time::Duration::MAX);
     Some(PcHost {
         renderer,
         audio,

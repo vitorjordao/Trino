@@ -3,14 +3,16 @@
 Each stage says what to do, the command or snippet that closes it, and the traps. The
 commands name `hill` and `cottage`: a scene and a house made with `cottage.py`, as an
 example. Put your own names there. Both live
-in a project of their own, where `cargo xtask` is `cargo trino`.
+in a project of their own, where `cargo xtask` is `cargo trino`. A block that says **in the
+engine's folder** runs there, on the engine's own kit or on the old street
+(`scenes/old-street.scene.ron`).
 
-The scene of the examples, to start one of your own (scene v15):
+The scene of the examples, to start one of your own (scene v18):
 
 ```ron
 // A cottage on an 18 degree slope, its door on the uphill half of a side wall, seen from where a player walks.
 (
-    version: 15,
+    version: 18,
     name: "hill",
     environment: (
         clear: (168, 190, 214),
@@ -21,6 +23,7 @@ The scene of the examples, to start one of your own (scene v15):
     entities: [
         (
             name: "slope",
+            tags: ["ground"],
             transform: (pos: (0.0, -5.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (15.0, 10.0, 10.0)),
             model: Some((path: "models/slope", material: Some("materials/grass"))),
             collider: Some((shape: Ramp(size: (2.0, 1.0, 3.0), dir: PosZ), offset: (0.0, 0.5, 0.0))),
@@ -137,6 +140,14 @@ foundations, texel density and trim sheets; `kit stress` draws the assemblies th
   seam.
 - **The inside is another model** than the outside, with its own light and its own cell.
 
+In the engine's folder, on its own kit (`kits/old_town.kit.ron`; the old street's is
+`old_street`). The sheet is a picture of the assemblies: look at it.
+
+```sh
+cargo xtask kit check old_town
+cargo xtask kit stress old_town --out target/shots/kit.png
+```
+
 Gate: two parts side by side don't gap or overlap. In Blender:
 
 ```python
@@ -184,6 +195,16 @@ look the same in grey will look the same with textures.
 - One part of a model has one texture (`submeshes`), and each part is a draw: three or four
   materials a house, not ten.
 - **Consoles:** 64×64 or less on the N64; the format decides (`texture inspect` says why).
+- **Maps, PC and Web** (ADR 0121): a normal and an ORM picture beside the color (`kind` on the
+  sprite), named in the material. `parallax` on the walls seen near (ADR 0122) reads the
+  height. `bake_light` on the color sprite paints the shade in for the consoles. House A's stone
+  (`assets/materials/old-street/stone-deep.material.ron`):
+
+  ```ron
+  (version: 1, maps: (normal: "sprites/street_stone_n", orm: "sprites/street_stone_orm", height: "sprites/street_stone_h"), parallax: (depth_mm: 50, steps: 24, fade: (10.0, 16.0), shadow: true))
+  ```
+- **Borders on one strip texture:** a trim sheet (ADR 0125). **Several surfaces in one draw:** a
+  palette (ADR 0123). Both are in `add-asset`.
 
 ```sh
 cargo xtask texture inspect sprites/stone
@@ -191,6 +212,15 @@ cargo xtask texture report --platform n64
 ```
 
 `texture report` counts the top level only: a mipmap chain adds a third on the PC and the Web.
+
+In the engine's folder: the density view (grey is within tolerance, blue under, red over), the
+trim sheets and the palettes.
+
+```sh
+cargo xtask scene shot scenes/old-street.scene.ron --camera wall --view density --out target/shots/density.png
+cargo xtask trim check
+cargo xtask palette check
+```
 
 **Where a texture comes from goes in the manifest.** Original, or CC0 with its source:
 
@@ -251,6 +281,17 @@ without an entry isn't drawn.
   night the same pane in an unlit material.
 - **Leave out what nobody sees:** the face of a beam against its wall, the underside of the
   floor. It still costs N64 time.
+- **Helpers** (`tools/blender/arch_tools.py`, ADR 0127): foundations, bent beams, worn edges,
+  roof edges and the dirt and occlusion masks. See `blender-asset/references/buildings.md`.
+- **A hero edge** (a corner the player stands at): `relief_edges = { material =
+  "materials/stone-deep", width = 0.05, divisions = 3 }` in `[models.x]` (ADR 0124). The material
+  needs a height map with a depth: `maps: (height: "sprites/stone_h", relief_mm: 40)`, or
+  `parallax`. Keep it apart from a material that fake objects use: they have no texture
+  coordinates, and `scene check` fails on maps there. `model inspect` prints the triangles it
+  adds. Thousands of triangles: one or two pieces, each
+  a small model of its own. On the whole example cottage the strips pass 200,000 and the bake fails.
+- **Levels:** `lods = { levels = 3 }` in `[models.x]` and `lod: Auto` on the entity make the
+  distance copies (ADR 0132). `model inspect` lists each level's triangles and where it starts.
 
 ```sh
 cargo xtask model inspect models/cottage --submeshes --topology
@@ -269,6 +310,12 @@ is named from the model, not from who looks at its front.
 In `orient.png` blue is a front face and red a back one: red seen from outside is a hole,
 except through an opening and from below.
 
+A model with levels, in the engine's folder:
+
+```sh
+cargo xtask model inspect models/street_corner_stone
+```
+
 ## 7. Assemble
 
 The house is a prefab, and the street is instances of it:
@@ -276,12 +323,13 @@ The house is a prefab, and the street is instances of it:
 ```ron
 // A one-room house. Its floor is y = 0 and its foundation goes 3 m down, so it stands on a slope.
 (
-    version: 14,
+    version: 15,
     root: (
         name: "cottage",
         children: [
             (
                 name: "shell",
+                static: true,
                 model: Some((
                     path: "models/cottage",
                     lod: [(distance: 40.0, path: Some("models/cottage_lite")), (distance: 160.0, path: None)],
@@ -330,7 +378,8 @@ cargo xtask physics query scenes/hill.scene.ron --ray -2.2,20,2.8 0,-1,0
 
   The floor must be over the highest answer (or the ground comes in), and floor − foundation
   under the lowest, with 1 m to spare. Ground with bends needs the same question along the
-  walls. Nothing checks this for you yet. Ask with `--ray` near a wall: `--drop` lets a body fall, as wide as
+  walls. `scene check` does this only for a kit's `foundation` parts, against solids tagged
+  `ground` (ADR 0126). Ask with `--ray` near a wall: `--drop` lets a body fall, as wide as
   a player, and answers what it lands on. The editor's Drop to surface and its surface snap are for
   small things: they stand the lowest point on the ground, and a house's lowest point is its
   foundation.
@@ -364,7 +413,12 @@ cargo xtask physics query scenes/hill.scene.ron --cast capsule:0.3,1.7 -4,1.95,1
   neighbour: height (a longer foundation shows), roof color, which side the door is. No two
   equal houses side by side, and no same stain twice in a picture.
 - **Long things are runs:** a wall, a kerb or a fence is a segment repeated, with an end.
-  GameObject › Arrange › Array makes up to 256 copies in the editor.
+  GameObject › Arrange › Array makes up to 256 copies in the editor, and a kit's run lays
+  segments along a path.
+- **Mark what never moves `static: true`.** Decals only land on static geometry, and the bake can
+  merge it (ADR 0134).
+- **Rooms behind doors:** one exterior cell for the street and a `Portal(open: false, ..)` at
+  each door (ADR 0133). The recipe is in `scene-authoring`, "A house with an interior".
 - **A turned house and its room:** a cell is a box along the world's axes, so a room turned
   45° gets a cell bigger than itself, and it can cover the neighbour's. Turn houses with rooms
   by 90°, or make the cell smaller.
@@ -378,27 +432,45 @@ What makes parts one place is what goes over the joins.
 
 1. **Value first:** darker at the foot of a wall and under the eaves, in vertex color
    (`dirt` in `cottage.py`). It costs nothing and works on every target.
-2. **Marks** where a cause is: a leak under a sill, soot over a hearth, a worn step. On a
-   **flat** wall, a quad in its plane with a `decal: true` material. On a **crooked** wall,
-   the wall's own faces again as another model, or the mark sinks into it. Added at the end of
-   `cottage.py`, this makes a damp band that fits exactly:
+2. **Marks** where a cause is: a leak under a sill, damp at the foot, soot over a hearth, a worn
+   step. A **projected decal** (ADR 0129) is cut from the wall's own triangles, crooked or not,
+   on every target. One more child of the house's prefab, on the front wall beside the door:
 
-   ```python
-   SPAN["mark"] = 1.0
-   p = Part("cottage_damp")
-   p.wall("y", -HY, -1, -HX, HX, 0.0, FOOT, "mark", (DOOR, WINDOW))
-   ns["export_glb"]([p.object().name], f"{OUT}/assets/shared/models/cottage_damp.glb", animations=False)
+   ```ron
+   (name: "damp", transform: (pos: (-0.8, 0.35, 2.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    decal: Some((material: "materials/damp", size: (2.4, 0.7, 0.4), fade: 0.08))),
    ```
 
-   Its entity stands exactly where the house stands. The light version of a house is another
-   wall: give it no mark (`platforms: (n64: Some((disabled: true)))`).
-3. **Cover the seam** between wall and ground: stones, a plank, a tuft as a small model. This
+   It looks along its local -Z, so `pos` is just in front of the wall and `size` is width,
+   height and depth (0.2 to 0.4 m: deeper also marks what is behind the face). The wall must be
+   `static: true`, as the shell is in stage 7; on a wall with levels of detail `scene check` warns
+   that the mark floats at the lighter ones. The material is any texture with alpha. The starter marks
+   (`materials/decal-leak`, `-damp`, `-soot`, `-crack`, `-moss`, `-wear`) are in the engine's
+   `assets/`, each with its `rect` in `scene-authoring`. A game of your own must list the scene
+   under `[scenes]` in its manifest, or it shows no decals, plants or masks.
+3. **Differences between copies:** `auto_masks: [Ground(height: 0.6), Occlusion(strength: 0.5,
+   distance: 1.0)]` on the entity that draws the model. `Ground` rises from what is tagged or named
+   `ground`, as the slope is. Then paint by hand with the editor's brush (B), or by command (ADR
+   0128). Each painted copy is its own draw.
+
+   ```sh
+   cargo xtask paint fill scenes/hill.scene.ron step-1 --channel dirt --value 0.5 --where "y < 1.5"
+   cargo xtask paint info scenes/hill.scene.ron
+   ```
+
+   Paint what is written in the scene. On a part inside a prefab, `paint fill` writes an override
+   that `scene check` then refuses (a bug): there, write `auto_masks` on the prefab's part.
+4. **Plants at the foot of walls and in corners:** a foliage rules file and a `foliage` on an
+   entity (ADR 0130; `scene-authoring`). The engine's plants grow on the PC and the Web only.
+5. **Cover the seam** between wall and ground: stones, a plank, a tuft as a small model. This
    is what stops a house from looking like a toy on a table.
-4. **Small things with a reason:** the barrel under the gutter, the broom by the door. Three
+6. **Small things with a reason:** the barrel under the gutter, the broom by the door. Three
    that tell something beat thirty that fill.
 
-A decal is a draw of its own: on the N64 plan for 8 in view at 60 fps, 16 at 30 (ADR 0066).
-Marks with one texture go in one mesh.
+Decals of one material, `order` and cell are one draw. On the N64 they are CPU draws: one mark
+took a test scene from 2.60 to 4.65 ms (ADR 0129). There, leave the small ones out
+(`platforms: (n64: Some((disabled: true)))`) or burn them into the vertex colors
+(`Some((decal: Some(Burn)))`, which needs vertices where the mark is).
 
 Gate: the same camera before and after. If you can't say what got better, take it out.
 
@@ -413,7 +485,9 @@ Gate: the same camera before and after. If you can't say what got better, take i
   **a slope gets none** (`scene budget` counts it all the same). There, paint the shade at the foot of
   the house in the ground's vertex colors.
 - **The sun's shadow map covers `distance` metres** (40 unless set). Further is blurrier, not
-  only farther: 100 m on one map spreads the same pixels over 2.5 times the width.
+  only farther: 100 m on one map spreads the same pixels over 2.5 times the width. For a street,
+  `shadows: Some((distance: 60.0, cascades: 3))` (PC and Web, ADR 0135); it also removes the dots
+  of light under eaves that one map leaves.
 - **Inside:** its own lamp (`light` component), darker than the street. From the door the
   player should see one lit thing in the dark. A lamp **shines through walls**: keep its `radius`
   about the room's size, or the grass outside lights up. Start at `intensity: 0.8`: ambient and lamp
@@ -454,7 +528,7 @@ shadows line. The reasons, and what to do:
 | `translucent ..` | Hide smoke, glass and glows there: `platforms: (n64: Some((disabled: true)))` |
 | `needs clipping`, `crosses the near plane` | Ground under the camera does this. Small tiles there, so that few triangles pay; nothing that surrounds the camera |
 | `local light` | Shorter `radius`, or a bright material in place of the lamp |
-| `decal` | Few of them (stage 8) |
+| `decal` | Few of them, `Burn`, or none on the N64 (stage 8) |
 
 `model inspect` prices a model as if the CPU drew it; a draw the RSP takes costs much less. So
 inspect compares two versions of a model, and only `scene budget` says what the frame costs.
@@ -472,4 +546,15 @@ memory, mipmaps included. From a project outside the engine add `--manifest-path
 scene player doesn't have it. Consoles: `cargo xtask test n64`, and the `n64-performance` skill.
 
 **Spend less, in this order:** hide (a cell, a last `lod` level with `path: None`) · repeat one mesh · fewer
-materials per model · a light version for distance · fewer triangles.
+materials per model (or a palette) · a light version for distance (`lods`, `proxy: Auto`) · fewer
+triangles. `static: true` merges, which pays only for many small different pieces (ADR 0134).
+
+In the engine's folder: where the draws and the overdraw are, and what merging did
+(`--no-products` is the count without it).
+
+```sh
+cargo xtask scene budget scenes/old-street.scene.ron --platform n64
+cargo xtask scene budget scenes/old-street.scene.ron --platform n64 --no-products
+cargo xtask scene shot scenes/old-street.scene.ron --camera street --view overdraw --out target/shots/overdraw.png
+cargo xtask scene shot scenes/old-street.scene.ron --camera street --view batches --out target/shots/batches.png
+```

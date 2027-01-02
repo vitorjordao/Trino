@@ -30,7 +30,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `animation` | animation graphs (`assets/anim/*.anim.ron`: states, blend spaces, transitions), clip events and root motion, keyframe compression (`ANMC`), foot IK by tier; `anim check/simulate`, the Animation tab's Graph mode |
 | `blender-asset` | modeling / coloring / rigging / animating a model in Blender for Trino's real limits; export + `model inspect` gate |
 | `character-art` | making a character, creature or any model with a face or a bending limb: stages with gates and a person's approval (`cargo xtask art`), the base body (`tools/blender/body_tools.py`), planned edge loops per body part, topology checks (`topo_check`, `model inspect --topology`), measures instead of coordinates read off pictures |
-| `environment-art` | making a place — a house, a street, a room, a village on a slope: stages with gates from study and drawing to kit, grey blockout, models, assembly, dirt, light and measured cost; when to model, texture or paint a detail; how to judge your own pictures; what the engine can't do yet and the issue that will (#381); a runnable example house (`references/cottage.py`) |
+| `environment-art` | making a place — a house, a street, a room, a village on a slope: stages with gates from study and drawing to kit, grey blockout, models, assembly, dirt, light and measured cost; when to model, texture or paint a detail; how to judge your own pictures; what each feature of #381 does on each target and what it costs; a runnable example house (`references/cottage.py`) |
 | `scene-authoring` | writing scenes, prefabs, materials as text; `scene check`; exporting scenes to console code |
 | `gameplay-state` | how a game holds what it simulates: the game struct, fixed arrays per kind, `EntityStore<N>`, columns for crowds, services over slices, `state_hash`/snapshots/hot reload; why there is no dynamic ECS (ADR 0049, `docs/ENTITIES.md`) |
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
@@ -3066,10 +3066,10 @@ cargo test --workspace
   x,y,z`. A camera with a floor under it counts as in a room, whatever is over it.
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
-  with what Trino does today and the issue of each gap, a review list, and a runnable house on a
+  with each feature's measured cost and what each console does with it, a review list, and a runnable house on a
   slope (`references/cottage.py`: outside, room, light copy, from one drawing). For people:
-  `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
-  (#365–#377) updates the skill's "What Trino does today" table in the same PR.
+  `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist: a change to what the
+  engine does for a place updates the skill's "What Trino does" table in the same PR.
 
 - **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
   pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L

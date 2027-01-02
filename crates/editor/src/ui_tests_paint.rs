@@ -493,6 +493,15 @@ fn kept_strokes_on_two_parts_of_an_instance_are_both_named() {
     for path in named {
         assert!(tmp.path().join(format!("{path}.tpnt")).is_file(), "{path}");
     }
+    // (A part by its name below the prefab's root, as an override names it.)
+    let instance = saved.entities[0].prefab.as_ref().unwrap();
+    let mut targets: Vec<&str> = instance
+        .overrides
+        .iter()
+        .map(|o| o.target.as_str())
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(targets, ["a", "b"], "{text}");
     assert!(!h.state().doc.dirty());
     leave_temp_project(&repo);
 }

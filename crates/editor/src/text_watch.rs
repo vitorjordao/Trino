@@ -62,14 +62,16 @@ mod tests {
         (watcher, rx)
     }
 
-    /// Wait for a batch that names `file`; no batch names a path twice.
+    /// Wait for a batch that names `file`; no batch names a path twice. The
+    /// name alone is compared: macOS reports the real path of a folder behind
+    /// a link, as its temporary one is.
     fn reported(rx: &Receiver<Vec<PathBuf>>, file: &Path) {
         loop {
             let paths = rx.recv_timeout(Duration::from_secs(60));
             let paths = paths.expect("the file was not reported");
             let mut once = HashSet::new();
             assert!(paths.iter().all(|p| once.insert(p)), "twice in {paths:?}");
-            if once.contains(&file.to_path_buf()) {
+            if paths.iter().any(|p| p.file_name() == file.file_name()) {
                 return;
             }
         }

@@ -240,8 +240,8 @@ not what bends. A model without it is the same bytes and the same picture.
 
 ### 13. No impostors for the far plants
 
-Measured on the engine's lawn (60 x 60 m, 1920 x 1080, 11 205 plants drawn after thinning,
-plants kept on the GPU, `xtask/tests/foliage_street.rs::the_cost_of_the_far_lawn`, three
+Measured on the engine's lawn (60 x 60 m, 1920 x 1080 without MSAA, 11 205 plants drawn after
+thinning, plants kept on the GPU, `xtask/tests/foliage_street.rs::the_cost_of_the_far_lawn`, three
 rounds alone on the machine):
 
 | Drawn | Triangles | Frame, median |
@@ -281,7 +281,7 @@ alone did not see it (worst step 0.114 without the fade).
   up, and a mesh area with two floors shares one map.
 - The PC and Web rows of `scene budget` do not count the plants' triangles.
 
-## The 3 ms budget is not met
+## The 3 ms budget is not met at High
 
 **Issue #374 asks for a 60 x 60 m garden at High, 1080p, in 3 ms, and it is not met:** 6.98
 and 5.72 ms measured, more than half of it MSAA. On a Renoir iGPU (RADV,

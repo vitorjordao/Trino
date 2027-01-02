@@ -23,8 +23,6 @@ shipping a 3D game first**, then by cost:
   `relief_edges` and a parallax has a hard step at the strip (whole triangles march or not, ADR
   0124 §6): the ramp needs the share in a stream a palette draw leaves free.
 
-- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
-  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
 - **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
   look and its per-model targets (ADR 0119 §3), layers
   named by materials so scenes can have them (#188), trim strip names (#369).
@@ -270,24 +268,22 @@ shipping a 3D game first**, then by cost:
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) has its fields in the set and no shader yet.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
-  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
-  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
-  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
-  - Palettes (#367) have their field in the set and no shader yet.
 - **Parallax: what is left** (ADR 0122, GitHub #366):
   - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
   - Silhouettes stay flat: displacement is #368's comparison.
   - The base tier's sun map follows the flat face without `write_depth`.
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
-  - The reference street takes none of it yet.
-- **The old street on the N64** (M, #361). The walk takes 280 ms a frame in ares against 50. Drawing the
-  world at 1/4 in the walk's N64 host (one constant, the picture within 1/255) gets 94 ms: the textured
-  draws reach the RSP. The rest: geometry crossing the near plane or the clip band (RSP clipping, P0 #1 (b)),
-  the houses' `plain` material (texture coordinates, no texture) and `street_low_5`'s UVs past 32 repeats.
+- **The old street on the N64, the last 4 ms** (M, #361). The walk takes 53.7 ms a frame in ares (65.1
+  at p95) against 50, from 280. What is left, by measured cost (`docs/OLD_STREET.md`):
+  - Geometry crossing the near plane or the clip band stays on the CPU: 12 draws and 18 ms a frame
+    (house A's walls, the stretches under the camera). RSP clipping, P0 #1 (b).
+  - The 23 RSP draws a frame are rebuilt every frame of a moving camera: the memo reuses a textured
+    command only unmoved. Moving it as it moves a plain one needs the fog row and the W scale redone;
+    the edge-depth test does not change under a move. Estimated 3 to 4 ms, not measured.
+  - The simulation: 4.5 ms mean, the update's p95 11 (the controller against the street's mesh).
+  - The walk works out its camera twice a frame (streaming, then drawing): 0.35 ms.
+  - Tried without gain: the camera snapped to a grid; tiles of the meshes (slower).
 - **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
   (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame.
 - **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
@@ -296,11 +292,9 @@ shipping a 3D game first**, then by cost:
 - **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
   `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
   not lower it there: a depth prepass or a finer order within a depth octave would pay.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
-  cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
-  usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
-  leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
-  warning out.
+- **A project without a console still hears of it** (S, #364): `scene check` asks for a model on
+  every console even when `trino.toml` `[project] platforms` leaves it out. `access shot` bakes every
+  asset at each call (`bake_all_with`, not `bake_if_stale`).
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
   and the Web; the N64 and the 3DS take the trait's default (nothing) and
   `Caps::max_dynamic_vertices` is 0 there. The way in: the console renderers' CPU T&L over a
@@ -483,13 +477,17 @@ budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
 painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
 
-- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
-  then a painted instance is a draw of its own on the CPU T&L.
-- A palette entry painted on a vertex changes no color without a palette.
+- A painted instance is a draw of its own; a model without a palette takes it on the CPU
+  T&L (the mesh pipelines use all sixteen vertex attributes).
 - The PC and Web draws of a painted instance under a material that weighs surface layers by
   vertex color show no paint: a second stream would let both.
 - A stroke over hundreds of instances at once builds each reached mask on the UI thread
   each frame; split it over workers if a scene needs it.
+- Review lows on palette models: the GPU path's debug views miss the wet; black stays black
+  under paint on a burned console copy; the bake and the brush read a model's own surfaces by
+  two rules; under an upload budget a draw waits for its mask stream even where it could take
+  the CPU path, and a preload does not warm it; the editor's kept palette meshes can be older
+  than the products' key, which holds no grading LUT; the Web budget can count a call too many.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,

@@ -107,6 +107,7 @@ pub(crate) struct Project {
     pub(crate) name: String,
     pub(crate) level: Level,
     pub(crate) scene: Scene,
+    pub(crate) lib: trino_scene::Library,
     pub(crate) resolved: Resolved,
     /// The project's other scenes and prefabs, which may name a paint file.
     pub(crate) others: Vec<String>,
@@ -132,6 +133,7 @@ impl Project {
             name,
             level,
             scene: flat,
+            lib,
             resolved,
         })
     }
@@ -245,8 +247,8 @@ impl Project {
             .ok_or_else(|| by_hand("the entity is not written in the scene"))?;
         let owner = self.scene.draw_name(&item.owner).unwrap_or_default();
         entity
-            .set_paint(&owner, &item.name, path)
-            .map_err(|_| by_hand("the entity is not written in the scene"))?;
+            .set_paint(&owner, &item.name, path, &self.lib)
+            .map_err(|e| format!("{e}, then fill again"))?;
         let disk = std::fs::read_to_string(&self.file)
             .map_err(|e| format!("{}: {e}", self.file.display()))?;
         std::fs::write(&self.file, scene.to_ron_over(&disk))

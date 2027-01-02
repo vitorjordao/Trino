@@ -42,7 +42,9 @@ per-frame vertex buffer in linear memory (16 384 triangles; `TRINO_WARN:` once w
 full — `C3D_FRAME_SYNCDRAW` makes restarting it each frame safe), flushes the data
 cache and issues `C3D_DrawArrays`. Then `C2D_Prepare()` hands the GPU back to
 citro2d for sprites. `apps/3ds/build.rs` relinks when only the shim object changes
-(`TRINO_3DS_SHIM`), and the app's stack is 256 KB (`__stacksize__`).
+(`TRINO_3DS_SHIM`), and the app's stack is 256 KB (`__stacksize__`). The self-test prints
+how much of it was used (`TRINO_STACK:`, `runtime::stack_used`) and fails above 240 KB: past
+the end the app stops without a message, which the harness reports as `stalled`.
 
 **Static meshes skip the CPU T&L (ADR 0012 §1).** Meshes `render3d::gpu_mesh_check`
 accepts are copied to linear memory at register (`trino_gpu_mesh`, 28-byte vertices +

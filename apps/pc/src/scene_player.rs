@@ -252,13 +252,19 @@ fn load_library(root: &Path, facts: &ModelFacts) -> Library {
 }
 
 impl ScenePlayer {
-    /// The scene at `path`, of the project in the working folder.
+    /// The scene at `path`, of the project in the working folder. What its
+    /// environment fields ask for is made from the bake: call
+    /// [`make_products`](Self::make_products) once the assets are baked.
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        Self::load_in(Path::new(""), path)
+        Self::load_with(Path::new(""), path, &read)
     }
 
+    /// A scene of a project already baked.
+    #[cfg(test)]
     fn load_in(root: &Path, path: PathBuf) -> Result<Self, String> {
-        Self::load_with(root, path, &read)
+        let mut player = Self::load_with(root, path, &read)?;
+        player.make_products();
+        Ok(player)
     }
 
     fn load_with(root: &Path, path: PathBuf, read: Read) -> Result<Self, String> {
@@ -327,12 +333,12 @@ impl ScenePlayer {
             doors: Doors::default(),
         };
         player.report();
-        player.make_products();
         Ok(player)
     }
 
-    /// Make what the scene's environment fields ask for, from the PC bake.
-    fn make_products(&mut self) {
+    /// Make what the scene's environment fields ask for, from the PC bake:
+    /// after every bake, the first of a project included.
+    pub fn make_products(&mut self) {
         self.masks = Vec::new();
         self.build_products();
         let now: Vec<u32> = self.masks.iter().map(|m| m.0).collect();
@@ -992,13 +998,6 @@ mod tests {
             "assets/manifest.toml",
             "version = 1\n\n[models.box]\nfile = \"box.prim.ron\"\n",
         );
-        let out = root.join("target/assets/pc");
-        trino_asset_pipeline::bake_all(
-            &root.join("assets"),
-            trino_asset_pipeline::Platform::Pc,
-            &out,
-        )
-        .unwrap();
         let entity = |name: &str, x: f32, art: &str| {
             format!(
                 "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
@@ -1012,6 +1011,15 @@ mod tests {
             entity("risen", 2.0, "auto_masks: [Wet(below: 2.0)]"),
         );
         write(&root, "s.scene.ron", &text);
+        // A project's first run: the scene is read before anything is baked.
+        let mut player = ScenePlayer::load_with(&root, root.join("s.scene.ron"), &read).unwrap();
+        let out = root.join("target/assets/pc");
+        trino_asset_pipeline::bake_all(
+            &root.join("assets"),
+            trino_asset_pipeline::Platform::Pc,
+            &out,
+        )
+        .unwrap();
         let meshes = DirMeshes::read(&out, &root).unwrap();
         let mesh = PaintMesh::from_tmdl(&meshes.tmdl("models/box").unwrap()).unwrap();
         let mut paint = Paint::new(&mesh);
@@ -1023,7 +1031,6 @@ mod tests {
         std::fs::create_dir_all(root.join("paint/s")).unwrap();
         std::fs::write(root.join("paint/s/painted.tpnt"), paint.write()).unwrap();
 
-        let mut player = ScenePlayer::load_in(&root, root.join("s.scene.ron")).unwrap();
         // The PC's own look: a simulated console draws painted model copies.
         player.platform = Target::Pc;
         player.make_products();

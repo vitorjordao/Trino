@@ -237,7 +237,13 @@ impl Fields for DecalDef {
             at.field("rect"),
             said,
         );
-        to.rect = (region != WHOLE).then_some(region);
+        // (The whole texture may be written out too: no edit keeps the spelling
+        // it finds, and an edit to it takes its own.)
+        if was.rect != *rect && region == self::region(*rect) {
+            to.rect = *rect;
+        } else if region != self::region(to.rect) {
+            to.rect = (region != WHOLE).then_some(region);
+        }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let DecalDef {

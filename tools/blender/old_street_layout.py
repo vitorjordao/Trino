@@ -186,7 +186,7 @@ def soil(s, d, x, y):
 def near_rows(coarse):
     right = [2.25, 2.46, 2.78, 3.05, 3.55, 4.3, 5.4, 6.8, 8.4, 10.2, 12.0, 14.4, 17.0, 21.0]
     left = [-2.25, -2.46, -2.78, -3.20, -3.22, -3.6, -4.1, -4.8, -5.6, -6.8, -8.4, -10.2, -12.0, -14.4, -17.0, -21.0]
-    return ([2.25, 3.05, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
+    return ([2.25, 8.0, 17.0], [-2.25, -3.20, -3.22, -5.6, -17.0]) if coarse else (right, left)
 
 
 def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None):
@@ -500,6 +500,12 @@ def door_low():
     return m
 
 
+# The sides of each house no camera of the walk can see (the street's end walls hold it to
+# x -3.5..6.5, z -17..16.5): the consoles' copies leave them out.
+UNSEEN = {"house-a": ("back",), "house-b": ("back", "left"), "house-c": ("back", "left"),
+          "house-d": ("back",), "house-e": ("right",), "house-f": ("back", "left"), "house-g": ("back", "right")}
+
+
 def light_house(h, name=None):
     """A house for the consoles and for the far hill: its silhouette, with the jetty and the
     eaves, and a picture of each wall."""
@@ -515,7 +521,10 @@ def light_house(h, name=None):
         m.face([p((-HALF, -out, 0)), p((HALF, -out, 0)), p((HALF, 0, high)), p((-HALF, 0, high))], sheet, uv,
                [(foot, foot, foot)] * 2 + [(head, head, head)] * 2, smooth=False)
     tint = PLASTER[h["plaster"]]
+    unseen = UNSEEN.get(h["name"], ())
     for side, i, x, y, deg in ring(w, d):
+        if side in unseen:
+            continue
         if h.get("open") and h["ground"][side][i] == "wall_door":
             door_cut(m, Place(x, y, 0, deg))
         else:
@@ -531,7 +540,8 @@ def light_house(h, name=None):
         shift -= step
         n0 = len(m.faces)
         for side, i, x, y, deg in ring(w, d):
-            quad(x, y + shift, top, deg, storey[side][i], high=CELL + BAND, foot=0.92, head=0.80)
+            if side not in unseen:
+                quad(x, y + shift, top, deg, storey[side][i], high=CELL + BAND, foot=0.92, head=0.80)
         m.faces[n0:] = [(p, t, uv, [tuple(c[k] * tint[k] for k in range(3)) for c in cs], sm) for p, t, uv, cs, sm in m.faces[n0:]]
         top += BAND + CELL
     k = RISE / SPAN
@@ -622,7 +632,20 @@ def light_street(i, s0, s1):
                 m.face([(p[0], p[1], zs), (q[0], q[1], ze), (q[0], q[1], top + 0.13), (p[0], p[1], top + 0.13)], "stone",
                        [(u0, zs / 3), (u1, ze / 3), (u1, top / 3), (u0, top / 3)], [(0.66, 0.65, 0.58)] * 2 + [(0.96, 0.94, 0.86)] * 2,
                        out=(at(s, 0)[0] - p[0], at(s, 0)[1] - p[1], 0), smooth=False)
+    near_zero(m)
     return m
+
+
+def near_zero(m):
+    """Each material's UVs moved by whole repeats, which a tiling texture doesn't show, until
+    their middle is within one of 0: the N64's RSP reads them as s5.10, and a mesh with one
+    past 32 repeats is the CPU's whole (`RspReject::TexturedMesh`)."""
+    shift = {}
+    for mat in {f[1] for f in m.faces}:
+        uvs = [c for f in m.faces if f[1] == mat for c in f[2]]
+        shift[mat] = tuple(math.floor((min(c[k] for c in uvs) + max(c[k] for c in uvs)) / 2) for k in (0, 1))
+    m.faces = [(pts, mat, [(u - shift[mat][0], v - shift[mat][1]) for u, v in uv], cols, smooth_)
+               for pts, mat, uv, cols, smooth_ in m.faces]
 
 
 STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0), (31.0, 43.0)]
@@ -631,7 +654,7 @@ STRETCHES = [(-14.0, -5.0), (-5.0, 4.0), (4.0, 13.0), (13.0, 22.0), (22.0, 31.0)
 def worlds():
     """Every mesh that is not a part of the kit: name -> how it is made."""
     out = {"street_ground": near_ground, "street_cobbles": cobbles, "street_far": far_land, "street_sky": sky, "street_walk": walk_ground,
-           "street_far_low": lambda: far_land("street_far_low", 40.0, 160.0, 16.0)}
+           "street_far_low": lambda: far_land("street_far_low", 50.0, 100.0, 16.0)}
     for i, (a, b) in enumerate(STRETCHES):
         out[f"street_low_{i}"] = lambda i=i, a=a, b=b: light_street(i, a, b)
     for h in HOUSES:

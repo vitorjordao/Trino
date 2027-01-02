@@ -672,6 +672,7 @@ fn repository_outside_assets_have_origins_and_credits() {
                 "sprites/street_low_lower",
                 "sprites/street_low_tiles",
                 "sprites/street_low_upper",
+                "sprites/street_low_white",
                 "sprites/street_planks",
                 "sprites/street_planks_n",
                 "sprites/street_planks_orm",

@@ -682,6 +682,17 @@ fn neighbours(positions: &[[f32; 3]], indices: &[u16]) -> Vec<Vec<u32>> {
 
 pub use trino_core::paint::{PLAIN_SURF as PLAIN, painted_color as look};
 
+/// What each of `tmdl`'s `vertices` has of its own: a palette model's `SURF`,
+/// else [`PLAIN`].
+pub fn own_surfaces(tmdl: &[u8], vertices: usize) -> Vec<[u8; 4]> {
+    (trino_core::render3d::Mesh::from_tmdl(tmdl).ok())
+        .filter(|mesh| mesh.has_surf() && mesh.vertex_count == vertices)
+        .map_or_else(
+            || vec![PLAIN; vertices],
+            |mesh| (0..vertices).filter_map(|i| mesh.surf(i)).collect(),
+        )
+}
+
 /// An automatic mask's `amount` on a vertex's surface: a mask only adds.
 pub fn add_mask(surf: &mut [u8; 4], channel: Channel, amount: u8) {
     match channel {

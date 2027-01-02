@@ -1,0 +1,13 @@
+version = 1
+
+[models.aged_a]
+file = "models/kit_aged_a.glb"
+
+[models.aged_b]
+file = "models/kit_aged_b.glb"
+
+[models.open_a]
+file = "models/kit_open_a.glb"
+
+[models.open_b]
+file = "models/kit_open_b.glb"

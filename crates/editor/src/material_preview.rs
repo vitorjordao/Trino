@@ -377,6 +377,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, logical: &str, height: f32) {
         true => Color::rgb(env.clear[0], env.clear[1], env.clear[2]),
         false => Color::rgb(58, 60, 66),
     };
+    if v.surface.view == trino_core::DebugView::Density {
+        let platform = trino_asset_pipeline::Platform::of(target_of(v.profile));
+        let (assets, generation) = (app.project.assets_dir(), app.project.generation);
+        v.surface.density = app.texel.target(&assets, generation, platform);
+    }
     v.surface.ask(&mut p.renderer, Space::WORLD);
     let (beside, scale, lit) = (v.shape.beside(), v.scale, v.scene_light);
     let floor = v.shape != Shape::Plane;

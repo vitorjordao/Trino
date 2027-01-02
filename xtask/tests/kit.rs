@@ -291,3 +291,191 @@ fn the_old_town_kit_passes_and_its_scene_checks() {
     let said = text(&o.stdout) + &text(&o.stderr);
     assert!(o.status.success() && !said.contains("warning"), "{said}");
 }
+
+/// A kit of one part, the engine's trim doorway (issue #369) with its layout
+/// and sheets, and `extra` fields of the kit.
+fn doorway_kit(extra: &str) -> tempfile::TempDir {
+    let base = root().join("target/test-projects");
+    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::tempdir_in(&base).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let copy = |from: &str, to: &str| {
+        let to = dir.path().join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(root().join(from), to).unwrap_or_else(|e| panic!("{from}: {e}"));
+    };
+    copy(
+        "assets/trims/doorway.trim.ron",
+        "assets/trims/doorway.trim.ron",
+    );
+    copy(
+        "assets/shared/models/trim_doorway.glb",
+        "assets/shared/models/trim_doorway.glb",
+    );
+    for png in ["stone", "wood", "doorway_n"] {
+        copy(
+            &format!("assets/shared/trims/{png}.png"),
+            &format!("assets/shared/trims/{png}.png"),
+        );
+    }
+    write(
+        "trino.toml",
+        "[project]\nname = \"door\"\ntitle = \"Door\"\ndescription = \"A trim kit\"\n\
+         author = \"\"\nplatforms = [\"pc\"]\n",
+    );
+    write(
+        "assets/manifest.toml",
+        "version = 1\n\n[sprites.trim_stone]\nfile = \"trims/stone.png\"\n\n\
+         [sprites.trim_wood]\nfile = \"trims/wood.png\"\n\n\
+         [sprites.trim_doorway_n]\nfile = \"trims/doorway_n.png\"\nkind = \"normal\"\n\
+         mipmaps = true\n\n\
+         [models.trim_doorway]\nfile = \"models/trim_doorway.glb\"\n\
+         texture = \"sprites/trim_stone\"\n",
+    );
+    write(
+        "prefabs/door.prefab.ron",
+        "(version: 9, root: (name: \"door\", model: Some((path: \"models/trim_doorway\"))))\n",
+    );
+    write(
+        "kits/door.kit.ron",
+        &format!(
+            "(footprint: (6.0, 6.0, 6.0), snap: 1.5, foundation: 0.0, {extra}\n \
+             parts: [(name: \"door\", kind: \"wall\", prefabs: [\"prefabs/door\"])])\n"
+        ),
+    );
+    dir
+}
+
+/// The warnings and errors of `kit check door`, without the part's socket
+/// warning.
+fn doorway_problems(dir: &Path) -> (bool, Vec<(String, String)>) {
+    doorway_checked(dir, &[])
+}
+
+/// [`doorway_problems`] with more of `kit check`'s flags.
+fn doorway_checked(dir: &Path, flags: &[&str]) -> (bool, Vec<(String, String)>) {
+    let args = [&["kit", "check", "door", "--json"], flags].concat();
+    let o = xtask(dir, &args);
+    let report: Value = serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}{}", text(&o.stdout), text(&o.stderr)));
+    let problems = report["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let s = |k: &str| p[k].as_str().unwrap().to_string();
+            (s("level"), s("message"))
+        })
+        .filter(|(_, m)| !m.contains("snap."))
+        .collect();
+    (o.status.success(), problems)
+}
+
+/// `texel_density` and `trims` (issues #363, #369) are checked: the doorway
+/// holds them, and each broken on purpose is told.
+#[test]
+fn a_kits_texel_density_and_trims_are_checked() {
+    let good = doorway_kit("texel_density: 256, trims: \"doorway\",");
+    assert_eq!(doorway_problems(good.path()), (true, Vec::new()));
+
+    // Made for a quarter of what its pictures give.
+    let dense = doorway_kit("texel_density: 64,");
+    let (ok, problems) = doorway_problems(dense.path());
+    assert!(ok, "a density is a warning: {problems:?}");
+    assert!(
+        problems.iter().any(|(level, m)| level == "warning"
+            && m.contains("part `door`")
+            && m.contains("sprites/trim_stone 512x512")
+            && m.contains("over the kit's texel_density 64")),
+        "{problems:?}"
+    );
+
+    // A console alone holds no density, and says so.
+    for platform in ["n64", "web"] {
+        let (ok, problems) = doorway_checked(dense.path(), &["--platform", platform]);
+        assert!(ok, "{platform}: {problems:?}");
+        assert!(
+            problems.iter().any(|(level, m)| level == "warning"
+                && m.contains("`texel_density`")
+                && m.contains("not checked without `pc`"))
+                && !problems.iter().any(|(_, m)| m.contains("over the kit's")),
+            "{platform}: {problems:?}"
+        );
+    }
+
+    // A layout whose strips are half as high: faces lie across two of them.
+    let moved = doorway_kit("trims: \"trims/doorway\",");
+    let layout = moved.path().join("assets/trims/doorway.trim.ron");
+    let halved = std::fs::read_to_string(&layout)
+        .unwrap()
+        .replace("y: 0, h: 128", "y: 0, h: 64")
+        .replace("y: 128, h: 128", "y: 64, h: 64")
+        .replace("y: 256, h: 128", "y: 128, h: 64")
+        .replace("y: 384, h: 64", "y: 192, h: 64");
+    std::fs::write(&layout, halved).unwrap();
+    let (ok, problems) = doorway_problems(moved.path());
+    assert!(!ok, "{problems:?}");
+    assert!(
+        problems.iter().any(|(level, m)| level == "error"
+            && m.contains("part `door`")
+            && m.contains("trim `doorway`")
+            && m.contains("face ")),
+        "{problems:?}"
+    );
+
+    // A layout nobody wrote.
+    let missing = doorway_kit("trims: \"window\",");
+    let (ok, problems) = doorway_problems(missing.path());
+    assert!(!ok);
+    assert!(
+        problems.iter().any(|(level, m)| level == "error"
+            && m.contains("no layout `window`")
+            && m.contains("doorway")),
+        "{problems:?}"
+    );
+}
+
+/// Walls the Blender `age` helper bent (`cargo xtask blender arch-smoke`
+/// exports them and runs this same check on its own): aged with their borders
+/// locked they join, with nothing locked `kit check` refuses the join (the
+/// bent ends reach into each other and z-fight).
+#[test]
+fn aged_pieces_join_only_with_their_borders_locked() {
+    let from = root().join("xtask/tests/data/kit_aged");
+    let base = root().join("target/test-projects");
+    std::fs::create_dir_all(&base).unwrap();
+    let dir = tempfile::tempdir_in(&base).unwrap();
+    let mut open = vec![PathBuf::new()];
+    while let Some(rel) = open.pop() {
+        for entry in std::fs::read_dir(from.join(&rel)).unwrap() {
+            let entry = entry.unwrap();
+            let file = rel.join(entry.file_name());
+            if entry.path().is_dir() {
+                std::fs::create_dir_all(dir.path().join(&file)).unwrap();
+                open.push(file);
+            } else {
+                std::fs::copy(entry.path(), dir.path().join(&file)).unwrap();
+            }
+        }
+    }
+    let of = |kit: &str| {
+        let o = xtask(dir.path(), &["kit", "check", kit, "--json"]);
+        let report: Value = serde_json::from_slice(&o.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}{}", text(&o.stdout), text(&o.stderr)));
+        (o.status.success(), errors(&report))
+    };
+    let (ok, errors_) = of("aged");
+    assert!(ok, "{errors_:#?}");
+    let (ok, errors_) = of("open");
+    assert!(!ok, "nothing locked passed");
+    assert!(
+        errors_
+            .iter()
+            .any(|(part, m)| part == "wall" && m.contains("where `wall.side` meets `wall.side`")),
+        "{errors_:#?}"
+    );
+}

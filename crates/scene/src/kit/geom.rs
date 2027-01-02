@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use trino_core::render3d::Mesh;
-use trino_core::{ModelId, Vec3};
+use trino_core::{ModelId, Vec2, Vec3};
 
 use super::socket_type;
-use crate::{Entity, Library, PrefabInstance, Scene, Target, resolve_for};
+use crate::{DrawItem, Entity, Library, PrefabInstance, Scene, Target, resolve_for};
 
 /// A model's baked TMDL, by handle, as one platform bakes it.
 pub type Meshes<'m> = dyn Fn(ModelId) -> Option<&'m [u8]> + 'm;
@@ -47,6 +47,22 @@ pub struct PartGeom {
     pub draws: u32,
     pub materials: BTreeSet<String>,
     pub textures: BTreeSet<u32>,
+    /// The triangles of its textured submeshes, with their UVs: what
+    /// `texel_density` and `trims` are checked on.
+    pub faces: Vec<PartFace>,
+}
+
+/// A textured triangle of a part, in the part's space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartFace {
+    pub model: String,
+    /// 0-based; 0 for a model without submeshes.
+    pub submesh: usize,
+    /// The handle of the base texture it draws.
+    pub texture: u32,
+    pub positions: [Vec3; 3],
+    /// As the engine samples them: 1.0 is the whole picture, V down.
+    pub uvs: [Vec2; 3],
 }
 
 /// A scene with one instance of `prefab` at the origin.
@@ -87,6 +103,7 @@ pub fn part_geom<'m>(
         draws: 0,
         materials: BTreeSet::new(),
         textures: BTreeSet::new(),
+        faces: Vec::new(),
     };
     for item in &resolved.items {
         let Some((id, path)) = &item.model else {
@@ -124,6 +141,7 @@ pub fn part_geom<'m>(
                 out.textures.insert(t.0);
             }
         }
+        faces(item, path, mesh, &mut out.faces);
         for m in mesh.markers() {
             let Some(kind) = socket_type(m.name) else {
                 continue;
@@ -145,4 +163,40 @@ pub fn part_geom<'m>(
         return Err(format!("`{prefab}` draws no triangles on {}", target.key()));
     }
     Ok(out)
+}
+
+/// The textured triangles of `item`'s draw, split by submesh as a backend
+/// splits it, each with its own material's texture over the baked one.
+fn faces(item: &DrawItem, model: &str, mesh: Mesh, out: &mut Vec<PartFace>) {
+    let split = item.params.submesh == 0 && mesh.submesh_count() > 0;
+    let count = match (split, item.surfaces.is_empty()) {
+        (false, _) => 1,
+        (true, true) => mesh.submesh_count(),
+        (true, false) => item.surfaces.len().min(mesh.submesh_count()),
+    };
+    for n in 0..count {
+        let (submesh, part, params) = if split {
+            let own = item
+                .surfaces
+                .get(n)
+                .map_or(item.params, |s| s.over(&item.params));
+            (n, mesh.with_submesh(n as u8 + 1), own)
+        } else {
+            let n = (item.params.submesh as usize).saturating_sub(1);
+            (n, mesh.with_submesh(item.params.submesh), item.params)
+        };
+        let Some(texture) = part.texture_for(&params) else {
+            continue;
+        };
+        for t in 0..part.index_count / 3 {
+            let at = [0, 1, 2].map(|k| part.index(t * 3 + k) as usize);
+            out.push(PartFace {
+                model: model.to_string(),
+                submesh,
+                texture: texture.0,
+                positions: at.map(|i| item.matrix.transform_point(part.position(i))),
+                uvs: at.map(|i| part.uv(i)),
+            });
+        }
+    }
 }

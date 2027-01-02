@@ -558,8 +558,7 @@ fn a_kept_stroke_follows_its_entity_when_the_list_moves() {
 
     // The entity before it goes: its place in the list is another's now.
     let gone = find(&h.state().doc.scene, "First");
-    h.state_mut().doc.scene.remove(&gone);
-    h.run_steps(5);
+    command(&mut h, Cmd::Delete(gone));
     select(&mut h, &["Left"]);
     refused_stroke(&mut h, 0.4);
     let [stroke] = &h.state().doc.unwritten[..] else {
@@ -595,6 +594,7 @@ fn a_kept_stroke_waits_for_its_renamed_entity() {
     let rename = |h: &mut Harness<'static, App>, from: &str, to: &str| {
         let at = find(&h.state().doc.scene, from);
         h.state_mut().doc.scene.get_mut(&at).unwrap().name = to.into();
+        h.state_mut().doc.commit(true);
         h.run_steps(5);
     };
     rename(&mut h, "Left", "Renamed");

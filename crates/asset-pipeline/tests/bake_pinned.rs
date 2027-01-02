@@ -306,6 +306,7 @@ fn committed_scenes_bake_and_export_what_they_did() {
     let mut got = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        // A scene added since the base has nothing to compare with.
         if !PINNED.iter().any(|p| p.0 == name) {
             continue;
         }

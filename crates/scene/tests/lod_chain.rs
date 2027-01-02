@@ -297,3 +297,29 @@ fn auto_follows_the_platforms_model_and_says_what_is_missing() {
         "{said:?}"
     );
 }
+
+/// The fuzz target's TSCN v27 seed is this writer's blob (`TRINO_WRITE_SEED=1`
+/// writes it again).
+#[test]
+fn the_fuzz_seed_of_automatic_levels_is_this_writers() {
+    let text = r#"(version: 18, name: "x", entities: [
+        (name: "small", model: Some((path: "models/tree", lod: Auto))),
+        (name: "large", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 2.0, 2.0)), model: Some((
+            path: "models/tree",
+            lod: Auto(pixels: 2.0, cull: Some(200.0), impostor: Some("impostors/tree")),
+        ))),
+    ])"#;
+    let s = Scene::from_ron(text).unwrap();
+    let (blob, _) = bake::to_tscn_for(&s, &library_with_levels(), Target::Pc);
+    assert_eq!(
+        u16::from_le_bytes([blob[4], blob[5]]),
+        trino_core::scene::TSCN_LODS_VERSION
+    );
+    let file =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/tscn/lods_v27");
+    if std::env::var_os("TRINO_WRITE_SEED").is_some() {
+        std::fs::write(&file, &blob).unwrap();
+    }
+    let committed = std::fs::read(&file).expect("the seed");
+    assert!(committed == blob, "{} is stale", file.display());
+}

@@ -1525,7 +1525,7 @@ fn hand_written_ao_shadows_stereo_and_post_settings_are_not_altered_by_being_sho
         ..ShadowsDef::default()
     };
     let mut h = Harness::new_ui_state(
-        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, None),
+        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, 60.0, None),
         Some(shadows),
     );
     frames(&mut h, 4);
@@ -1569,7 +1569,7 @@ fn hand_written_ao_shadows_stereo_and_post_settings_are_not_altered_by_being_sho
 fn the_shadows_card_edits_soft_growth_and_fade_height() {
     use trino_scene::ShadowsDef;
     let mut h = Harness::new_ui_state(
-        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, None),
+        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, 60.0, None),
         Some(ShadowsDef::default()),
     );
     h.run();

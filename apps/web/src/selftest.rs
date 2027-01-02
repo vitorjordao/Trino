@@ -41,7 +41,8 @@
 //!    browser; so are the `liquid` frame, against the core, the `any
 //!    scale`, `draw order`, `draw modes`, `level fade` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
-//!    three `lamp shadow` frames, against the core. The `linear sky` frame is
+//!    three `lamp shadow` frames, against the core, and the `cascades` frame (a
+//!    shadow near and one far, drawn over kept maps). The `linear sky` frame is
 //!    both: probed against the core and a golden. The `density view` frame
 //!    (ADR 0119) is a debug view drawn in the browser, probed against
 //!    `trino_core::texel_density`.
@@ -100,6 +101,11 @@ const DENSITY_VIEW: &str = "density view";
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
     ["lamp shadow", "lamp shadow kept", "lamp shadow drawn again"];
+/// The sun's cascades over far maps kept in the atlas (ADR 0135).
+const CASCADES: &str = "cascades";
+/// The same under the linear tier (the main page: its pipelines are built by
+/// the frame itself).
+const CASCADES_LINEAR: &str = "cascades linear";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -917,7 +923,10 @@ impl Run {
                     let request = PrecompileRequest::EVERYTHING
                         .with_linear(LinearPasses::default().with_lamp_shadows())
                         .with_linear_blend(LinearBlend::ALL)
-                        .with_precision(precision);
+                        .with_precision(precision)
+                        // (The linear page draws cascades before any step of
+                        // the self-test has built their pipelines.)
+                        .with_cascades();
                     let jobs = host.renderer.precompile(&request).total;
                     js::log(&format!(
                         "TRINO_STEP:linear blend precompile {precision:?} jobs={jobs}"
@@ -1084,6 +1093,19 @@ impl Run {
                             built_ahead(&host.renderer, name, &mut self.failed);
                             reads.push((name, Some(host.renderer.start_read_offscreen())));
                         }
+                        for (i, step) in castle64::selftest::CASCADES_STEPS.into_iter().enumerate()
+                        {
+                            castle64::selftest::cascades_frame(&mut host.renderer, false, step);
+                            built_ahead(&host.renderer, CASCADES, &mut self.failed);
+                            // The third frame is like the two before it.
+                            let drawn = host.renderer.frame_times().cascades_drawn;
+                            if i == 2 && drawn >= 3 {
+                                self.failed = Some(format!(
+                                    "cascades: {drawn} maps drawn in a frame like the last"
+                                ));
+                            }
+                        }
+                        reads.push((CASCADES, Some(host.renderer.start_read_offscreen())));
                     }
                     // (Linear light too, built as they are drawn.)
                     if self.part != Part::Linear {
@@ -1095,6 +1117,8 @@ impl Run {
                             self.failed = Some(e.into());
                         }
                         reads.push((SURFACE_MAPS, Some(host.renderer.start_read_offscreen())));
+                        castle64::selftest::cascades_frame(&mut host.renderer, true, 3);
+                        reads.push((CASCADES_LINEAR, Some(host.renderer.start_read_offscreen())));
                         if let Err(e) = castle64::parallax::parallax_frame(&mut host.renderer) {
                             self.failed = Some(e.into());
                         }
@@ -1138,6 +1162,14 @@ impl Run {
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
+                            }
+                        } else if *name == CASCADES || *name == CASCADES_LINEAR {
+                            match castle64::selftest::check_cascades((w, h), pixel) {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(e.into()),
                             }
                         } else if let Some(i) = LAMP_SHADOWS.iter().position(|n| n == name) {
                             match castle64::selftest::check_lamp_shadow(i, (w, h), pixel) {

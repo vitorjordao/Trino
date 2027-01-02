@@ -36,6 +36,10 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
         // Shadows on every target (scene v7, ADR 0025): blobs on the N64, planar on the
         // 3DS, a map on the PC/Web. Every field defaults: `shadows: Some(())` works.
         shadows: Some((tier_max: Map, distance: 40.0, softness: 160, color: (0, 0, 0, 140), map_size: 0)),
+        // Long views on the PC/Web (scene v18, ADR 0135): the map in cascades, sharp near
+        // and reaching far. `cascades` 1..=4, or 0 for the player's quality preset (Low 1,
+        // Medium 2, High 3, Ultra 4; the preset also caps a number). Default 1: one map.
+        // shadows: Some((distance: 200.0, cascades: 0, cascade_split: 0.75)),
         // Stereo 3D on the 3DS top screen (ADR 0032; no version bump). Every field
         // defaults: `stereo: Some(())` works. Convergence = the view depth on the
         // screen's plane (put it on the player); separation ≈ convergence / 20.
@@ -377,6 +381,11 @@ rules in mind:
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
   planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
   scene's camera, the rest are counted as drawing none).
+- **Long streets need cascades, not only `distance`** (ADR 0135): one map over 200 m has
+  texels tens of centimetres wide and thin beams break. Set `cascades: 0` (or 3) and keep
+  `distance` as far as shadows must show; Inspector › Shadows prints the texel size near
+  and far, and View › Shadow view › debug paints each cascade. A `BakedScene` carries the
+  count (TSCN v28), so a game that loads it gets what the editor shows.
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066), or project
   it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
@@ -697,6 +706,43 @@ props: Some((
   `world.set_loaded(groups.ready_cells(platform, cells) | world.cells_under(&body))`,
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
+
+## Static pieces and proxies (ADR 0134)
+
+```
+(name: "house", static: true, proxy: Auto, children: [
+    (name: "wall", model: Some((path: "models/wall"))),
+    (name: "door", static: false, model: Some((path: "models/door"))),   // it opens
+]),
+```
+
+- `static` (inherited): nothing moves, hides, animates or looks it up. `scene check` refuses it
+  with animation, a character, `props`, a `platforms` `visible` variant, or a prop that refers
+  to it. A `disabled` variant is fine: that platform's bake leaves the piece out.
+- A static piece with nothing else on it leaves the export: a game that finds it by name needs it
+  not `static`, or a tag.
+- `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
+  `trino.toml` caps a scene's merged meshes and proxies (64 KB N64, 256 with the Expansion Pak, 512
+  3DS, 16 MB PC, 4 MB Web).
+- On the PC and the Web a merge is taken only where it lowers the scene's calls (a mesh's copies are
+  one call wherever they stand, so joining copies usually adds calls), and only for pieces up to 2 m
+  (half-diagonal of the box) of meshes with at most eight copies in the scene (ADR 0134). It earns
+  with many different small pieces of one material. Use `proxy` for what is big and far.
+- On the N64 a piece with an edge past 3 m joins nothing (splitting it would take the whole draw off
+  the RSP). On the N64 and the 3DS a scene light keeps apart the pieces it reaches from those it
+  does not.
+- A proxy holds the static, opaque or glass pieces (glass as an opaque face). What it does not hold
+  (`static: false`, water, additive parts, a material's alpha cutout, what a LOD culls by hand)
+  stays drawn past `D`; sprites, glows and particles too.
+- `proxy: At(d)` never drops what would be seen from `d` to fit a console's vertex limit: the
+  building keeps its pieces and the report says so (`Auto` takes over farther instead).
+- What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
+  skeletons, markers other than a kit's `snap.*` sockets, blob casters, and casters on a target with no shadow map (under a proxy a
+  one-submesh caster is still moved to the proxy's origin, to leave on its frame).
+- No cluster spans two cells. Pieces culled by hand at other distances stay apart. A LOD chain is
+  the model's (`model: Some((.., lod: [..]))`): an entity's own `lod:` is ignored without a word.
+- `cargo xtask scene budget <scene> --platform n64` prints every decision with its reason;
+  `--no-products` gives the numbers before.
 
 ## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
 

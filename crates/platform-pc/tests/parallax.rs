@@ -305,11 +305,15 @@ fn grazing(surface: Surface) -> RefScene {
     )
 }
 
-/// A frame of `s` under shadow maps, its panels casting where `casts` says.
-fn shadowed(r: &mut PcRenderer, s: &RefScene, casts: &[bool]) -> Vec<u8> {
+/// A frame of `s` under shadow maps, its panels casting where `casts` says,
+/// the sun's map in `cascades`.
+fn shadowed(r: &mut PcRenderer, s: &RefScene, casts: &[bool], cascades: u8) -> Vec<u8> {
     s.upload(r);
     s.draw_by(r, |r| {
-        r.set_shadows(Some(&ShadowSettings::DEFAULT));
+        r.set_shadows(Some(&ShadowSettings {
+            cascades,
+            ..ShadowSettings::DEFAULT
+        }));
         for (p, &casts) in s.panels.iter().zip(casts) {
             let mut params = p.params_in(r);
             params.shadow = if casts {
@@ -1530,12 +1534,15 @@ fn a_casting_parallax_wall_does_not_shadow_itself() {
             s.linear = lit.then(linear);
             for at in [SurfaceSetting::Low, SurfaceSetting::High] {
                 level(&mut r, at);
-                let plain = shadowed(&mut r, &s, &[false]);
-                let cast = shadowed(&mut r, &s, &[true]);
-                let off = apart(&plain, &cast, 2);
-                let name = format!("self-{name}-{lit}-{write_depth}-{at:?}");
-                save(&name, &cast);
-                assert!(count(&off) <= 40, "{name}: {} pixels shadowed", count(&off));
+                // One map, then the sun's in cascades: both sink the casters.
+                for cascades in [1, 3] {
+                    let plain = shadowed(&mut r, &s, &[false], cascades);
+                    let cast = shadowed(&mut r, &s, &[true], cascades);
+                    let off = apart(&plain, &cast, 2);
+                    let name = format!("self-{name}-{lit}-{write_depth}-{at:?}-{cascades}");
+                    save(&name, &cast);
+                    assert!(count(&off) <= 40, "{name}: {} pixels shadowed", count(&off));
+                }
             }
         }
     }
@@ -1552,7 +1559,9 @@ fn a_shadow_lands_on_the_surface_the_parallax_shows() {
     };
     const FLOOR: &str = "sprites/flat_h";
     let depth = 200;
-    for (lit, write_depth) in [(false, false), (false, true), (true, false), (true, true)] {
+    // (One map, then the sun's in cascades.)
+    let ways = [(false, false), (false, true), (true, false), (true, true)];
+    for ((lit, write_depth), cascades) in ways.into_iter().flat_map(|w| [(w, 1), (w, 3)]) {
         let mut p = parallax(depth, 24);
         if write_depth {
             p.flags |= Parallax::WRITE_DEPTH;
@@ -1570,15 +1579,15 @@ fn a_shadow_lands_on_the_surface_the_parallax_shows() {
         level(&mut r, SurfaceSetting::High);
         // The shadow's pixels, and the pixels the wall is lit on.
         let shadow = |r: &mut PcRenderer, s: &RefScene| {
-            let without = shadowed(r, s, &[false, false]);
-            let with = shadowed(r, s, &[false, true]);
+            let without = shadowed(r, s, &[false, false], cascades);
+            let with = shadowed(r, s, &[false, true], cascades);
             (apart(&without, &with, 8), without, with)
         };
         let far = depth as f32 * 1e-3;
         let (on_face, ..) = shadow(&mut r, &scene_of(Surface::NONE, 0.0));
         let (behind, behind_lit, _) = shadow(&mut r, &scene_of(Surface::NONE, far));
         let (got, got_lit, got_frame) = shadow(&mut r, &scene_of(shown, 0.0));
-        let name = format!("shadow-on-{lit}-{write_depth}");
+        let name = format!("shadow-on-{lit}-{write_depth}-{cascades}");
         save(&name, &got_frame);
         // (Only where both walls show the same: the outlines differ.)
         let same = apart(&got_lit, &behind_lit, 2);

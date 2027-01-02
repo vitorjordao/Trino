@@ -53,7 +53,8 @@ shipping a 3D game first**, then by cost:
      - ~~**(d)** An RSP term in `N64_COST`~~: **done** (#69, ADR 0018 §7): RSP triangles,
        water surfaces priced apart (`RspWork`), and the RSP draws' CPU side in
        `scene budget`.
-     - **(e)** Merge the hub's static blocks (2b), deferred.
+     - **(e)** Merge the hub's static blocks (2b): authored scenes merge their `static` pieces since
+       #378 (ADR 0134); castle64's hub is Rust data, so it is left as it is.
 2. **Freeze `TSCN` v1 at the first release** (S). Until then the layout may still grow.
    Afterwards, every change bumps the version and adds a migration (ADR 0005 §3).
 
@@ -369,7 +370,17 @@ shipping a 3D game first**, then by cost:
 19. **Shadows follow-ups** (S–M each, from #57, ADR 0025 §10 and Consequences).
     - Baked static shadows into static receivers' vertex colors (with item 15's
       per-instance bake): free at run time on the consoles.
-    - Cascades for the PC map on Ultra, for long views past the shadow distance.
+    - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
+      (the preset chooses); the linear tier has no contact hardening (as with one map);
+      underground foundation faces are left out once #370 marks them in the bake.
+    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
+      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
+      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
+      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
+      casters over kept static maps; a cheaper far map for them.
+    - With one map, light leaks along creases (an eave against a wall): the offset and
+      bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
+      picture's top row and left column unshadowed.
     - Receivers other than horizontal box tops in the editor (slopes, ramps); the API
       already takes any plane.
     - An RSP shadow command if an N64 game ever needs more than two projected shapes (a
@@ -426,6 +437,18 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — static merging and proxies (2027-01-01, branch `env/merge`, GitHub #378, part of #381, ADR 0134)
+
+`static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
+building from its distance with one mesh of what can be seen of it.
+
+Follow-ups: the street (#361) marked `static` and `proxy`, with its times in Azahar; N64 cells that
+split a cluster near the camera (the bake cannot know the near plane); textured meshes on the 3DS's
+GPU path (every draw of the street is textured, so it all runs on the CPU);
+the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
+a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
+budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 
 ## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
 
@@ -1482,7 +1505,8 @@ loader (the engine's own `fonts/i18n` stays in boot).
 | Editor: Inspector › Shadows, the Shadow component, each platform's tier in the Game view, the Scene view's as tier / off / debug (receivers and casters outlined), `TRINO_EDITOR_SHADOWS`, `TRINO_EDITOR_INSPECT=shadows` | `shadows_panel_components_tiers_and_view_modes`, `platform_lines_list_each_tiers_shadows`, the layout audit at 960×600 and 1600×940 |
 | castle64 and Solid Eleven on engine shadows; the `c64_shadow` disc, `player_shadow.glb` and `blob.glb` gone | `the_match_matches_its_goldens_on_every_look`, `the_match_frame_cost_is_pinned`, `castle64_tnl_work_matches_the_baseline`; ares `castle64_hub.png`, the football template's `match.png` |
 
-Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades;
+Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades (since
+done, ADR 0135);
 the N64 projects at most two shapes a frame (the rest cast nothing); Phases 4 (an RSP
 shadow command) and 5 (baked static shadows) were evaluated and left as follow-ups.
 

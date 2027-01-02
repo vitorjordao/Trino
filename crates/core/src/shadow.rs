@@ -118,6 +118,17 @@ pub struct ShadowSettings {
     /// the filter reaches along it instead. 0 (the default) keeps the casters
     /// whole and that guard on. The other tiers and the lamps' maps ignore it.
     pub normal_bias: f32,
+    /// Maps the [`ShadowTier::Map`] tier splits its distance into
+    /// ([`crate::shadow_cascades`], ADR 0135): 1 (the default) is one map
+    /// over all of it; 2 to 4 give the ground near the camera a map of its
+    /// own; 0 takes the quality preset's count. The preset caps it
+    /// ([`cascade_count`](Self::cascade_count)). With more than one, each map
+    /// is at most the quality preset's size, whatever
+    /// [`map_size`](Self::map_size) asks. The other tiers ignore it.
+    pub cascades: u8,
+    /// Where the cascades end, between evenly spaced (0) and logarithmic (1):
+    /// more gives the near ones less ground and so smaller texels.
+    pub cascade_split: f32,
 }
 
 impl ShadowSettings {
@@ -130,6 +141,8 @@ impl ShadowSettings {
         soft_growth: 0.0,
         fade_distance: 0.0,
         normal_bias: 0.0,
+        cascades: 1,
+        cascade_split: 0.75,
     };
 
     /// Largest [`normal_bias`](Self::normal_bias)
@@ -179,6 +192,31 @@ impl ShadowSettings {
             fade_distance,
             normal_bias,
             ..*self
+        }
+    }
+
+    /// The cascades the map is drawn in when the quality preset allows
+    /// `preset` of them (0: no preset): the game's
+    /// [`cascades`](Self::cascades), never more than the preset's; a game's
+    /// 0 takes the preset's, or 1 without one.
+    pub fn cascade_count(&self, preset: u8) -> u32 {
+        let most = crate::shadow_cascades::MAX_CASCADES as u8;
+        let (game, preset) = (self.cascades.min(most), preset.min(most));
+        u32::from(match (game, preset) {
+            (0, 0) => 1,
+            (0, p) => p,
+            (g, 0) => g,
+            (g, p) => g.min(p),
+        })
+    }
+
+    /// [`cascade_split`](Self::cascade_split) in 0..=1 (NaN takes the
+    /// default).
+    pub fn split_factor(&self) -> f32 {
+        if self.cascade_split.is_nan() {
+            ShadowSettings::DEFAULT.cascade_split
+        } else {
+            self.cascade_split.clamp(0.0, 1.0)
         }
     }
 
@@ -792,8 +830,21 @@ pub fn map_fit(
     size: u16,
     casters: &[(Vec3, f32)],
 ) -> Option<ShadowMapFit> {
+    let axes = light_axes(light)?;
+    if size == 0 {
+        return None;
+    }
+    let (t, radius) = slice_sphere(camera.fov_y, aspect, 0.0, distance.max(1.0));
+    let forward = (camera.target - camera.eye).normalized();
+    let c = camera.eye + forward * t;
+    Some(box_fit(axes, c, radius, size, casters))
+}
+
+/// The light's frame: right, up and forward (the direction it travels).
+/// `None` without a light direction.
+pub fn light_axes(light: Vec3) -> Option<[Vec3; 3]> {
     let f = unit(light);
-    if f == Vec3::ZERO || size == 0 {
+    if f == Vec3::ZERO {
         return None;
     }
     let up = if f.y.abs() < 0.99 {
@@ -803,23 +854,44 @@ pub fn map_fit(
     };
     let r = up.cross(f).normalized();
     let u = f.cross(r);
-    // The slice's bounding sphere: its far corners are `d·k` off the axis,
-    // the center `t` along it as far from the eye as from them.
-    let half = camera.fov_y * 0.5;
+    Some([r, u, f])
+}
+
+/// The smallest sphere on the view axis around the part of a view between
+/// the depths `a` and `b` (`a < b`): the depth of its center and its radius.
+pub fn slice_sphere(fov_y: f32, aspect: f32, a: f32, b: f32) -> (f32, f32) {
+    // A corner at depth `z` is `z·k` off the axis: the center is as far from
+    // the near corners as from the far ones, unless that is past `b`.
+    let half = fov_y * 0.5;
     let ty = crate::math3d::sin(half) / crate::math3d::cos(half);
     let k2 = ty * ty * (1.0 + aspect * aspect);
-    let d = distance.max(1.0);
-    let t = d * (1.0 + k2) * 0.5;
-    let (t, radius) = if t <= d { (t, t) } else { (d, d * sqrt(k2)) };
-    let forward = (camera.target - camera.eye).normalized();
-    let c = camera.eye + forward * t;
+    let t = (a + b) * (1.0 + k2) * 0.5;
+    if t > b {
+        (b, b * sqrt(k2))
+    } else if a == 0.0 {
+        (t, t)
+    } else {
+        (t, sqrt((b - t) * (b - t) + b * b * k2))
+    }
+}
+
+/// The square box from the light of half side `radius` around `center`, its
+/// middle snapped to whole texels of a `size`² map, reaching back toward the
+/// light to every caster sphere over it ([`map_fit`]).
+pub fn box_fit(
+    [r, u, f]: [Vec3; 3],
+    center: Vec3,
+    radius: f32,
+    size: u16,
+    casters: &[(Vec3, f32)],
+) -> ShadowMapFit {
     let texel = 2.0 * radius / size as f32;
     let snap = |v: f32| {
         let q = v / texel + 0.5;
         let i = q as i32 as f32;
         (if i > q { i - 1.0 } else { i }) * texel
     };
-    let (cx, cy, cz) = (snap(r.dot(c)), snap(u.dot(c)), f.dot(c));
+    let (cx, cy, cz) = (snap(r.dot(center)), snap(u.dot(center)), f.dot(center));
     let mut near = -radius;
     for &(p, pr) in casters {
         let (x, y) = (r.dot(p) - cx, u.dot(p) - cy);
@@ -831,7 +903,7 @@ pub fn map_fit(
     }
     let depth = radius - near;
     let (kr, kz) = (1.0 / radius, 1.0 / depth);
-    Some(ShadowMapFit {
+    ShadowMapFit {
         matrix: Mat34 {
             m: [
                 [r.x * kr, r.y * kr, r.z * kr, -cx * kr],
@@ -842,7 +914,7 @@ pub fn map_fit(
         texel,
         depth,
         radius,
-    })
+    }
 }
 
 /// The triangles of `blob` on screen: clipped to the near plane and the

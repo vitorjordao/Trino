@@ -756,6 +756,10 @@ fn art_of(
         foliage,
         proxy,
         proxy_root: ctx.art.proxy_root,
+        room: match &e.vis {
+            Some(crate::VisComponent::Cell { size, .. }) => ctx.art.proxy_root.map(|_| *size),
+            _ => None,
+        },
         run: ctx.art.run,
         kit: e.kit.clone(),
     };
@@ -871,6 +875,7 @@ pub fn resolve_without_into(
         }
     }
     link_props(&mut ctx);
+    static_referred(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
     {
@@ -882,6 +887,47 @@ pub fn resolve_without_into(
         ctx.out.warn_of(&owner);
     }
     *out = ctx.out;
+}
+
+/// A `static` model a prop refers to is refused (issue #378): what a game
+/// looks up it moves or hides (a door's leaf), and merged geometry stays
+/// where it was baked.
+fn static_referred(ctx: &mut Ctx) {
+    use crate::PropValue;
+    fn walk(fields: &[crate::PropField<u32>], out: &mut Vec<u32>) {
+        for f in fields {
+            match &f.value {
+                PropValue::Entity(n) => out.push(*n),
+                PropValue::Entities(v) => out.extend_from_slice(v),
+                PropValue::Struct(s) => walk(s, out),
+                PropValue::Structs(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+    }
+    let mut nodes = Vec::new();
+    for p in &ctx.out.props {
+        walk(&p.fields, &mut nodes);
+    }
+    nodes.sort_unstable();
+    nodes.dedup();
+    if nodes.is_empty() {
+        return;
+    }
+    let found: Vec<(String, Vec<usize>)> = (ctx.out.items.iter())
+        .filter(|i| i.exported())
+        .enumerate()
+        .filter(|(node, _)| nodes.binary_search(&(*node as u32)).is_ok())
+        .map(|(_, item)| item)
+        .filter(|i| i.model.is_some() && i.art.as_ref().is_some_and(|a| a.fixed))
+        .map(|i| (i.name.clone(), i.owner.clone()))
+        .collect();
+    for (name, owner) in found {
+        ctx.out.warnings.push(format!(
+            "{name}: `static` with a prop that refers to it: what a game looks up it moves or hides, as a door's part"
+        ));
+        ctx.out.warn_of(&owner);
+    }
 }
 
 /// What the scene's environment says, and nothing of its entities: nothing

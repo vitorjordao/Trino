@@ -156,6 +156,23 @@ channel in the height picture, a second format (BC5), and a bake of 73 to 248 s 
 picture (4 threads, on a loaded machine). Decision: not built; the linear search with more steps
 at grazing angles is what ships. `docs/BACKLOG.md` keeps it for a picture that shows the need.
 
+### 11. Past the fade: the pipeline without the march
+
+A marched pipeline costs more than a flat one where nothing is marched: on the old street,
+fewer steps, a shorter fade and no self-shadow saved 0.1 to 0.3 ms of the parallax's 2 ms at a
+house's wall. So a draw call of the GPU path whose every copy is past the fade's end (the nearest
+point of its mesh's sphere is farther than the end, with a margin) takes the pipeline of the same
+surface without a parallax. Past the end nothing of the march runs, so the bytes are the same;
+the tests hold that on a walk from inside the fade to past it, at High and Medium, in both tiers,
+at 1x and 4x MSAA, and on a palette.
+
+- One near copy keeps its whole call marched; the order and the merging of calls are as before.
+- The marched pipeline is asked for while the surface is still far, so coming near it finds it
+  built; the flat one is in the plan of every surface already. No pipeline is added.
+- Kept marched: a surface that writes depth (its pipeline writes what the march found), a
+  posed, swelling or swaying mesh (it leaves its sphere), a mesh without bounds, and the CPU
+  path's triangles, which on the PC are the draws the GPU path turned down.
+
 ## Measurements
 
 AMD Radeon Graphics (RADV Renoir), release build, 1920 x 1080, 4x MSAA, dynamic resolution

@@ -1229,6 +1229,8 @@ pub struct PcRenderer {
     gpu_zones_tried: bool,
     /// Opaque draws from near to far (`set_opaque_bands`).
     opaque_bands: bool,
+    /// A march past its fade is left out (`set_march_cut`).
+    march_cut: bool,
     host_frame_us: Option<u32>,
     last_gpu_us: u32,
     /// Bilinear 3D textures' sampler with the quality's anisotropy (`None`
@@ -3964,6 +3966,7 @@ impl PcRenderer {
             gpu_zones: None,
             gpu_zones_tried: false,
             opaque_bands: true,
+            march_cut: true,
             host_frame_us: None,
             last_gpu_us: 0,
             tex3d_aniso: None,
@@ -6253,6 +6256,32 @@ impl PcRenderer {
     /// alone, as before ADR 0090, and not from near to far.
     pub fn set_opaque_bands(&mut self, on: bool) {
         self.opaque_bands = on;
+    }
+
+    /// **Test hook:** `false`: a marched surface takes its marched
+    /// pipeline however far it is.
+    pub fn set_march_cut(&mut self, on: bool) {
+        self.march_cut = on;
+    }
+
+    /// **Test hook:** the GPU path's draw calls of this frame that left
+    /// their march out, being past its fade.
+    pub fn marches_cut(&self) -> u32 {
+        self.gpu.as_ref().map_or(0, |g| g.marches_cut)
+    }
+
+    /// The distance from the eye past which the march of a draw reading
+    /// `texture` does nothing (ADR 0122): infinite where there is no march,
+    /// and for a surface that writes depth, which keeps its pipeline.
+    fn march_end(&self, texture: Option<TexKey>) -> f32 {
+        texture
+            .filter(|t| self.march_cut && t.has_maps())
+            .and_then(|t| surface_of(&self.surfaces, t.layers)?.set.parallax)
+            .filter(|p| p.depth_mm > 0 && !p.writes_depth())
+            .map_or(f32::INFINITY, |p| {
+                let (from, to) = p.fade();
+                to.max(from + 1e-3)
+            })
     }
 
     /// **Test hook:** the copy targets linear blending made so far.
@@ -11633,6 +11662,7 @@ impl PcRenderer {
             &[],
             eye,
         );
+        let march_end = self.march_end(accepted[0].1);
         let _pipes = pipes::scope(&self.pipe_entry);
         let wind = self.wind_rows();
         let gpu = self.gpu.get_or_insert_with(|| {
@@ -11668,6 +11698,7 @@ impl PcRenderer {
                 back_faces: self.back_faces,
                 pass: accepted[0].3,
                 view: self.view.note(),
+                march_end,
             },
             &insts,
         );
@@ -11693,6 +11724,7 @@ impl PcRenderer {
                     back_faces: false,
                     pass: gpu_tnl::MeshPass::Opaque,
                     view: self.view.note(),
+                    march_end: f32::INFINITY,
                 },
                 &insts,
             );
@@ -13180,6 +13212,7 @@ impl Renderer for PcRenderer {
                         back_faces: false,
                         pass: gpu_tnl::MeshPass::Water,
                         view: self.view.note(),
+                        march_end: f32::INFINITY,
                     },
                     &[inst],
                 );
@@ -13529,6 +13562,7 @@ impl Renderer for PcRenderer {
                 let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let inst = moded_instance(inst, drawn, linear.is_some(), cutout, cutoff);
+                let march_end = self.march_end(texkey);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
@@ -13592,6 +13626,7 @@ impl Renderer for PcRenderer {
                         back_faces: self.back_faces,
                         pass: drawn,
                         view: self.view.note(),
+                        march_end,
                     },
                     &[inst],
                 );
@@ -13619,6 +13654,7 @@ impl Renderer for PcRenderer {
                             back_faces: false,
                             pass: gpu_tnl::MeshPass::Opaque,
                             view: self.view.note(),
+                            march_end: f32::INFINITY,
                         },
                         &[inst],
                     );

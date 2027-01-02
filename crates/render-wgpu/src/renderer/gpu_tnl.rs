@@ -769,6 +769,8 @@ struct GpuDraw {
     dropped: bool,
     /// `count` instances of these kept plants instead of the frame's.
     kept: Option<u64>,
+    /// Every copy is past its march's end ([`march_past`]).
+    past: bool,
 }
 
 impl GpuDraw {
@@ -822,6 +824,9 @@ pub struct GpuBatch {
     pub instances: Range<u32>,
     /// Its instances are these kept plants', not the frame's.
     kept: Option<u64>,
+    /// Every copy is past its march's end: the call takes the pipeline
+    /// without the parallax.
+    past: bool,
 }
 
 /// What a draw needs besides its instance: the mesh, the joints of its pose
@@ -854,6 +859,37 @@ pub struct DrawKey<'a> {
     /// What it says of itself for the frame's debug view; `None` without
     /// one (`debug_view.rs`).
     pub view: Option<ViewNote>,
+    /// Metres from the eye past which a marched surface's march does nothing
+    /// ([`march_past`]); infinite for a draw that marches wherever it is, or
+    /// not at all.
+    pub march_end: f32,
+}
+
+/// Whether nothing of `mesh` placed by `inst` is nearer the eye than `end`,
+/// past which a parallax's fade has taken the whole march (ADR 0122): its
+/// pixels are those of the pipeline without one. A mesh that leaves its
+/// sphere (posed, swelling or swaying) is taken for near.
+fn march_past(ctx: &TnlContext, mesh: &Mesh, inst: &GpuInstance, joints: u32, end: f32) -> bool {
+    let moves = inst.misc[2] & FLAG_SWELL != 0 || inst.misc[3] & SWAY_MASK != 0;
+    if !end.is_finite() || joints != 0 || moves {
+        return false;
+    }
+    let (center, radius) = placed_sphere(mesh, &Mat34 { m: inst.model });
+    let from = center - ctx.camera().eye;
+    // (A margin over what the shader rounds away.)
+    from.dot(from).sqrt() - radius >= end * 1.001 + 0.01
+}
+
+impl GpuBatch {
+    /// The relief of the pipeline the call takes, its surface's being
+    /// `relief`: none past the march's end. (A surface that writes depth
+    /// keeps its own.)
+    fn relief(&self, relief: Relief) -> Relief {
+        match (self.past, relief) {
+            (true, Relief::March) => Relief::Flat,
+            _ => relief,
+        }
+    }
 }
 
 /// The GPU T&L path's pipelines, resident meshes and per-frame streams.
@@ -869,6 +905,8 @@ pub struct GpuTnl {
     meshes: HashMap<u64, GpuMesh>,
     /// The sum of their [`GpuMesh::held`].
     kept_bytes: u64,
+    /// The frame's runs that left their march out ([`march_past`]).
+    pub marches_cut: u32,
     /// See [`GpuTnl::sweeps`].
     sweeps: u64,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
@@ -1143,6 +1181,7 @@ impl GpuTnl {
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
             kept_bytes: 0,
+            marches_cut: 0,
             sweeps: 0,
             bands: true,
             buffers_created: 0,
@@ -1640,6 +1679,7 @@ impl GpuTnl {
         self.joint_last = 0;
         self.instances.clear();
         self.batches.clear();
+        self.marches_cut = 0;
         self.frame += 1;
         let frame = self.frame;
         self.plants.retain(|_, k| frame - k.used <= KEPT_FRAMES);
@@ -1707,12 +1747,15 @@ impl GpuTnl {
             count: 0,
             dropped: false,
             kept: None,
+            past: false,
         };
         // A run of opaque copies wound the same way is one item, so is every
         // copy of a sorted draw. The back faces alone are the front ones of
         // the triangles wound the other way, so they need no pipeline.
         let behind = key.back_faces && !key.params.double_sided;
-        let mut run = draw;
+        // (A run is past its march's end when each of its copies is.)
+        let mut run = GpuDraw { past: true, ..draw };
+        let past = |inst: &GpuInstance| march_past(ctx, key.mesh, inst, joints, key.march_end);
         for inst in instances {
             let mut shape = pose.under(key.mesh, &Mat34 { m: inst.model });
             shape.mirrored = shape.mirrored != behind;
@@ -1729,11 +1772,13 @@ impl GpuTnl {
                         first: at,
                         count: 0,
                         depth: f32::INFINITY,
+                        past: true,
                         ..run
                     };
                 }
                 run.mirrored = shape.mirrored;
                 run.count += 1;
+                run.past = run.past && past(&inst);
                 // The nearest copy's: the call hides what is behind that one.
                 let mv = Mat34 { m: inst.model_view };
                 let depth = trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near());
@@ -1749,6 +1794,7 @@ impl GpuTnl {
                 mirrored: shape.mirrored,
                 first: at,
                 count: 1,
+                past: past(&inst),
                 ..draw
             });
         }
@@ -1937,6 +1983,7 @@ impl GpuTnl {
             count: run.count,
             depth,
             kept: Some(key),
+            past: false,
             ..d
         });
         sent
@@ -2069,6 +2116,9 @@ impl GpuTnl {
                 end += 1;
             }
             let first = self.instances.len() as u32;
+            // One near copy keeps the whole call marched.
+            let past = ids[at..end].iter().all(|&i| self.pending[i as usize].past);
+            self.marches_cut += past as u32;
             for &i in &ids[at..end] {
                 let d = self.pending[i as usize];
                 if d.kept.is_some() {
@@ -2107,6 +2157,7 @@ impl GpuTnl {
                     pass: head.pass,
                     instances: instances.clone(),
                     kept: head.kept,
+                    past,
                 });
             }
             at = end;
@@ -2265,7 +2316,11 @@ impl GpuTnl {
         for b in self.batches(range) {
             if let Some(t) = b.texture.filter(|t| t.has_maps()) {
                 let (fill, relief) = kind(t);
-                needed[fill as usize][b.linear.is_some() as usize][relief as usize] = true;
+                let of = &mut needed[fill as usize][b.linear.is_some() as usize];
+                // (A march is asked for while its surface is still far, so
+                // that coming near it finds the pipeline there.)
+                of[relief as usize] = true;
+                of[b.relief(relief) as usize] = true;
             }
         }
     }
@@ -2345,7 +2400,7 @@ impl GpuTnl {
                 && b.linear.is_none()
             {
                 let (fill, relief) = kind(t);
-                let Some(pipes) = maps[fill as usize][0][relief as usize] else {
+                let Some(pipes) = maps[fill as usize][0][b.relief(relief) as usize] else {
                     continue;
                 };
                 if t.palette != 0 {
@@ -2370,7 +2425,7 @@ impl GpuTnl {
                             pass.set_vertex_buffer(2, surf.slice(..));
                         }
                         let (fill, relief) = kind(t);
-                        match maps[fill as usize][1][relief as usize] {
+                        match maps[fill as usize][1][b.relief(relief) as usize] {
                             Some(p) => &p.mesh,
                             None => continue,
                         }

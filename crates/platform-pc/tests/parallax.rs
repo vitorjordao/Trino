@@ -24,10 +24,10 @@ use trino_core::mip::MipAlpha;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
 use trino_core::{
-    Color, DEFAULT_LIGHT, LayerBlend, LightShadow, LocalLight, Mat34, Material, ModelParams,
-    Parallax, PrecompileMode, PrecompileRequest, QualitySettings, Renderer, ShadowCast,
-    ShadowSettings, SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps, SurfaceSetting,
-    TexFilter, Vec2, Vec3,
+    Color, DEFAULT_LIGHT, Instance, LayerBlend, LightShadow, LocalLight, Mat34, Material,
+    ModelParams, Parallax, PrecompileMode, PrecompileRequest, QualitySettings, Renderer,
+    ShadowCast, ShadowSettings, SpriteId, Surface, SurfaceLayer, SurfaceLayers, SurfaceMaps,
+    SurfaceSetting, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::CompressedFormat;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -1928,4 +1928,104 @@ fn at_low_and_medium_a_share_is_nothing_without_a_march() {
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A run whose every copy is past the fade's end takes the pipeline without
+/// the parallax, and that changes no byte: at every step of a walk from
+/// inside the fade to past it, with the cut and without, at High and Medium,
+/// in the base tier and the linear one, at 1x and 4x MSAA. One near copy
+/// keeps a run marched, and a surface that writes depth keeps its pipeline.
+#[test]
+fn past_the_fade_the_pipeline_without_the_march_draws_the_same() {
+    let _g = gpu();
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    // The march ends 3 m from the eye.
+    let faded = |p: Parallax| Parallax {
+        fade_dm: [20, 30],
+        ..p
+    };
+    let deep = faded(parallax(80, 24));
+    let maps = SurfaceMaps::new(sprite(NORMAL), sprite(ORM)).with_height(sprite(STEPPED), 0);
+    let surfaces = [
+        ("height", with(Surface::of(height_only(SMOOTH)), deep)),
+        ("maps", with(Surface::of(maps), deep)),
+        ("layers", with(layered(), deep)),
+    ];
+    // From the eye to the panel's middle, its sphere 1.4 m around it: the
+    // whole of it passes 3 m at 4.4 m.
+    let walk = [2.6, 3.9, 4.3, 4.5, 4.8, 6.0];
+    let from = |s: &mut RefScene, away: f32| {
+        let toward = Vec3::new(0.55, 0.25, -0.8);
+        let len = toward.dot(toward).sqrt();
+        s.camera.target = Vec3::new(0.0, WIDE * 0.5, 0.0);
+        s.camera.eye = s.camera.target + toward * (away / len);
+    };
+    for preset in [SurfaceSetting::High, SurfaceSetting::Medium] {
+        level(&mut r, preset);
+        for msaa in [false, true] {
+            r.set_msaa(msaa);
+            for linear in [None, Some(linear())] {
+                for (name, surface) in surfaces {
+                    let mut s = wall(surface);
+                    s.linear = linear;
+                    s.upload(&mut r);
+                    let mut cuts = Vec::new();
+                    for away in walk {
+                        from(&mut s, away);
+                        r.set_march_cut(false);
+                        let marched = s.draw(&mut r);
+                        assert_eq!(r.marches_cut(), 0);
+                        r.set_march_cut(true);
+                        let cut = s.draw(&mut r);
+                        cuts.push(r.marches_cut());
+                        let apart = count(&apart(&marched, &cut, 0));
+                        assert_eq!(
+                            apart,
+                            0,
+                            "{name} at {away} m, {preset:?}, msaa {msaa}, linear {}",
+                            linear.is_some()
+                        );
+                    }
+                    assert_eq!(cuts, [0, 0, 0, 1, 1, 1], "{name}");
+                }
+            }
+        }
+    }
+    r.set_msaa(false);
+    level(&mut r, SurfaceSetting::High);
+
+    // Copies of one call: one near keeps them all marched.
+    let mut s = wall(surfaces[0].1);
+    s.upload(&mut r);
+    from(&mut s, 5.0);
+    let away = Vec3::new(-0.55, -0.25, 0.8) * 3.0;
+    let copy = |at: Vec3| {
+        let mut m = Mat34::IDENTITY;
+        (m.m[0][3], m.m[1][3], m.m[2][3]) = (at.x, at.y, at.z);
+        Instance::new(m)
+    };
+    for (copies, cut) in [
+        ([copy(Vec3::ZERO), copy(away * -0.8)], 0),
+        ([copy(Vec3::ZERO), copy(away)], 1),
+    ] {
+        s.draw_by(&mut r, |r| {
+            let p = &s.panels[0];
+            let params = p.params_in(r);
+            r.draw_model_instances(p.model, &copies, &params);
+        });
+        assert_eq!(r.marches_cut(), cut);
+    }
+
+    // A depth of its own is written by the march's pipeline alone.
+    let writes = Parallax {
+        flags: Parallax::SHADOW | Parallax::WRITE_DEPTH,
+        ..deep
+    };
+    let mut s = wall(with(Surface::of(height_only(SMOOTH)), writes));
+    s.upload(&mut r);
+    from(&mut s, 6.0);
+    s.draw(&mut r);
+    assert_eq!(r.marches_cut(), 0);
 }

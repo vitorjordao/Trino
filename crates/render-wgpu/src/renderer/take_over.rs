@@ -83,6 +83,8 @@ impl PcRenderer {
             follow_ups: _,
             blend_drawn,
             linear_drawn,
+            cascades_asked,
+            cascades_lit,
             shadow_pipes: _,
             shadow_pipes_ms: _,
             blob_softness: _,
@@ -179,6 +181,8 @@ impl PcRenderer {
             joint_poses: _,
             map_own: _,
             sun_casters: _,
+            cascade_atlas: _,
+            cascade_maps: _,
             map_cuts: _,
             cast_surfaces: _,
             lamp_marks: _,
@@ -383,6 +387,8 @@ impl PcRenderer {
         self.paced = *paced;
         self.blend_drawn = *blend_drawn;
         self.linear_drawn = *linear_drawn;
+        self.cascades_asked = *cascades_asked;
+        self.cascades_lit = *cascades_lit;
         for mut request in take(asked) {
             request.mode = PrecompileMode::Background;
             self.precompile(&request);

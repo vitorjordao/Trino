@@ -416,7 +416,8 @@ fn a_baked_scene_keeps_the_order_of_its_decals() {
 }
 
 /// A projector leaves the scene, so every item after it moves down: a door
-/// still names its portal.
+/// still names its portal, and a painted mask its node, with a part the
+/// platform leaves out between them.
 #[test]
 fn a_door_after_a_decal_is_still_its_portal() {
     let dir = project();
@@ -426,13 +427,17 @@ fn a_door_after_a_decal_is_still_its_portal() {
              scale: (1.0, 1.0, 1.0))"
         )
     };
+    let (room, _) = painted_room(dir.path());
     let entities = format!(
         "(name: \"street\", {}, vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
-         {}{ROOM}
+         (name: \"ghost\", {}, model: Some((path: \"models/post\")),
+             platforms: (pc: Some((disabled: true)))),
+         {}{room}
          (name: \"hall\", {}, vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
          (name: \"front\", {}, vis: Some(Portal(size: (1.2, 2.0, 0.2), a: \"hall\",
              b: \"street\", open: false))),",
         at(0.0, 40.0, 0.0),
+        at(5.0, 0.0, 5.0),
         corner(),
         at(20.0, 1.5, 0.0),
         at(20.0, 1.0, 2.0),
@@ -440,7 +445,8 @@ fn a_door_after_a_decal_is_still_its_portal() {
     let mut m = made(dir.path(), &entities);
     assert_eq!(said(&m), [""; 0]);
     assert_eq!(decals(&m.out).len(), 1);
-    products::apply(&mut m.resolved, &m.out);
+    let chunks = products::apply_chunked(&mut m.resolved, &m.out);
+    assert!(m.resolved.items.iter().all(|i| i.name != "ghost"));
     let [door] = m.resolved.doors[..] else {
         panic!("one door: {:?}", m.resolved.doors);
     };
@@ -448,13 +454,15 @@ fn a_door_after_a_decal_is_still_its_portal() {
 
     let scene = format!("(version: 18, name: \"s\", entities: [{entities}])");
     let scene = Scene::from_ron(&scene).unwrap();
-    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &m.out.chunks);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &chunks);
     assert_eq!(warnings, [""; 0]);
     let baked = trino_core::scene::BakedScene::parse(blob.leak()).unwrap();
     let [door] = baked.doors().collect::<Vec<_>>()[..] else {
         panic!("one baked door");
     };
     assert_eq!(baked.node(door.item as usize).name, "front");
+    let painted = baked.nodes().filter(|n| n.mask.is_some());
+    assert_eq!(painted.map(|n| n.name).collect::<Vec<_>>(), ["side"]);
 }
 
 #[test]
@@ -964,6 +972,8 @@ fn a_burn_leaves_layer_weights_alone() {
     );
     assert_ne!(room, ROOM);
     let m = made_for(dir.path(), &format!("{room}{mark}"), Target::Web);
+    // (A warning, not a problem: the scene bakes.)
+    assert_eq!(said(&m), [""; 0]);
     // (The one edit drops the projector.)
     let colored = |(_, e): &(u32, Edit)| matches!(e, Edit::Model { .. });
     assert!(!m.out.edits.iter().any(colored), "the side's colors stay");

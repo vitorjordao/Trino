@@ -678,7 +678,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 tint,
                 &mut burns,
             );
-            if changed == 0 {
+            if changed == 0 && weighed.is_none() {
                 say(
                     "`Burn` colors no vertex: the static surfaces have none in the box \
                      (subdivide them, or say `Cut`)"

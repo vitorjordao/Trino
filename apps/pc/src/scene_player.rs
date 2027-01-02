@@ -416,10 +416,22 @@ impl ScenePlayer {
         if let Some(blend) = env.core_linear_blend() {
             request = request.with_linear_blend(blend);
         }
+        // (One map, or a scene without shadows, draws no cascades' passes.)
+        if env.shadows.as_ref().is_some_and(|s| s.cascades != 1) {
+            request = request.with_cascades();
+        }
         if let Some(post) = env.core_post() {
             request = request.with_precision(post.precision);
         }
         request
+    }
+
+    /// Ask `r` to build what this level draws with, as its load starts. Its
+    /// surfaces are shown first: a renderer builds the parallax march for a
+    /// level that has one, and would learn it in the first frame that draws it.
+    pub fn warm_up(&self, r: &mut dyn Renderer) -> trino_core::PrecompileStatus {
+        resolve_for(&self.scene, &self.lib, 0.0, self.platform).name_surfaces(r);
+        r.precompile(&self.precompile_request())
     }
 
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
@@ -1679,8 +1691,15 @@ mod tests {
         let mut audio = PcAudio::new_offline(48_000);
         let mut platform = PcPlatform::new(&Caps::PC);
         trino_runner_pc::upload_assets(baked, &mut r, &mut audio, &mut platform, None).unwrap();
-        // The boot's warm-up, as a host asks it, over before the level is.
-        r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+        // The boot's warm-up, as a host asks it (in the background: a blocking
+        // one holds the frame a level's first maps arrive in), over before the
+        // level is.
+        r.precompile(&PrecompileRequest::EVERYTHING);
+        while !r.precompile_status().is_done() {
+            r.begin_frame(Color::BLACK);
+            r.end_frame();
+            r.wait_gpu();
+        }
         let mut groups = trino_runner_pc::GroupLoader::new(baked, &r, &mut platform);
         let mut p =
             ScenePlayer::load_in(&repo(), repo().join("scenes/old-street.scene.ron")).unwrap();
@@ -1699,7 +1718,7 @@ mod tests {
         }
         if recap {
             player.start(Some(street));
-            r.precompile(&p.precompile_request());
+            p.warm_up(&mut r);
         }
         let mut out = Street {
             frames: Vec::new(),

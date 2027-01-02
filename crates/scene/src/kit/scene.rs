@@ -109,27 +109,53 @@ pub fn loosen_cut(lib: &Library, entity: &Entity) -> Option<Limits> {
     (cut != asked(def)).then_some(cut)
 }
 
-/// The top of the ground under `p`, if any is there.
-pub fn height(ground: &Ground, p: Vec3) -> Option<f32> {
-    let meshes: Vec<MeshInstance> = ground
-        .meshes
-        .iter()
-        .filter_map(|(at, tcol)| Some(MeshInstance::new(MeshCollider::parse(tcol).ok()?, *at)))
-        .collect();
-    let tops = ground.solids.iter().map(|s| s.aabb.max.y);
-    let top = tops
-        .chain(meshes.iter().map(|m| m.bounds().max.y))
-        .reduce(f32::max)?
-        + 1.0;
-    let from = Vec3::new(p.x, top, p.z);
-    let down = Vec3::new(0.0, -1.0, 0.0);
-    let solid = raycast_solids(from, down, 1.0e5, u16::MAX, &ground.solids).map(|h| h.t);
-    let mesh = meshes.iter().filter_map(|m| m.raycast(from, down, 1.0e5));
-    solid
-        .into_iter()
-        .chain(mesh.map(|h| h.t))
-        .reduce(f32::min)
-        .map(|t| top - t)
+/// A [`Ground`] with its meshes read, to be asked many points: a run asks
+/// one for each of its pieces' corners.
+pub struct Standing<'a> {
+    solids: &'a [Solid],
+    meshes: Vec<MeshInstance<'a>>,
+    /// Above everything of it, `None` when it is empty.
+    top: Option<f32>,
+}
+
+impl Ground {
+    /// Read the meshes (a damaged one is no ground: its bake says why).
+    pub fn standing(&self) -> Standing<'_> {
+        let meshes: Vec<MeshInstance> = self
+            .meshes
+            .iter()
+            .filter_map(|(at, tcol)| Some(MeshInstance::new(MeshCollider::parse(tcol).ok()?, *at)))
+            .collect();
+        let tops = self.solids.iter().map(|s| s.aabb.max.y);
+        let top = tops
+            .chain(meshes.iter().map(|m| m.bounds().max.y))
+            .reduce(f32::max)
+            .map(|y| y + 1.0);
+        Standing {
+            solids: &self.solids,
+            meshes,
+            top,
+        }
+    }
+}
+
+impl Standing<'_> {
+    /// The top of the ground under `p`, if any is there.
+    pub fn height(&self, p: Vec3) -> Option<f32> {
+        let top = self.top?;
+        let from = Vec3::new(p.x, top, p.z);
+        let down = Vec3::new(0.0, -1.0, 0.0);
+        let solid = raycast_solids(from, down, 1.0e5, u16::MAX, self.solids).map(|h| h.t);
+        let mesh = self
+            .meshes
+            .iter()
+            .filter_map(|m| m.raycast(from, down, 1.0e5));
+        solid
+            .into_iter()
+            .chain(mesh.map(|h| h.t))
+            .reduce(f32::min)
+            .map(|t| top - t)
+    }
 }
 
 /// The box of the models `entity` draws, in the space `parent` takes it to.
@@ -381,8 +407,9 @@ pub fn run_pieces(
     let cap_depth = def.cap.as_ref().and_then(thickness).unwrap_or(0.0);
     // The first point of the path with no ground under it.
     let missed = std::cell::Cell::new(None);
+    let standing = ground.standing();
     let under = |p: Vec3| {
-        let found = height(ground, p);
+        let found = standing.height(p);
         if found.is_none() && missed.get().is_none() {
             missed.set(Some(p));
         }

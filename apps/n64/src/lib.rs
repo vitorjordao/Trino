@@ -12,6 +12,9 @@
 //! rendering forever (the harness kills the emulator on match or timeout).
 
 #![cfg_attr(target_os = "none", no_std)]
+// `--features old-street` boots the walk instead: castle64's self-test is not
+// in that ROM.
+#![cfg_attr(feature = "old-street", allow(dead_code, unreachable_code, unused))]
 
 #[cfg(target_os = "none")]
 mod n64 {
@@ -54,6 +57,23 @@ mod n64 {
         let input = N64Input::new();
         let mut platform = N64Platform::new();
         N64Assets::load_all(&mut renderer, &mut audio, &mut platform);
+
+        // `TRINO_N64_GAME=old-street`: the walk into house A
+        // (`examples/old-street`, issue #361), replaying `/replay.trec` when
+        // the ROM has one. It never returns, so castle64 is not in that ROM.
+        // (Not a function of its own for castle64: moving the renderer and
+        // the platform into one cost 9 KB of the 64 KB stack.)
+        #[cfg(feature = "old-street")]
+        {
+            let mut walk = old_street::OldStreetGame::new(Vec2::new(320.0, 240.0));
+            let mut host = trino_platform_n64::N64Host {
+                renderer,
+                audio,
+                input,
+                platform,
+            };
+            host.run_named(&mut walk, "n64-old-street")
+        }
 
         let mut game = castle64::Castle64Game::new(Vec2::new(320.0, 240.0));
 

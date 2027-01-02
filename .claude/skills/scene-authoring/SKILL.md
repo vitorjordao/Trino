@@ -144,6 +144,12 @@ Assembling as text:
   Its boxes are turned about Y, exact for casts and overlaps. The `CharacterController` meets
   their world bounds, so a diagonal segment is cut into short boxes (up to 6 for 3 m at 45
   degrees, 0.25 m of excess); each is a node and a solid, so a run along an axis costs least.
+- A run's `ground` takes boxes, ramps and `collider: Mesh` entities (the model needs its
+  `collision` key in the manifest), so the ground can be the drawn one.
+- A game crate that walks a scene compiles it in: `cargo xtask scene export <scene.ron>
+  <crate>/src/x_gen.rs`, with a test that the committed file is the export
+  (`examples/old-street/tests/codegen.rs`). A baked scene must be `'static`, so it can't sit in
+  an asset group.
 - `loosen: Some((seed: 1, turn: 2.0, offset: 0.03, scale: 0.02))` crooks an instance (or a run's
   pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
   hides are cut with a warning. In the editor: Arrange > Loosen.

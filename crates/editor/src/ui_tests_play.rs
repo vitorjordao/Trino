@@ -899,11 +899,14 @@ fn a_running_command_keeps_the_frames_coming() {
     // (The scene's animations draw every frame, and so do the thumbnails
     // until they are made.)
     h.state_mut().animate = false;
-    let t = Instant::now();
-    while sleeps(&mut h) <= soon {
-        let why = h.ctx.repaint_causes();
-        assert!(t.elapsed().as_secs() < 60, "it draws all the time: {why:?}");
-    }
+    let settles = |h: &mut Ui| {
+        let t = Instant::now();
+        while sleeps(h) <= soon {
+            let why = h.ctx.repaint_causes();
+            assert!(t.elapsed().as_secs() < 60, "it draws all the time: {why:?}");
+        }
+    };
+    settles(&mut h);
     write(project, "wait", "");
     nudge(&mut h);
     run(&mut h, Cmd::Save);
@@ -912,8 +915,8 @@ fn a_running_command_keeps_the_frames_coming() {
     assert!(busy <= soon, "{busy:?}");
     std::fs::remove_file(project.join("wait")).unwrap();
     told(&mut h, project);
-    let still = sleeps(&mut h);
-    assert!(still > soon, "{still:?}");
+    // (What the save changed on the disk may still be read and drawn.)
+    settles(&mut h);
     leave_temp_project(&repo);
 }
 

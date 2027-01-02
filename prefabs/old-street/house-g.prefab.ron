@@ -2,6 +2,6 @@
 (
     version: 2,
     root: (name: "house-g", children: [
-        (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_house_g_low"))),
+        (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_house_g_low")), static: true),
     ]),
 )

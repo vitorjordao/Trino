@@ -394,6 +394,7 @@ pub struct MeshLayout {
     surf: Option<Span>,
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     surf_palette: u32,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     march: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
@@ -446,6 +447,7 @@ impl MeshLayout {
             surf: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
             slots: None,
             submeshes: none,
@@ -741,6 +743,7 @@ impl<'a> Mesh<'a> {
             surf: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf_palette: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: None,
             #[cfg(not(target_os = "none"))]
             springs: &[],
@@ -1051,6 +1054,7 @@ impl<'a> Mesh<'a> {
             surf: self.surf.map(|s| span(s.as_flattened())),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf_palette: self.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
@@ -1112,6 +1116,7 @@ impl<'a> Mesh<'a> {
             surf: l.surf.map(|s| s.get(blob).as_chunks().0),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             surf_palette: l.surf_palette,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: l.march.map(|m| m.get(blob)),
             #[cfg(not(target_os = "none"))]
             springs: &[],
@@ -1178,6 +1183,7 @@ impl<'a> Mesh<'a> {
             toon_attrs: self.toon_attrs.map(|_| none),
             toon_normals: self.toon_normals.map(|_| none),
             surf: self.surf.map(|_| none),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             march: self.march.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,

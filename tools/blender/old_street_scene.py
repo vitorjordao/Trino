@@ -82,13 +82,16 @@ def part(name, kind, x, y, z, deg=0.0, size=1.0, swap={}, extra="", material="",
     material = material or (LEAF if kind in LEAVES else "")
     own = f', material: Some("{material}")' if material else ""
     own += ", lod: Auto" if kind in LEVELS else ""
-    model = f'model: Some((path: "models/street_{kind}"{own}{materials(kind, swap)}))'
+    base = WORN.get(kind, kind)   # the part a worn model stands for
+    model = f'model: Some((path: "models/street_{kind}"{own}{materials(base, swap)}))'
     where = pose(x, y, z, deg, pitch, size) if on_slope is None else pose_on_slope(x, y, z, deg, on_slope, size)
-    of = f'kit: Some((kit: "{KIT}", part: "{KIT_PARTS[kind]}"))' if kind in KIT_PARTS else ""
+    of = f'kit: Some((kit: "{KIT}", part: "{KIT_PARTS[base]}"))' if base in KIT_PARTS else ""
     return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra, of)
 
 
 KIT = "kits/old_street"
+# The same part with its edges broken by the bake (`relief_edges`), and its part's kind.
+WORN = {"corner_stone_worn": "corner_stone"}
 # The parts of `kits/old_street.kit.ron`: a model's kind to its part's name there.
 KIT_PARTS = {kind: name for name, kinds in {
     "wall": ("wall_a", "wall_b", "wall_c"), "wall_window": ("wall_window",),
@@ -106,7 +109,7 @@ RUN_PIECES = {"retaining_a": 0.0, "retaining_b": 0.0, "retaining_cap": HOLD, "ga
 
 def kit_prefabs():
     """One prefab a piece of the kit, which the kit names."""
-    return {f"prefabs/old-street/parts/{kind}.prefab.ron": prefab(kind, [part("piece", kind, 0, 0, RUN_PIECES.get(kind, 0.0), extra="" if kind in RUN_PIECES else NO_CONSOLE)],
+    return {f"prefabs/old-street/parts/{kind}.prefab.ron": prefab(kind, [part("piece", kind, 0, 0, RUN_PIECES.get(kind, 0.0), extra=f"{STILL}, {NO_CONSOLE}" if kind in RUN_PIECES else NO_CONSOLE)],
                                                                   "A piece of `kits/old_street.kit.ron`.")
             for kind in sorted([*KIT_PARTS, *RUN_PIECES])}
 
@@ -166,22 +169,26 @@ def house(h):
         swap["stone"] = "materials/old-street/stone-deep"
     name, kit = numbered(), []
     for kind, x, y, z, deg in plan.parts_of(h):
-        kit.append(part(name(kind), kind, x, y, z, deg, swap=swap))
+        # House A's front corners are what a walker passes closest.
+        if h["name"] == "house-a" and kind == "corner_stone" and y < 0:
+            kind = "corner_stone_worn"
+        kit.append(part(name(kind), kind, x, y, z, deg, swap=swap, extra=STILL))
     w, d = h["w"], h["d"]
     door = h["ground"]["front"].index("wall_door")
     dx = -w * HALF + HALF + CELL * door
     front = -d * HALF
     tag = f'tags: ["leaf:{DOORWAY}"]' if h.get("open") else ""
     leaf = part("door", "door_leaf", dx - HINGE, front + 0.17, 0.05, extra=tag)
-    low = ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', ONLY_CONSOLE)
-    # (`static` may not be said of what a console leaves out, only of what is under it.)
-    out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=[ent("still", pose(0, 0, 0), STILL, children=kit), leaf]), low]
+    low = ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', ONLY_CONSOLE, MERGED)
+    out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=[*kit, leaf]), low]
     if h.get("open"):
         out += room(h, dx, front, name)
     return out
 
 
-STILL = "static: true, merge: Never"   # what a mark may lie on; joining its draws is a step of its own
+# What a mark may lie on; the PC and the Web draw it instanced, so joining its draws there earns none.
+STILL = "static: true, merge: Never"
+MERGED = "static: true"   # a console's light copy: the bake joins its draws (issue #378)
 
 
 # House A's doorway (issue #377): the portal's name, and half its shut leaf's width.
@@ -459,7 +466,6 @@ def marks():
     # The front's foot, both sides of the door.
     out.append(on_wall("damp-a1", "damp", *local(0.45, front), ahead, 1.9, 0.72))
     out.append(on_wall("damp-a2", "damp", *local(2.35, front), ahead, 1.3, 0.62, u=(0.35, 1.0)))
-    out.append(on_wall("damp-a3", "damp", *local(-2.72, front), ahead, 0.7, 0.55, u=(0.55, 0.9)))
     # The side wall the walker comes up to.
     out.append(on_wall("damp-a4", "damp", *local(hw, front + 1.0), side, 1.9, 0.75))
     out.append(on_wall("damp-a5", "damp", *local(hw, front + 2.7), side, 1.4, 0.6, u=(0.0, 0.7)))
@@ -471,6 +477,11 @@ def marks():
     # The side wall stands over the low garden wall: it is what the street camera sees of the house.
     out.append(on_wall("leak-side", "leak", *local(hw, 0.0), side, 0.95, 0.85, up=floor + 0.65, u=(0.2, 0.75)))
     out.append(on_wall("leak-side-up", "leak", *local(hw, front - a["jetty"] + 1.5), side, 1.2, 0.9, up=floor + 3.95, u=(0.35, 0.95)))
+    # Two long leaks from the side wall's eaves, over the plaster: the marks the street camera
+    # reads. Both on the plain wall behind the middle one, whose timbers would cut each into
+    # more than a decal's 256 triangles.
+    for i, (y, w, h, u) in enumerate(((3.75, 0.85, 1.5, (0.15, 0.7)), (2.35, 0.9, 1.35, (0.45, 0.9)))):
+        out.append(on_wall(f"leak-eave-{i + 1}", "leak", *local(hw, y), side, w, h, up=floor + 6.05 - h / 2, u=u))
     out.append(on_wall("crack-side", "crack", *local(hw, 0.9), side, 1.1, 0.28, up=floor + 4.9))
     out.append(on_wall("wear-side", "wear", *local(hw, front + 0.6), side, 1.4, 0.4, up=floor + 3.6))
     # Moss at the foot of the retaining wall and of the garden's.
@@ -495,20 +506,19 @@ def scene():
     az, el = (math.radians(v) for v in plan.SUN)
     ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
     worlds = []
-    worlds.append(ent("drawn", pose(0, 0, 0), NO_CONSOLE, children=[
-        ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"))', "" if m == "far" else STILL) for m in ("ground", "cobbles", "far")]))
+    for m in ("ground", "cobbles", "far"):
+        worlds.append(ent(m, pose(0, 0, 0), f'model: Some((path: "models/street_{m}"))', "" if m == "far" else STILL, NO_CONSOLE))
     # What a walker stands on, on every platform: a light mesh of its own, drawn nowhere.
     worlds.append(ent("walk-ground", pose(0, 0, 0), 'tags: ["ground"]', 'collider: Some((shape: Mesh("models/street_walk")))'))
     worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
     for i in range(len(plan.STRETCHES)):
-        worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE))
-    worlds.append(ent("far-light", pose(0, 0, 0), 'model: Some((path: "models/street_far_low"))', ONLY_CONSOLE))
+        worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE, MERGED))
+    worlds.append(ent("far-light", pose(0, 0, 0), 'model: Some((path: "models/street_far_low"))', ONLY_CONSOLE, MERGED))
     homes = []
     for h in HOUSES:
         x, y, z, deg = PLACED[h["name"]]
         homes.append(ent(h["name"], pose(x, y, z, deg), f'prefab: Some((path: "prefabs/old-street/{h["name"]}"))'))
-    sets = [ent(name, pose(0, 0, 0), NO_CONSOLE, children=[ent("still", pose(0, 0, 0), STILL, f'prefab: Some((path: "prefabs/old-street/{name}"))')])
-            if name in ("retaining", "garden") else ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
+    sets = [ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
             for name in ("edges", "retaining", "garden", "planting", "yard")]
     stands = [house_ground(h) for h in HOUSES if not h.get("far")]
     # The street, the cell of all that stands in no room: seen from indoors only through a door.
@@ -529,9 +539,9 @@ def scene():
         camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),
         light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 232, 196), ambient: 0.86, ambient_color: (222, 226, 236)),
         fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
-        ao: Some((radius: 0.55, intensity: 1.0)),
+        ao: Some((radius: 0.55, intensity: 1.0, quality: Low)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),
-        shadows: Some((distance: 60.0, map_size: 2048)),
+        shadows: Some((distance: 60.0, map_size: 1024, cascades: 3)),
         post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)), precision: Bits32, grain: 0.1)),
     ),
     entities: [
@@ -554,7 +564,7 @@ def files():
     for h in HOUSES:
         if h.get("far"):
             out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], [
-                ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))')], "The house on the hill: always its light copy.")
+                ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', MERGED)], "The house on the hill: always its light copy.")
             continue
         out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], house(h), f"{h['w']} x {h['d']} cells, {len(h['upper']) + 1} storeys: the kit's parts, and a light copy for the consoles.")
     out.update(kit_prefabs())

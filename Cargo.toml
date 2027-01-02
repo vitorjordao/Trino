@@ -33,6 +33,7 @@ trino-net = { path = "crates/net" }
 hello-sprite = { path = "examples/hello-sprite" }
 platformer = { path = "examples/platformer" }
 castle64 = { path = "examples/castle64" }
+old-street = { path = "examples/old-street" }
 showcase = { path = "examples/showcase" }
 solid-eleven = { path = "examples/solid-eleven" }
 winit = "0.30"

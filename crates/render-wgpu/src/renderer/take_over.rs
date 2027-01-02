@@ -97,6 +97,7 @@ impl PcRenderer {
             post_targets: _,
             hdr_sets: _,
             post_pass: _,
+            post_scaled: _,
             hdr_ok: _,
             packed_ok: _,
             float: _,

@@ -213,6 +213,64 @@ pub struct Environment {
     /// bloom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<PostDef>,
+    /// The wind (`trino_core::wind`, issue #374): what plants and flags
+    /// move in on the PC and the Web. The consoles draw them still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wind: Option<WindDef>,
+}
+
+/// A scene's wind: `wind: Some(())` is a light breeze along +X.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct WindDef {
+    /// Where it blows, on the XZ plane `(x, z)`; any length above 0.
+    pub direction: (f32, f32),
+    /// How far a plant leans: about `strength * 2 / 3` metres at 1 m above
+    /// its root; 0 to 4.
+    pub strength: f32,
+    /// 0 (steady) to 1 (from calm to twice as strong).
+    pub gust: f32,
+}
+
+impl Default for WindDef {
+    fn default() -> Self {
+        let breeze = trino_core::wind::Wind::BREEZE;
+        WindDef {
+            direction: (breeze.direction.x, breeze.direction.y),
+            strength: breeze.strength,
+            gust: breeze.gust,
+        }
+    }
+}
+
+impl WindDef {
+    pub fn core(&self) -> trino_core::wind::Wind {
+        let direction = [self.direction.0, self.direction.1];
+        trino_core::wind::Wind::of_scene(direction, self.strength, self.gust)
+    }
+
+    /// What is wrong with it, naming the field.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let (x, z) = self.direction;
+        if !(x.is_finite() && z.is_finite() && (x != 0.0 || z != 0.0)) {
+            out.push(format!(
+                "`environment.wind` direction ({x}, {z}) points nowhere"
+            ));
+        }
+        let most = trino_core::wind::Wind::MAX_STRENGTH;
+        if !(0.0..=most).contains(&self.strength) {
+            let s = self.strength;
+            out.push(format!(
+                "`environment.wind` strength {s} is outside 0..={most}"
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.gust) {
+            let g = self.gust;
+            out.push(format!("`environment.wind` gust {g} is outside 0..=1"));
+        }
+        out
+    }
 }
 
 fn default_clear() -> [u8; 3] {
@@ -232,6 +290,7 @@ impl Default for Environment {
             shadows: None,
             stereo: None,
             post: None,
+            wind: None,
         }
     }
 }
@@ -1215,6 +1274,11 @@ impl Environment {
         self.shadows.filter(|s| s.enabled).map(|s| s.core())
     }
 
+    /// What `Renderer::set_wind` takes: `None` without a `wind` block.
+    pub fn core_wind(&self) -> Option<trino_core::wind::Wind> {
+        self.wind.map(|w| w.core())
+    }
+
     /// What `Renderer::set_stereo` takes: `None` without a `stereo` block
     /// or with `enabled: false`.
     pub fn core_stereo(&self) -> Option<trino_core::StereoSettings> {
@@ -1389,7 +1453,11 @@ pub struct Entity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decal: Option<art::DecalDef>,
     /// The paint over its model, a `.tpnt` file without the extension (v18).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::art::paint_path"
+    )]
     pub paint: Option<String>,
     /// Masks computed at the bake, under the paint (v18).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -70,7 +70,7 @@ code translates, and how far the result is from the original.
 | Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
-| Terrain details (grass, ferns) and a `WindZone` | `foliage:` rules scattered over an area, `Renderer::set_wind` and `set_sway` ([ADR 0130](../adr/0130-foliage.md)); the consoles draw merged patches | **Today** on the PC and the Web in scenes, without a paint brush |
+| Terrain details (grass, ferns) and a `WindZone` | `foliage:` rules scattered over an area, painted with the Scene view's brush (B), `environment.wind` for the scene ([ADR 0130](../adr/0130-foliage.md)); the consoles draw merged patches, still | **Today** on the PC and the Web |
 | Timeline for a painted cutscene (images, camera moves, subtitles, voice) | `stories/*.story.ron` ([ADR 0136](../adr/0136-story-scenes.md)) | **By hand** |
 | Timeline for a 3D cutscene, NavMesh, Terrain | None | Not planned |
 | Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |

@@ -1456,6 +1456,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         area: trino_scene::art::FoliageArea::Box(crate::multi::FOLIAGE_BOX),
                         density: 1.0,
                         seed: None,
+                        paint: None,
                     });
                 }
                 if e.light.is_none()
@@ -3634,6 +3635,9 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
             Some(egui::Align::TOP),
         );
     }
+    theme::component(ui, "env-wind", icon::WIND, c::TEXT_WEAK, "Wind", |ui| {
+        scene_wind(ui, &mut env.wind)
+    });
     let post_top = ui.cursor().min;
     let luts: Vec<String> = app.project.luts.keys().cloned().collect();
     theme::component(
@@ -4785,6 +4789,50 @@ pub(crate) fn scene_stereo(
             .wrap(),
         );
     }
+}
+
+/// Scene settings › Wind (issue #374): what the plants move in
+/// (`environment.wind`), on the PC and the Web. The consoles draw them still.
+pub(crate) fn scene_wind(ui: &mut egui::Ui, wind: &mut Option<trino_scene::WindDef>) {
+    let mut on = wind.is_some();
+    if ui
+        .checkbox(&mut on, "Wind (PC and Web)")
+        .on_hover_text("What the plants move in; the consoles draw them still")
+        .changed()
+    {
+        *wind = on.then(trino_scene::WindDef::default);
+    }
+    let Some(w) = wind.as_mut() else {
+        return;
+    };
+    theme::prop(ui, "Direction", |ui| {
+        for (axis, v) in [("x ", &mut w.direction.0), ("z ", &mut w.direction.1)] {
+            let drag = theme::drag(v).speed(0.02).range(-100.0..=100.0);
+            ui.add(drag.prefix(axis))
+                .on_hover_text("Where it blows on the ground; its length does not matter");
+        }
+    });
+    let mut number = |label: &str, name: &str, v: &mut f32, most: f32, tip: &str| {
+        theme::prop(ui, label, |ui| {
+            let r = ui.add(theme::drag(v).speed(0.01).range(0.0..=most));
+            crate::panels::audio::name_slider(&r, name);
+            r.on_hover_text(tip);
+        });
+    };
+    number(
+        "Strength",
+        "Wind strength",
+        &mut w.strength,
+        trino_core::wind::Wind::MAX_STRENGTH,
+        "How far a plant leans",
+    );
+    number(
+        "Gust",
+        "Wind gust",
+        &mut w.gust,
+        1.0,
+        "0 steady, 1 from calm to twice as strong",
+    );
 }
 
 /// Scene settings › Post-processing (issue #64): exposure, the tonemap,

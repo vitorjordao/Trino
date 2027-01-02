@@ -252,6 +252,31 @@ pub struct FoliageDef {
     pub density: f32,
     #[serde(default)]
     pub seed: Option<u32>,
+    /// `paint/<scene>/<entity>`: the density painted over the area and the
+    /// plants taken out by hand, `<this>.plants.ron`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "paint_path"
+    )]
+    pub paint: Option<String>,
+}
+
+/// A `paint:` line as it is read, a lawn's, a mask's and an instance's
+/// alike. The brush and `xtask` write where it says, so one that leaves the
+/// project is refused before anything sees it.
+pub(crate) fn paint_path<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    let path = Option::<String>::deserialize(d)?;
+    match &path {
+        Some(p) if p.contains('\\') || p.split('/').any(|part| part == "..") => {
+            Err(serde::de::Error::custom(format!(
+                "`paint` may not leave the project: no `..` and no `\\` in `{p}`"
+            )))
+        }
+        _ => Ok(path),
+    }
 }
 
 /// Levels made by the engine.
@@ -734,6 +759,20 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         };
         if !size.iter().all(|v| positive(*v)) {
             say(format!("`foliage` area {size:?} has a side not above 0"));
+        }
+        if let Some(path) = &f.paint {
+            if path.is_empty() {
+                say("`foliage` `paint` names no file".into());
+            } else if path.ends_with(".ron") {
+                say(format!(
+                    "`foliage` `paint` is written without `.plants.ron`: `{path}`"
+                ));
+            } else if !["paint/", "assets/"].iter().any(|d| path.starts_with(d)) {
+                say(format!(
+                    "`foliage` `paint` is not under `paint/` or `assets/`, which the bake \
+                     watches: `{path}`"
+                ));
+            }
         }
     }
     if e.ground.as_ref().is_some_and(String::is_empty) {

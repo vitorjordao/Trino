@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use trino_core::math3d::Quat;
+use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
@@ -183,6 +184,7 @@ struct Shot {
     /// Maps of the sun.
     cascades: u8,
     cast: ShadowCast,
+    blade: ModelId,
 }
 
 const STILL: Shot = Shot {
@@ -193,6 +195,7 @@ const STILL: Shot = Shot {
     shadows: false,
     cascades: 1,
     cast: ShadowCast::None,
+    blade: BLADE,
 };
 
 const BLOWN: Shot = Shot {
@@ -237,10 +240,10 @@ fn draw(r: &mut PcRenderer, shot: Shot) -> Vec<u8> {
     };
     if shot.instanced {
         let copies: Vec<Instance> = places().iter().map(|m| Instance::new(*m)).collect();
-        r.draw_model_instances(BLADE, &copies, &params);
+        r.draw_model_instances(shot.blade, &copies, &params);
     } else {
         for m in places() {
-            r.draw_model_matrix(BLADE, &m, Material::VertexLit, &params);
+            r.draw_model_matrix(shot.blade, &m, Material::VertexLit, &params);
         }
     }
     r.end_frame();
@@ -411,6 +414,84 @@ fn the_gpu_sways_as_the_cpu_reference_does() {
     }
 }
 
+/// The blade with a flutter mask (`FLUT`): `leaf` of each vertex, 0..=254.
+fn masked(leaf: impl Fn(usize) -> u8) -> Vec<u8> {
+    let mut b = blade();
+    per_vertex(&mut b, b"FLUT", leaf);
+    b
+}
+
+fn per_vertex(blob: &mut Vec<u8>, tag: &[u8; 4], value: impl Fn(usize) -> u8) {
+    let n = Mesh::from_tmdl(blob).unwrap().vertex_count;
+    blob.extend_from_slice(tag);
+    blob.extend_from_slice(&(n as u32).to_le_bytes());
+    blob.extend((0..n).map(value));
+}
+
+/// The flutter mask (issue #374): the GPU shakes what the model says as the
+/// CPU reference does, a mask of zero holds still but for the lean, and it
+/// is not the height's rule.
+#[test]
+fn a_flutter_mask_says_what_shakes_on_both_paths() {
+    let _g = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    const STIFF: ModelId = ModelId(77);
+    const LOOSE: ModelId = ModelId(78);
+    r.upload_mesh(STIFF, masked(|_| 0));
+    // Every other segment, and half as much near the root.
+    let loose = |i: usize| {
+        if i < 6 {
+            127
+        } else {
+            254 * ((i / 2) % 2) as u8
+        }
+    };
+    r.upload_mesh(LOOSE, masked(loose));
+    assert_eq!(Mesh::from_tmdl(&masked(|_| 9)).unwrap().flutter(3), Some(9));
+    assert_eq!(Mesh::from_tmdl(&blade()).unwrap().flutter(3), None);
+    // (A gale of shake, so that the mask shows in the picture.)
+    let wind = Wind {
+        flutter: 0.15,
+        ..WIND
+    };
+    let mut frames = Vec::new();
+    for (name, model) in [("stiff", STIFF), ("loose", LOOSE), ("plain", BLADE)] {
+        let shot = Shot {
+            wind: Some(wind),
+            blade: model,
+            ..BLOWN
+        };
+        let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+        assert!(diff.gpu_draws > 40, "{name}: {}", diff.gpu_draws);
+        let (dw, dh, side) = diff.side_by_side();
+        save(&format!("flutter_{name}_gpu_cpu.png"), dw, dh, &side);
+        diff.assert_within(name);
+        frames.push(diff.gpu);
+    }
+    for (a, b, what) in [(0, 2, "stiff"), (1, 2, "loose"), (0, 1, "the two masks")] {
+        let share = changed(&frames[a], &frames[b]);
+        assert!(share > 0.005, "{what}: only {share} differs");
+    }
+    // A march's shares (`RLFW`, issue #368) ride beside the mask in the
+    // vertex: neither is read as the other.
+    for (name, mut mesh, same) in [
+        ("loose", masked(loose), &frames[1]),
+        ("plain", blade(), &frames[2]),
+    ] {
+        per_vertex(&mut mesh, b"RLFW", |i| (i * 37 % 256) as u8);
+        r.upload_mesh(ModelId(79), mesh);
+        let shot = Shot {
+            wind: Some(wind),
+            blade: ModelId(79),
+            ..BLOWN
+        };
+        let diff = tnl_oracle::compare(&mut r, |r| draw(r, shot)).expect("the GPU path");
+        assert!(&diff.gpu == same, "{name}: shares moved the blade");
+    }
+}
+
 #[test]
 fn without_wind_or_sway_the_frame_and_the_pipelines_are_the_plain_ones() {
     let _g = gpu();
@@ -540,9 +621,12 @@ fn a_stretched_or_mirrored_plant_sways_from_its_own_root() {
     let Some(mut r) = headless() else {
         return;
     };
-    for (name, [x, y, z]) in [
-        ("sway_stretched", [1.0, 1.7, 1.0]),
-        ("sway_mirrored", [-1.0, 1.0, 1.0]),
+    const LEAVES: ModelId = ModelId(77);
+    r.upload_mesh(LEAVES, masked(|i| (i * 37 % 255) as u8));
+    for (name, model, [x, y, z]) in [
+        ("sway_stretched", BLADE, [1.0, 1.7, 1.0]),
+        ("sway_mirrored", BLADE, [-1.0, 1.0, 1.0]),
+        ("sway_mirrored_masked", LEAVES, [-1.0, 1.0, 1.0]),
     ] {
         // Rooted well above the origin: a root taken there bends them more.
         let copies: Vec<Instance> = places()
@@ -570,7 +654,7 @@ fn a_stretched_or_mirrored_plant_sways_from_its_own_root() {
                 ..ModelParams::DEFAULT
             };
             for i in &copies {
-                r.draw_model_matrix(BLADE, &i.matrix, Material::VertexLit, &params);
+                r.draw_model_matrix(model, &i.matrix, Material::VertexLit, &params);
             }
             r.end_frame();
             r.read_offscreen()

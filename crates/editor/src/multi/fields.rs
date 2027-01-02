@@ -201,7 +201,7 @@ fields! {
     Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
-    FoliageDef { rules, area, density, seed }
+    FoliageDef { rules, area, density, seed, paint }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
 }

@@ -98,14 +98,14 @@ pub struct Overlay {
     pub merged: BTreeSet<usize>,
     /// The generated meshes, to upload.
     pub models: Vec<GenModel>,
+    /// The `TFOL` blobs of the scene's plants by name, which no item draws.
+    pub foliage: Vec<(String, Arc<Vec<u8>>)>,
     /// The painted mask an item draws over its model, by item (issue #372).
     pub masks: BTreeMap<usize, u32>,
     /// The mask of each of [`Overlay::extra`].
     pub extra_masks: Vec<Option<u32>>,
     /// The masks' blobs, to upload.
     pub mask_blobs: Vec<(u32, Vec<u8>)>,
-    /// The `TFOL` blobs of the scene's plants, which no item draws.
-    pub foliage: Vec<Vec<u8>>,
     /// What the bake would refuse.
     pub problems: Vec<String>,
     /// The box of each merged cluster, for the view to outline.
@@ -192,7 +192,7 @@ impl Overlay {
                 .blobs
                 .into_iter()
                 .filter(|b| b.format == "TFOL")
-                .map(|b| b.bytes)
+                .map(|b| (b.name, Arc::new(b.bytes)))
                 .collect(),
             problems: made
                 .problems

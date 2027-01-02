@@ -277,12 +277,14 @@ fn sway_sin(t: f32) -> f32 {
     return 0.225 * (y * abs(y) - y) + y;
 }
 
-// `WindFrame::sway`: how far the world point `p` of a plant rooted at `root`
-// moves, by a response of 0..1.
-fn sway_offset(root: vec3<f32>, p: vec3<f32>, r: f32) -> vec3<f32> {
+// `WindFrame::sway_leaf`: how far the world point `p` of a plant rooted at
+// `root` moves, by a response of 0..1. `leaf`: 0, or the model's flutter
+// mask plus one.
+fn sway_offset(root: vec3<f32>, p: vec3<f32>, r: f32, leaf: u32) -> vec3<f32> {
     let h = max(p.y - root.y, 0.0);
     let lean = ctx.wind.z * sway_gust(root.xz) * r * (h * h / (h + 0.5));
-    let mask = min(h / 0.25, 1.0);
+    let painted = f32(max(leaf, 1u) - 1u) / 254.0;
+    let mask = select(min(h / 0.25, 1.0), painted, leaf != 0u);
     let shake = ctx.gusts.w * mask * r
         * sway_sin(ctx.wind_clock.x + p.x * 1.7 + p.y * 0.9 + p.z * 1.3);
     let d = ctx.wind.xy * lean;
@@ -417,7 +419,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         let sway = (inst.misc.w >> SWAY_SHIFT) & FOUR_BITS;
         if sway != 0u {
             let root = vec3<f32>(inst.m0.w, inst.m1.w, inst.m2.w);
-            let d = sway_offset(root, world, f32(sway) / f32(FOUR_BITS));
+            let d = sway_offset(root, world, f32(sway) / f32(FOUR_BITS), v.skin2.x);
             world += d;
             p += d.x * ctx.view_x.xyz + d.y * ctx.view_up.xyz + d.z * ctx.view_z.xyz;
         }

@@ -1338,6 +1338,11 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | plants (with or without the rest but levels of `lod: Auto`, which say v27) | v26 ([`TSCN_FOLIAGE_VERSION`]) |
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 /// | shadows that ask for sun cascades (with or without the rest) | v28 ([`TSCN_CASCADES_VERSION`]) |
+/// | a wind (with or without the rest) | v29 ([`TSCN_WIND_VERSION`]) |
+///
+/// v29 (issue #374, ADR 0130 §12): v23's environment, then 12 bytes of the
+/// scene's wind at [`TSCN_ENV_WIND_AT`]: its direction as two `i16`, its
+/// strength and its gust ([`BakedScene::wind`]).
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -1544,6 +1549,14 @@ pub const TSCN_ENV_V23_BYTES: usize = TSCN_ENV_V22_BYTES + TSCN_ENV_SETS_BYTES;
 /// The table of surface sets' (offset, length) at the end of a v23
 /// environment.
 pub const TSCN_ENV_SETS_BYTES: usize = 8;
+/// The version of a scene with a wind (issue #374).
+pub const TSCN_WIND_VERSION: u16 = 29;
+/// The wind's bytes: two `i16` of direction, then strength and gust.
+pub const TSCN_ENV_WIND_BYTES: usize = 12;
+/// A v29 environment: the last one before it, then the wind.
+pub const TSCN_ENV_V29_BYTES: usize = TSCN_ENV_V23_BYTES + TSCN_ENV_WIND_BYTES;
+/// Where the wind is in the environment.
+pub const TSCN_ENV_WIND_AT: usize = TSCN_ENV_V29_BYTES - TSCN_ENV_WIND_BYTES;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -1721,6 +1734,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
         | TSCN_FOLIAGE_VERSION
         | TSCN_LODS_VERSION
         | TSCN_CASCADES_VERSION => TSCN_ENV_V23_BYTES,
+        TSCN_WIND_VERSION => TSCN_ENV_V29_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -2340,7 +2354,7 @@ impl BakedScene {
         self.chunk(*b"PNTM").map_or(&[], |c| c.as_chunks().0)
     }
 
-    /// The blob's format version (8 to 28: the writer picks the lowest that
+    /// The blob's format version (8 to 29: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -2559,6 +2573,22 @@ impl BakedScene {
             }
         }
         Some(s.clamped())
+    }
+
+    /// The scene's wind (v29, issue #374), for `Renderer::set_wind`; `None`
+    /// without one.
+    pub fn wind(&self) -> Option<crate::wind::Wind> {
+        if self.env < TSCN_ENV_V29_BYTES {
+            return None;
+        }
+        let at = TSCN_HEADER + TSCN_ENV_WIND_AT;
+        let d = self.bytes;
+        let axis = |at: usize| f32::from(i16::from_le_bytes([d[at], d[at + 1]])) / 32767.0;
+        Some(crate::wind::Wind::of_scene(
+            [axis(at), axis(at + 2)],
+            rd_f32(d, at + 4),
+            rd_f32(d, at + 8),
+        ))
     }
 
     /// The top of node `i`'s box, when shadows land on it.

@@ -1243,6 +1243,7 @@ impl Viewport {
         // Water surfaces flow with the preview clock; ripples dropped from
         // the material inspector ring out.
         r.set_water(input.water.0, input.water.1);
+        r.set_wind(input.water.0, env.core_wind().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
         // What the selected camera sees, before any draw of this view.
@@ -1629,7 +1630,7 @@ impl Viewport {
                     ..FoliageView::new(eye)
                 },
             };
-            for blob in &o.foliage {
+            for (_, blob) in &o.foliage {
                 if let Ok(foliage) = Foliage::parse(blob) {
                     foliage.draw_under(r, &view, ortho.then_some(&rc.world));
                 }
@@ -2006,6 +2007,8 @@ impl Viewport {
         self.picture = picture_px;
         // The effects play on, wherever this frame is drawn.
         let scale = self.quality_settings().map_or(1.0, |q| q.particle_scale);
+        let quality =
+            (self.quality_settings()).unwrap_or(trino_core::quality::QualitySettings::HIGH);
         let effects = self.play.is_none() && {
             let seen = (self.sight(input).eye, scale);
             self.effects.step(input, self.target(), seen, dt)
@@ -2018,6 +2021,7 @@ impl Viewport {
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
             session.particle_scale = scale;
+            session.quality = quality;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
             self.surface_drawn = self.surface.ask(&mut self.renderer, Space::WORLD);
             self.surface_rendered = self.surface;
@@ -3648,7 +3652,7 @@ impl Viewport {
                             // Paint brush.)
                             if ui.available_width() >= 33.0 {
                                 let on = self.brush.on;
-                                let tip = "Paint brush (B): masks on the selected instances";
+                                let tip = "Paint brush (B): masks on the selected instances, or a lawn's plants";
                                 let r = theme::toggle_icon(ui, on, icon::PAINT_BRUSH, tip);
                                 r.widget_info(|| {
                                     let kind = egui::WidgetType::Checkbox;

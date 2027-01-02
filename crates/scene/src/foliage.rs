@@ -295,6 +295,12 @@ pub trait ScatterWorld {
     fn keep_off(&self, p: Vec3, names: &[String], margin: f32) -> bool;
     /// Whether `p` is inside an interior cell: nothing grows there.
     fn indoors(&self, p: Vec3) -> bool;
+    /// The share of the rules' density a person left at `p`, 0 to 1: the
+    /// hand paint of the area, 0 where a plant was taken out. Lowering it
+    /// only takes plants away; it moves none.
+    fn painted(&self, _p: Vec3) -> f32 {
+        1.0
+    }
 }
 
 /// A painted density, 0 (none) to 255 (the rules' `per_m2`).
@@ -503,6 +509,13 @@ fn place(
     })
 }
 
+/// Whether the hand paint leaves a candidate of layer `k` at `pos`: the
+/// same dice as the density, so a painted share only takes away.
+fn left(world: &dyn ScatterWorld, pos: Vec3, density: f32, k: u32, dice: &Dice) -> bool {
+    let share = world.painted(pos);
+    share >= 1.0 || dice.get(0) < (density * share - k as f32).clamp(0.0, 1.0)
+}
+
 /// The density layers a candidate grid needs, and the chance of each: layer
 /// `k` is kept with `clamp(density - k, 0, 1)`, so raising the density only
 /// adds plants.
@@ -563,6 +576,9 @@ pub fn scatter(
                         if l.x.abs() > half.x || l.y.abs() > half.y + 1e-3 || l.z.abs() > half.z {
                             return;
                         }
+                        if !left(world, pos, density, k, &dice) {
+                            return;
+                        }
                         plants.extend(place(rules, i, pos, hit.normal, &dice, world));
                     },
                 )?;
@@ -596,23 +612,35 @@ pub fn scatter(
                             return;
                         };
                         let pos = Vec3::new(x, hit.y, z);
+                        if !left(world, pos, d, k, &dice) {
+                            return;
+                        }
                         plants.extend(place(rules, i, pos, hit.normal, &dice, world));
                     },
                 )?;
             }
             Area::Mesh { triangles } => {
                 for tri in triangles.iter() {
-                    on_triangle(&grid, tri, density, &mut tried, |pos, normal, dice| {
-                        // Another surface just over this one (a house's
-                        // floor over the lawn it stands on).
-                        let covered = normal.normalized().y >= 0.5
-                            && world
-                                .ground(pos.x, pos.z, pos.y + COVER_REACH, pos.y + 0.02)
-                                .is_some();
-                        if !covered {
-                            plants.extend(place(rules, i, pos, normal, &dice, world));
-                        }
-                    })?;
+                    on_triangle(
+                        &grid,
+                        tri,
+                        density,
+                        &mut tried,
+                        |pos, normal, w, k, dice| {
+                            if !left(world, pos, w, k, &dice) {
+                                return;
+                            }
+                            // Another surface just over this one (a house's
+                            // floor over the lawn it stands on).
+                            let covered = normal.normalized().y >= 0.5
+                                && world
+                                    .ground(pos.x, pos.z, pos.y + COVER_REACH, pos.y + 0.02)
+                                    .is_some();
+                            if !covered {
+                                plants.extend(place(rules, i, pos, normal, &dice, world));
+                            }
+                        },
+                    )?;
                 }
             }
         }
@@ -690,7 +718,7 @@ fn on_triangle(
     tri: &[Vec3; 3],
     density: f32,
     tried: &mut u64,
-    mut visit: impl FnMut(Vec3, Vec3, Dice),
+    mut visit: impl FnMut(Vec3, Vec3, f32, u32, Dice),
 ) -> Result<(), String> {
     let n = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
     let len2 = n.dot(n);
@@ -758,7 +786,7 @@ fn on_triangle(
                     continue;
                 }
                 let pos = tri[0] * w[0] + tri[1] * w[1] + tri[2] * w[2];
-                visit(pos, n, dice);
+                visit(pos, n, weight, k, dice);
             }
         }
     }

@@ -1459,6 +1459,7 @@ impl<'a> Work<'a> {
             surf: take(&src.surf, count, shade()),
             surf_facts: src.surf_facts,
             surf_palette: src.surf_palette,
+            flutter: take(&src.flutter, count, shade()),
             toon_attrs: take(&src.toon_attrs, count, shade()),
             toon_normals: take(&src.toon_normals, count, shade()),
             blend: take(&src.blend, count, place()),

@@ -100,21 +100,21 @@ fn amount(channel: Channel, option: &str, text: &str) -> Result<u8, String> {
         .ok_or_else(|| format!("{option} {text}: an amount from 0 to 1"))
 }
 
-struct Project {
-    root: PathBuf,
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
     /// The scene's file, and how it is named in messages and paint paths.
-    file: PathBuf,
-    name: String,
-    level: Level,
-    scene: Scene,
-    resolved: Resolved,
+    pub(crate) file: PathBuf,
+    pub(crate) name: String,
+    pub(crate) level: Level,
+    pub(crate) scene: Scene,
+    pub(crate) resolved: Resolved,
     /// The project's other scenes and prefabs, which may name a paint file.
-    others: Vec<String>,
-    manifest: std::sync::Arc<Manifest>,
+    pub(crate) others: Vec<String>,
+    pub(crate) manifest: std::sync::Arc<Manifest>,
 }
 
 impl Project {
-    fn open(root: &Path, scene: &str) -> Result<Project, String> {
+    pub(crate) fn open(root: &Path, scene: &str) -> Result<Project, String> {
         let file = root.join(scene);
         let level = Level::load(&file)?;
         let flat = level.clone().flat();
@@ -255,7 +255,7 @@ impl Project {
 }
 
 /// The entity at an index path.
-fn entity_mut<'a>(scene: &'a mut Scene, path: &[usize]) -> Option<&'a mut Entity> {
+pub(crate) fn entity_mut<'a>(scene: &'a mut Scene, path: &[usize]) -> Option<&'a mut Entity> {
     let (first, rest) = path.split_first()?;
     let mut e = scene.entities.get_mut(*first)?;
     for &i in rest {

@@ -810,7 +810,7 @@ pub(crate) struct SurfaceSource {
 /// (`gpu_tnl::MARCH_MARK` is the joint no skeleton has.)
 const MARCH_WEIGHT: &str = "out.weights = vec4<f32>(
         m.weights.rgb,
-        select(1.0, 1.0 - f32(v.skin2.x) / 255.0, v.skin.w == 255u),
+        select(1.0, 1.0 - f32(v.skin2.y) / 255.0, v.skin.w == 255u),
     );";
 
 /// The CPU path's module and the GPU path's. Only a parallax's `relief` has

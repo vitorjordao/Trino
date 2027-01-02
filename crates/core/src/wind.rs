@@ -68,6 +68,22 @@ impl Wind {
         flutter: 0.015,
     };
 
+    /// Most strength a scene's wind has.
+    pub const MAX_STRENGTH: f32 = 4.0;
+
+    /// The wind a scene's `environment.wind` says: where it blows, how hard
+    /// and how much it gusts, each held to its range; the size of the gusts,
+    /// their speed and the shake of the leaves are [`BREEZE`](Self::BREEZE)'s.
+    pub fn of_scene(direction: [f32; 2], strength: f32, gust: f32) -> Wind {
+        let held = |v: f32, most: f32| if v >= 0.0 { v.min(most) } else { 0.0 };
+        Wind {
+            direction: Vec2::new(direction[0], direction[1]),
+            strength: held(strength, Self::MAX_STRENGTH),
+            gust: held(gust, 1.0),
+            ..Self::BREEZE
+        }
+    }
+
     /// What the wind is at `time` seconds, ready to sample.
     pub fn at_time(&self, time: f32) -> WindFrame {
         let (x, z) = (self.direction.x, self.direction.y);
@@ -174,6 +190,13 @@ impl WindFrame {
     /// How far the vertex at world `p` of a plant rooted at `root` moves,
     /// for a draw of `response` steps ([`sway_steps`]).
     pub fn sway(&self, root: Vec3, p: Vec3, response: u8) -> Vec3 {
+        self.sway_leaf(root, p, response, None)
+    }
+
+    /// [`Self::sway`] of a vertex whose model says how much its leaf
+    /// flutters ([`crate::render3d::Mesh::flutter`], 0..=254). The lean stays
+    /// the height's: a mask says what shakes, not what bends.
+    pub fn sway_leaf(&self, root: Vec3, p: Vec3, response: u8, leaf: Option<u8>) -> Vec3 {
         let h = p.y - root.y;
         let h = if h > 0.0 { h } else { 0.0 };
         if response == 0 {
@@ -182,8 +205,13 @@ impl WindFrame {
         let r = response.min(SWAY_STEPS) as f32 / SWAY_STEPS as f32;
         // The whole plant leans together: the gust of its root.
         let lean = self.strength * self.gust_at(root.x, root.z) * r * (h * h / (h + BEND_HEIGHT));
-        let mask = h / FLUTTER_HEIGHT;
-        let mask = if mask < 1.0 { mask } else { 1.0 };
+        let mask = match leaf {
+            Some(f) => f32::from(f.min(254)) / 254.0,
+            None => {
+                let up = h / FLUTTER_HEIGHT;
+                if up < 1.0 { up } else { 1.0 }
+            }
+        };
         let shake =
             self.flutter * mask * r * sin_turns(self.phase + p.x * 1.7 + p.y * 0.9 + p.z * 1.3);
         let (dx, dz) = (self.dir.x * lean, self.dir.y * lean);

@@ -149,6 +149,8 @@ mod ui_tests_paths;
 #[cfg(test)]
 mod ui_tests_picking;
 #[cfg(test)]
+mod ui_tests_plants;
+#[cfg(test)]
 mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_problems;

@@ -887,6 +887,11 @@ impl<'a> Checker<'a> {
             );
         }
         self.cameras(scene, &r, &mut found);
+        if let Some(wind) = &scene.environment.wind {
+            for problem in wind.problems() {
+                found.say(Level::Error, None, problem);
+            }
+        }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }

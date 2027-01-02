@@ -250,7 +250,8 @@ What the table says:
   few triangles and misses as much: it is pixels.
 - That pass shades a pixel 1.5 to 3.0 times: the mean of the `overdraw` view over the frame is
   1.7 at `street`, 1.6 at `wall`, 3.0 at `threshold` and 1.5 at `inside` (by state alone, without
-  the near-first order of ADR 0090: 3.1, 2.9, 2.9 and 2.2).
+  the near-first order of ADR 0090: 3.1, 2.9, 2.9 and 2.2). At `threshold` that order takes
+  nothing off: a depth prepass or a finer order would pay there (backlog).
 - The surface maps cost 0.5 to 1.4 ms of GPU (the scene pass) and 2.6 MiB of textures.
 - The levels of detail take 110,000 triangles and 2 ms of GPU off `street`, and add 75 draws: each
   part now draws with its own level, which splits the instanced groups. Merging (#378) is what

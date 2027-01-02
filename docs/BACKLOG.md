@@ -259,6 +259,9 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
+- **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
+  `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
+  not lower it there: a depth prepass or a finer order within a depth octave would pay.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
   cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`

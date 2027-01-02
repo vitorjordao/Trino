@@ -60,12 +60,10 @@ A's door from near it. `examples/old-street` is the game; it depends on `trino-c
 - **Two floors.** The scene has colliders of its own (the `walk-ground` mesh and the room's
   `floor-solid`) for physics queries. The walk does not stand on them: it keeps its floor compiled
   in, because a simulation that waits for a group to load starts on another frame on each target and
-  ends on another hash. `tests/floors.rs` holds the two within 5 cm along the recorded walk, except on
-  the house's steps, where the scene has no collider, so an edit of the street that moves one and not
-  the other is caught. The 5 cm is what `walk-ground` costs: at 2 m a step and three samples across
-  the road it runs over the crown and the wheel tracks, 4.7 cm above them at worst on the walk (over
-  the whole walkable road, 6 cm at the 95th percentile and 12 cm at worst). The walk's own floor is
-  within 1.2 cm of what is drawn (`tests/surface.rs`).
+  ends on another hash. `tests/floors.rs` holds the two within 2 cm along the recorded walk (1.0 cm
+  at worst), except on the house's steps, where the scene has no collider, so an edit of the street
+  that moves one and not the other is caught. Both are cut from what is drawn: the walk's floor is
+  within 0.7 cm of it under a walker (`tests/surface.rs`), and `walk-ground` within 1.1 cm.
 - **What is drawn** is the street's own scene, compiled in on every target (`scene export`:
   `src/street_pc.rs`, and the consoles' light copy `src/street_n64.rs`; `tests/codegen.rs` fails
   when either is stale). A baked scene has to be `'static`, so it could not sit in the street's

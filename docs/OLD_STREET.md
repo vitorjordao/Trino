@@ -211,13 +211,57 @@ in these tables and than in the pictures above, which are older. In 32 bits the 
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) | 323, over by 23; `inside` 389 (#378) |
 | PC texture memory | 128 MiB | 5.8 MiB | met | 8.9 MiB, met |
 | PC largest texture | 1024² | 1024² | met | 1024², met |
-| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | not measured |
-| 3DS frame | 33 ms | not measured | open: no host, no emulator here | not measured |
+| WebGL2 frame, draws | 16.6 ms, 300 | not measured; 166 calls by `scene budget` | open: no browser host plays a scene | the walk, Medium: 12.8 ms mean, 17.3 p95; 322 GL draw calls: **missed** at p95 by 0.7 ms and by 22 calls (below) |
+| 3DS frame | 33 ms | not measured | open: no host, no emulator here | the walk in Azahar: frames 34.7 ms mean, 50.1 p95 (CPU 27.5 and 33.9): **missed** (below) |
 | 3DS draws | 60 | 47 | met | 45, met |
 | 3DS textures | 256², linear memory | 256², 1.1 MB with the models | met | unchanged |
-| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | not estimated again |
+| N64 frame, with the Pak | 50 ms | about 260 ms, an estimate | **missed**: #376, #378 | the walk in ares: 280 ms mean, 346 p95: **missed** by 230 ms (below) |
 | N64 draws | 60 | 47 | met | 45, met |
 | N64 textures | 64², 4 KB a draw | 64² CI4, 2,080 bytes | met | unchanged |
+
+### The walk, timed on each target (2027-01-02)
+
+The walk (`examples/old-street`, the recording `walk.trec`, 896 frames, the same final hash on every
+target) replayed on each console and in the browser. The N64's and the 3DS's times are **emulated**: ares
+does not time the RDP, and Azahar runs the New and the old 3DS at the same speed, so an old 3DS would be
+slower. The web times are from Chromium (headless) on the reference integrated GPU (AMD Radeon, RADV),
+on a 1920×1080 canvas.
+
+| Target | Budget | Frame, mean | p95 | |
+|---|---|---|---|---|
+| N64 with the Pak (ares), frames 61 on | 50 ms | 280 ms | 346 ms | **missed** |
+| N64 without | — (holds, does not draw in time) | 277 ms | 346 ms | |
+| 3DS, New and old (Azahar, GPU timings), CPU | 33 ms | 27.5 ms | 33.9 ms | **missed** at p95 |
+| 3DS, the presented frame | 33 ms | 34.7 ms | 50.1 ms | **missed** |
+| WebGL2, Medium | 16.6 ms | 12.8 ms | 17.3 ms | mean met, **p95 missed** by 0.7 ms |
+| WebGL2, High | 16.6 ms | 12.8 ms | 16.5 ms | |
+| WebGPU, Medium | — | 11.0 ms | 22.3 ms | |
+| WebGPU, High | — | 11.4 ms | 23.9 ms | |
+
+- **N64.** The CPU takes the frame: submitting triangles 127 ms, T&L 88 ms, sorting 30 ms, the game 5 ms. The
+  RSP's commands take 1.8 ms (`--prof rsp`, 9.5 commands and 106 triangles a frame). Of 52 draws a frame (means
+  from frame 61), 9 run on the RSP, 15 are culled whole and about 27 go through the CPU: 12 for a textured edge
+  deeper than 3 world units (`Textured`: the street's stretches 2 to 4, the houses, the room), 7 crossing the
+  clip band (`ClipBand`) and 6.5 the near plane (`NearPlane`: the stretches, the houses, the door, the far
+  houses), and 1.7 a mesh with more than 32 texture repeats (`TexturedMesh`: `street_low_5`). Without the Pak it
+  is the same.
+- **N64, the levers.** The 3 units are absolute, so a world drawn at 1/4 (one constant in the walk's N64 host:
+  camera, body, fog, shadows and the street's root matrix) takes the `Textured` draws to the RSP: 94 ms mean,
+  106 p95, 19 RSP draws a frame, and the picture within 1/255 of today's on average (at most 0.7% of the pixels
+  past 16/255, five frames). The CPU keeps 7 draws a frame on `ClipBand` and 7 on `NearPlane` (geometry near the
+  camera the RSP can't clip, BACKLOG P0 #1 (b)), 3 of the houses' and the room's `plain` material (it has
+  texture coordinates and no texture, so the RSP path has nothing to load) and the 1.7 of `street_low_5`.
+  Cutting the meshes in tiles does not get there: 3 m edges in 9 m tiles made 196 draws a frame, 329 ms alone
+  and 188 with the scale; coarser tiles on the ground stretches alone (12 m edges in 9 m cells, 111 draws) with
+  the scale take 111 ms, slower than the scale alone. No content change tried gets under 50 ms.
+- **3DS.** All 47 draws a frame (at most 49) go through the CPU T&L (`textured mesh`, and the skinned
+  robot), 3,100 triangles a frame; the GPU takes 1.4 ms. The frame waits for the screen, so a CPU frame past
+  33 ms shows 50 ms later. The lever is the PICA200 path for textured meshes.
+- **Web.** The frame callback takes 12.2 ms of the 12.8 on WebGL2, part of it waiting on the GPU (8.7 ms
+  when each frame starts with an idle GPU). Waiting for the GPU after every frame (CPU, then GPU, with no
+  overlap) a WebGL2 Medium frame is 25.8 ms mean, 34.4 p95: the worst case, not what a player sees.
+  WebGPU's p95 is higher than WebGL2's; why was not measured. Draw calls are every `draw*` call of every
+  pass (the shadow map's too): 322 mean, 356 p95 on WebGL2; `scene budget` counts 166 for the camera's pass.
 
 What the file costs:
 
@@ -358,16 +402,16 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 
 ### The consoles
 
-- **The N64's frame is an estimate of 260 ms** (`scene budget --platform n64`, from the scene's
-  camera: 47 draws, 3,966 triangles), against 50 ms. 39 of the 47 draws are transformed by the CPU,
-  34 of them because a textured face deeper than 3 units is split there. Walls of 3 m always are.
-  More RAM changes nothing. The levers: smaller far houses (#376), one light mesh per building
-  (#378), or a world drawn at a smaller scale.
+- **The N64's frame was estimated at 260 ms** (`scene budget --platform n64`, from the scene's camera: 47
+  draws, 3,966 triangles), against 50 ms; the walk measures 280 ms in ares (above). 39 of the 47 draws
+  are transformed by the CPU, 34 of them because a textured face deeper than 3 units is split there.
+  Walls of 3 m always are. More RAM changes nothing. The levers: smaller far houses (#376), one light
+  mesh per building (#378), or a world drawn at a smaller scale.
 - **The 3DS transforms all 47 draws on the CPU** (`textured mesh`): its GPU path takes no textured
-  models. No time is claimed: nothing of ours has timed it.
-- **No console or browser loads the scene file**: they play it compiled in, through the walk (above).
-  The console pictures here are the PC's simulation, and WebGL2 is not measured. `scene budget
-  --platform web` counts 166 calls.
+  models. Over the walk the CPU takes 27.5 ms mean, 33.9 p95, in Azahar (above).
+- **No console or browser loads the scene file**: they play it compiled in, through the walk (above),
+  which times them too. The console pictures here are the PC's simulation. `scene budget --platform web`
+  counts 166 calls.
 
 ## Where things are
 

@@ -259,6 +259,15 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
+- **The old street on the N64** (M, #361). The walk takes 280 ms a frame in ares against 50. Drawing the
+  world at 1/4 in the walk's N64 host (one constant, the picture within 1/255) gets 94 ms: the textured
+  draws reach the RSP. The rest: geometry crossing the near plane or the clip band (RSP clipping, P0 #1 (b)),
+  the houses' `plain` material (texture coordinates, no texture) and `street_low_5`'s UVs past 32 repeats.
+- **Textured meshes on the 3DS's GPU T&L** (M, #361). The old street's 47 draws all go through the CPU
+  (`GpuReject::TexturedMesh`): 27.5 ms mean, 33.9 p95 in Azahar, against a 33.3 ms frame.
+- **The old street's draw calls on the Web** (S–M, #361). 322 WebGL2 draw calls a frame with every pass,
+  356 at p95, against 300, and 17.3 ms at p95 against 16.6 at Medium. Merging static pieces (#378) is
+  the lever.
 - **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
   `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
   not lower it there: a depth prepass or a finer order within a depth octave would pay.
@@ -450,9 +459,9 @@ name the layers the weights are for (#188).
 | The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
 
 Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
-elsewhere), and the time by pass is not measured yet; the N64's and the 3DS's frames of the scene are estimates
-and WebGL2 is not measured (the walk, `examples/old-street`, replays on the consoles but times nothing); a person
-has not compared the targets' pictures. Left by the walk (#361): it walks on its own ground cut from the drawn
+elsewhere), and the time by pass is not measured yet; on the consoles and in the browser the walk
+(`examples/old-street`) is timed since 2027-01-02 (`docs/OLD_STREET.md` › The walk, timed on each target: the N64
+misses 50 ms by far, the 3DS and WebGL2 miss at p95); a person has not compared the targets' pictures. Left by the walk (#361): it walks on its own ground cut from the drawn
 cobbles and walls written beside it, not the scene's colliders, because the street's walls have none; the sun's
 single shadow map leaks at a shut door past 12 m until cascades (#379, the `#[ignore]` test in
 `crates/platform-pc/tests/door_light.rs`); the engine never swings a leaf, each game does; the scene has no

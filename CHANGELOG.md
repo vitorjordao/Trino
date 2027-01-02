@@ -352,6 +352,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Ground layers** (the same ADR, GitHub #188): a fourth slot, world and triplanar projection and a waterline
   in a material's `layers`. They are in the shaders of the materials that use them alone: other
   surfaces compile to what they did.
+- **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
+  `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
+  square of the ground: on the N64 and the 3DS while the memory budget lasts, on the PC and the Web only where
+  the scene's draw calls drop (many different small pieces). `scene budget` prints every decision. `proxy: Auto`
+  draws the static pieces of a building as one light mesh from afar. `merge: Never | Always` overrides,
+  `[products] merge_kb` caps the generated meshes of a scene. A scene without `static` bakes the same bytes as
+  before. A static piece with
+  nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
 - **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
   GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
   editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an

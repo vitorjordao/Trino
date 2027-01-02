@@ -198,6 +198,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0130](adr/0130-foliage.md) | Wind and foliage rules: a per-species sway on PC and Web, plants scattered from a rules file (`TFOL` patches drawn instanced and thinned on PC and Web, merged patches on the consoles), a species may cast shadows |
 | [0131](adr/0131-ground-in-blender.md) | Proposed: the ground stays a mesh made in Blender, with `conform` and `road`; a terrain of the engine's own is the owner's decision |
 | [0132](adr/0132-levels-of-detail-made-by-the-bake.md) | Levels of detail made by the bake: our own simplifier, `lod: Auto` from an error in pixels, 10 % to come back, a dissolve on the PC and the Web |
+| [0134](adr/0134-static-merging-and-proxies.md) | Static pieces merged into clusters at the bake, proxies for buildings seen from afar, decided by cost per platform; collision, names and props unchanged |
 | [0135](adr/0135-sun-shadow-cascades.md) | The sun's map in up to four cascades on the PC and the Web: one atlas, maps kept while they hold, one map (the default) as before |
 | [0137](adr/0137-ambient-occlusion-under-msaa.md) | Under MSAA the ambient occlusion reads one single-sampled copy of the depth (its first sample) and leaves open pixels alone; a switch of MSAA forgets the old depth |
 | [0133](adr/0133-house-interiors.md) | Houses with interiors: the street as a cell, portals that open and shut with rooms loaded before their door does, cells turned about Y, an environment per cell, TSCN v22 chunks |

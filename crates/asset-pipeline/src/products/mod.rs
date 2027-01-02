@@ -44,6 +44,7 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
 pub use decals::{Cut, MOST_TRIS, MOST_TRIS_N64, cut, cut_one};
+pub use merge::{Limits, limits as merge_limits};
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
@@ -52,8 +53,9 @@ pub use world::{Placed, World, place};
 ///
 /// 2: a stored node's level of detail has its reach (issue #376);
 /// 3: a stored node has its surface (issue #373);
-/// 5: painted instances have masks (issue #372; 4 is the merge lane's);
-/// 6: both, a burned decal's copy painted over.
+/// 4: merged clusters and proxies (issue #378);
+/// 5: painted instances have masks (issue #372);
+/// 6: all of them: a merge leaves alone what an earlier stage edits.
 pub const PRODUCTS_VERSION: u32 = 6;
 
 /// Where a stage's meshes and side files come from.
@@ -253,12 +255,14 @@ pub struct GenModel {
 pub struct GenNode {
     pub name: String,
     pub matrix: Mat34,
-    /// Into [`Products::models`].
-    pub model: usize,
+    /// Into [`Products::models`]; `None`: nothing until a level says so (a
+    /// proxy, from its distance).
+    pub model: Option<usize>,
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
-    /// Its maps and layers (PC, Web), by name: an id is a renderer's own.
+    /// [`DrawItem::surface`]: its maps and layers (PC, Web), by name (an id
+    /// is a renderer's own); a cluster's are those its members share.
     pub surface: Option<trino_core::Surface>,
     /// `(distance, reach, model)`, the model into [`Products::models`] (`None`
     /// = cull). A level worked out from its error has the reach of its object
@@ -268,6 +272,14 @@ pub struct GenNode {
     pub lod: Vec<(f32, f32, Option<usize>)>,
     /// Into [`Products::blobs`].
     pub blob: Option<usize>,
+    /// [`DrawItem::alpha_cutoff`].
+    pub alpha_cutoff: Option<u8>,
+    /// The `proxy` item a cluster stands under: what the proxies stage reads
+    /// (an item index of the scene before [`apply`]).
+    pub root: Option<u32>,
+    /// A proxy that is an authored model of the manifest
+    /// (`proxy: Model(..)`): from this distance, this model.
+    pub authored: Option<(f32, String)>,
 }
 
 impl GenNode {
@@ -309,6 +321,9 @@ pub enum Edit {
     /// It draws its own model with `blobs[blob]` as its mask stream (PC,
     /// Web): hosts read it from [`Products::edits`].
     Mask { blob: usize },
+    /// It is culled from `distance` on (a proxy takes its place), its levels
+    /// before that stay. `reach` as [`LodItem::reach`].
+    Cull { distance: f32, reach: f32 },
 }
 
 /// What one stage did.
@@ -359,11 +374,18 @@ pub struct Products {
 }
 
 /// What a stage reads.
-#[allow(dead_code)] // Read by the stages as their lanes fill them.
 pub(crate) struct Input<'w, 'r> {
     pub resolved: &'w Resolved,
     pub req: &'w Request<'r>,
     pub world: &'w World<'w>,
+    /// The proxies, made once: merge counts them, their stage places them.
+    proxies: std::cell::OnceCell<Vec<proxy::Prepared>>,
+}
+
+impl Input<'_, '_> {
+    fn proxies(&self) -> &[proxy::Prepared] {
+        self.proxies.get_or_init(|| proxy::prepare(self))
+    }
 }
 
 impl Input<'_, '_> {
@@ -471,6 +493,7 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         resolved,
         req,
         world: &world,
+        proxies: Default::default(),
     };
     // The receivers a burned decal colored: the masks stage writes them.
     let mut burns = decals::Burns::new();
@@ -549,11 +572,11 @@ fn finish(p: &mut Products, resolved: &Resolved) {
         match e {
             Edit::Model { model: m, .. } => *m = at(&model, *m),
             Edit::Mask { blob: b } => *b = at(&blob, *b),
-            Edit::Drop | Edit::NoModel => {}
+            Edit::Drop | Edit::NoModel | Edit::Cull { .. } => {}
         }
     }
     for n in &mut p.nodes {
-        n.model = at(&model, n.model);
+        n.model = n.model.map(|m| at(&model, m));
         n.blob = n.blob.map(|b| at(&blob, b));
         for (_, _, m) in &mut n.lod {
             *m = m.map(|m| at(&model, m));
@@ -579,7 +602,12 @@ fn finish(p: &mut Products, resolved: &Resolved) {
     }
     let mut clashes = Vec::new();
     for pair in p.edits.windows(2) {
-        if pair[0].0 == pair[1].0 {
+        // (A painted item a proxy stands for keeps its mask and is culled.)
+        let painted_then_culled = matches!(
+            (&pair[0].1, &pair[1].1),
+            (Edit::Mask { .. }, Edit::Cull { .. })
+        );
+        if pair[0].0 == pair[1].0 && !painted_then_culled {
             clashes.push(format!("two scene products change item {}", pair[0].0));
         }
     }
@@ -639,6 +667,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 }
             }
             Edit::Mask { .. } => {}
+            Edit::Cull { distance, reach } => cull_at(&mut item.lod, *distance, *reach),
         }
     }
     // Node indices after, for what the props refer to.
@@ -691,8 +720,9 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
             !dropped[i - 1]
         });
     }
-    for (node, m) in drawn(products) {
-        let lod = node
+    for node in drawn(products) {
+        let model = node.model.and_then(|i| products.models.get(i));
+        let mut lod: Vec<LodItem> = node
             .lod
             .iter()
             .map(|&(distance, reach, model)| LodItem {
@@ -704,17 +734,37 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 },
             })
             .collect();
-        resolved
-            .items
-            .push(generated(node, (m.id, m.name.clone()), lod));
+        if let Some((distance, name)) = &node.authored {
+            lod.push(LodItem {
+                distance: *distance,
+                reach: 0.0,
+                draw: LodDraw::Model(ModelId(asset_id(name)), name.clone()),
+            });
+        }
+        let model = model.map(|m| (m.id, m.name.clone()));
+        resolved.items.push(generated(node, model, lod));
     }
 }
 
-/// The generated nodes that become draw items, each with its model: what
-/// [`apply`] appends and [`apply_with_masks`] counts. A node neither draws is
-/// skipped here, once.
-fn drawn(products: &Products) -> impl Iterator<Item = (&GenNode, &GenModel)> {
-    (products.nodes.iter()).filter_map(|n| Some((n, products.models.get(n.model)?)))
+/// [`Edit::Cull`] on an item's levels: those past `distance` go, and from it
+/// on nothing is drawn.
+pub fn cull_at(lod: &mut Vec<LodItem>, distance: f32, reach: f32) {
+    lod.retain(|l| l.distance + l.reach < distance + reach);
+    lod.push(LodItem {
+        distance,
+        reach,
+        draw: LodDraw::Cull,
+    });
+}
+
+/// The generated nodes that become draw items: what [`apply`] appends and
+/// [`apply_with_masks`] counts. A node that draws nothing (no model, no
+/// level, no authored proxy) is skipped here, once.
+fn drawn(products: &Products) -> impl Iterator<Item = &GenNode> {
+    products.nodes.iter().filter(|n| {
+        let model = n.model.is_some_and(|i| i < products.models.len());
+        model || !n.lod.is_empty() || n.authored.is_some()
+    })
 }
 
 fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
@@ -736,13 +786,13 @@ fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
 }
 
 /// The draw item of a generated node: a model and nothing else.
-fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> DrawItem {
+fn generated(node: &GenNode, model: Option<(ModelId, String)>, lod: Vec<LodItem>) -> DrawItem {
     DrawItem {
         owner: Vec::new(),
         name: node.name.clone(),
         tags: Vec::new(),
         matrix: node.matrix,
-        model: Some(model),
+        model,
         params: node.params,
         material: node.material.clone(),
         sprite: None,
@@ -769,7 +819,7 @@ fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> Dra
         toon: None,
         surface: node.surface,
         sets: Vec::new(),
-        alpha_cutoff: None,
+        alpha_cutoff: node.alpha_cutoff,
         art: None,
     }
 }
@@ -845,7 +895,7 @@ pub fn apply_with_masks(resolved: &mut Resolved, products: &Products) -> Vec<Opt
     masks.retain(|_| gone.next() != Some(&true));
     apply(resolved, products);
     // The generated nodes follow the items, as `apply` appended them.
-    masks.extend(drawn(products).map(|(n, _)| n.blob.and_then(mask)));
+    masks.extend(drawn(products).map(|n| n.blob.and_then(mask)));
     masks
 }
 

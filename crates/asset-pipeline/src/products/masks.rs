@@ -720,6 +720,7 @@ mod tests {
                 resolved: &resolved,
                 req: &req,
                 world: &world,
+                proxies: Default::default(),
             };
             let mut out = Products::default();
             let name = "scenes/s/gen/paint-burned".to_string();

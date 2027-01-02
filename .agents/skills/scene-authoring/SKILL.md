@@ -707,6 +707,43 @@ props: Some((
   `controller.step_in(dt, &world, meshes)` and `tracker.end_frame_held(.., &|t|
   world.trigger_live(t))`.
 
+## Static pieces and proxies (ADR 0134)
+
+```
+(name: "house", static: true, proxy: Auto, children: [
+    (name: "wall", model: Some((path: "models/wall"))),
+    (name: "door", static: false, model: Some((path: "models/door"))),   // it opens
+]),
+```
+
+- `static` (inherited): nothing moves, hides, animates or looks it up. `scene check` refuses it
+  with animation, a character, `props`, a `platforms` `visible` variant, or a prop that refers
+  to it. A `disabled` variant is fine: that platform's bake leaves the piece out.
+- A static piece with nothing else on it leaves the export: a game that finds it by name needs it
+  not `static`, or a tag.
+- `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
+  `trino.toml` caps a scene's merged meshes and proxies (64 KB N64, 256 with the Expansion Pak, 512
+  3DS, 16 MB PC, 4 MB Web).
+- On the PC and the Web a merge is taken only where it lowers the scene's calls (a mesh's copies are
+  one call wherever they stand, so joining copies usually adds calls), and only for pieces up to 2 m
+  (half-diagonal of the box) of meshes with at most eight copies in the scene (ADR 0134). It earns
+  with many different small pieces of one material. Use `proxy` for what is big and far.
+- On the N64 a piece with an edge past 3 m joins nothing (splitting it would take the whole draw off
+  the RSP). On the N64 and the 3DS a scene light keeps apart the pieces it reaches from those it
+  does not.
+- A proxy holds the static, opaque or glass pieces (glass as an opaque face). What it does not hold
+  (`static: false`, water, additive parts, a material's alpha cutout, what a LOD culls by hand)
+  stays drawn past `D`; sprites, glows and particles too.
+- `proxy: At(d)` never drops what would be seen from `d` to fit a console's vertex limit: the
+  building keeps its pieces and the report says so (`Auto` takes over farther instead).
+- What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
+  skeletons, markers other than a kit's `snap.*` sockets, blob casters, and casters on a target with no shadow map (under a proxy a
+  one-submesh caster is still moved to the proxy's origin, to leave on its frame).
+- No cluster spans two cells. Pieces culled by hand at other distances stay apart. A LOD chain is
+  the model's (`model: Some((.., lod: [..]))`): an entity's own `lod:` is ignored without a word.
+- `cargo xtask scene budget <scene> --platform n64` prints every decision with its reason;
+  `--no-products` gives the numbers before.
+
 ## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
 
 Which plants grow, how many per m² and what they keep off. Validate with

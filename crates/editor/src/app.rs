@@ -5577,6 +5577,7 @@ impl App {
                     &mut self.scene_view.choice.pins,
                     "Pins of empty entities (I)",
                 );
+                ui.checkbox(&mut self.scene_view.choice.clusters, "Merged clusters");
                 ui.checkbox(&mut self.animate, "Preview animations");
                 ui.add_enabled(
                     self.animate,

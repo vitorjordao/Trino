@@ -1016,8 +1016,9 @@ fn only_a_parallax_plans_the_march_and_write_depth() {
 }
 
 /// The march is in no pipeline a warm-up built before a parallax was seen.
-/// Its first frame waits for nothing and shows the surface flat; a warm-up
-/// asked to block shows the relief from that frame.
+/// With the flat pipelines there, its first frame waits for nothing and shows
+/// the surface flat; a warm-up asked to block shows the relief from that
+/// frame.
 #[test]
 fn a_parallax_first_drawn_after_the_warm_up_does_not_stall() {
     let _g = gpu();
@@ -1073,13 +1074,52 @@ fn a_parallax_first_drawn_after_the_warm_up_does_not_stall() {
         return;
     };
     assert_eq!(scene.draw(&mut r), want);
+    let Some(mut r) = warmed(PrecompileMode::Blocking) else {
+        return;
+    };
+    let p = Parallax {
+        flags: Parallax::WRITE_DEPTH,
+        ..parallax(100, 48)
+    };
+    let deep = floor(with(Surface::of(height_only(STEPPED)), p));
+    let first = deep.draw(&mut r);
+    assert!(
+        count(&apart(&first, &plain, 24)) > 2_000,
+        "flat under a blocking warm-up"
+    );
+}
+
+/// Layers alone bring no texture of numbers, so a warm-up of everything built
+/// no pipeline of a surface: a parallax over them shows from its first frame,
+/// and nothing flat is compiled to be thrown away.
+#[test]
+fn a_parallax_over_layers_alone_shows_from_its_first_frame() {
+    let _g = gpu();
+    let scene = floor(with(layered(), parallax(100, 48)));
+    let bare = floor(Surface::NONE);
+    let (Some(mut lazy), Some(mut r)) = (renderer(), renderer()) else {
+        return;
+    };
+    level(&mut lazy, SurfaceSetting::Medium);
+    level(&mut r, SurfaceSetting::Medium);
+    scene.upload(&mut lazy);
+    let want = scene.draw(&mut lazy);
+    scene.upload(&mut r);
+    r.precompile(&PrecompileRequest::EVERYTHING);
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        bare.draw(&mut r);
+    }
+    assert_eq!(scene.draw(&mut r), want);
 }
 
 /// A game warms up before it draws: the depth pipelines of a surface first
 /// seen afterwards are warmed too, and its first frame builds none of them.
 /// A scene shows its surfaces as it draws them. The first frame of one that
-/// writes depth, after the whole warm-up, builds nothing and waits for
-/// nothing: it draws without the written depth until its pipelines are in.
+/// writes depth, after a whole background warm-up, builds nothing and waits
+/// for nothing: it draws without the written depth until its pipelines are
+/// in.
 #[test]
 fn a_depth_surface_first_drawn_after_the_warm_up_does_not_stall() {
     let _g = gpu();
@@ -1093,9 +1133,15 @@ fn a_depth_surface_first_drawn_after_the_warm_up_does_not_stall() {
     };
     let s = sheet_under(&floor(with(Surface::of(height_only(STEPPED)), p)));
     s.upload(&mut r);
-    let mut request = PrecompileRequest::EVERYTHING.with_surfaces();
-    request.mode = PrecompileMode::Blocking;
-    r.precompile(&request);
+    let flat = floor(Surface::of(height_only(STEPPED)));
+    flat.upload(&mut r);
+    r.precompile(&PrecompileRequest::EVERYTHING.with_surfaces());
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        flat.draw(&mut r);
+    }
+    flat.draw(&mut r);
     // The workers hold what the first sight of the surface has them build.
     let gate = r.hold_precompile();
     let late = gate.clone();

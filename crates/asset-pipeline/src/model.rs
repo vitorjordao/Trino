@@ -1036,6 +1036,9 @@ impl MeshData {
         if mesh.slots_used() != 0 {
             out.slots = (0..n).map(|i| mesh.slot(i)).collect();
         }
+        if mesh.has_march_weights() {
+            out.relief = (0..n).map(|i| mesh.march_weight(i)).collect();
+        }
         // A palette model's surfaces (PC and Web): a copy of it (a burned
         // receiver) still draws its palette.
         if let Some(palette) = mesh.surf_palette() {

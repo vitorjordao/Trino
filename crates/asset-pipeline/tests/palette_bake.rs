@@ -21,7 +21,9 @@ use trino_asset_pipeline::{
 };
 use trino_core::paint::{MaskBlob, own_section};
 use trino_core::palette::{PaletteId, SurfacePalette};
-use trino_core::{Color, Mesh, asset_id};
+use trino_core::render3d::Camera3;
+use trino_core::{Color, DEFAULT_LIGHT, Mesh, ModelId, Vec2, Vec3, asset_id};
+use trino_scene::budget::{Painted, estimate_painted};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
 const SIDE: u32 = 16;
@@ -983,15 +985,19 @@ fn made(
 ) -> (Resolved, Products) {
     let scene = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
     let scene = Scene::from_ron(&scene).unwrap();
-    let models: std::collections::BTreeMap<String, Vec<u8>> = ["wall", "plain"]
+    let models: std::collections::BTreeMap<String, Vec<u8>> = ["wall", "plain", "wall_far"]
         .into_iter()
+        .filter(|n| {
+            let id = asset_id(&format!("models/{n}"));
+            loaded.models.iter().any(|m| m.id == id)
+        })
         .map(|n| (format!("models/{n}"), model(loaded, n).tmdl.clone()))
         .collect();
     let meshes = MapMeshes {
         models: &models,
         project: dir,
     };
-    let lib = Library::default();
+    let lib = Library::load(dir);
     let manifest = Manifest::load(&root.join("manifest.toml")).unwrap();
     let resolved = resolve_for(&scene, &lib, 0.0, target);
     let req = Request {
@@ -1130,6 +1136,210 @@ fn a_console_copy_takes_the_painted_entrys_colors() {
     }
 }
 
+/// A level of detail of a burned and painted palette model on the PC: a copy
+/// that draws the palette with the painted surfaces, as the burned one does.
+#[test]
+fn a_level_of_a_burned_pc_palette_model_draws_its_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    write_wall(&root.join("shared/models/wall_far.gltf"), true, false);
+    let far = "[models.wall_far]\nfile = \"models/wall_far.gltf\"\npalette = \"surfaces/town\"\n";
+    std::fs::write(root.join("manifest.toml"), manifest(far)).unwrap();
+    std::fs::create_dir_all(root.join("materials")).unwrap();
+    // A gray mark: a burn multiplies, so white would color nothing.
+    let mark = "(version: 1, tint: (128, 128, 128, 255))";
+    std::fs::write(root.join("materials/mark.material.ron"), mark).unwrap();
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 1, "x < 1.5")]);
+    let entities = r#"(name: "entry", static: true, transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/wall", lod: [(distance: 10.0, path: Some("models/wall_far"))])), paint: Some("paint/s/entry"), auto_masks: [Wet(below: 0.5)]),
+        (name: "mark", static: true, transform: (pos: (2.5, 0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: "materials/mark", size: (7.0, 3.0, 0.6))), platforms: (pc: Some((decal: Some(Burn))))),"#;
+    let (resolved, out) = made(&root, dir.path(), entities, &pc, Target::Pc);
+    assert_eq!(out.problems, []);
+    let Some(Edit::Model { lod, .. }) = edit(&resolved, &out, "entry") else {
+        panic!("no burned copy: {:?}", out.edits);
+    };
+    let trino_scene::LodDraw::Model(id, _) = &lod[0].draw else {
+        panic!("{:?}", lod[0]);
+    };
+    let copy = out.models.iter().find(|m| m.id == *id);
+    let copy = copy.expect("the level draws a painted copy");
+    let level = vertices(&model(&pc, "wall_far").tmdl);
+    let mut wet = 0;
+    for ((source, own, color, _), got) in level.into_iter().zip(vertices(&copy.tmdl)) {
+        let own = own.unwrap();
+        let surf = got.1.expect("it draws the palette");
+        assert_eq!(
+            surf[0],
+            if source < 2 { 1 } else { own[0] },
+            "vertex {source}"
+        );
+        assert_eq!(surf[1..3], own[1..3], "vertex {source}");
+        wet += u32::from(surf[3] > own[3]);
+        let c = [color.r, color.g, color.b, color.a];
+        let c = trino_core::paint::wetted_color(c, own[3], surf[3]);
+        assert_eq!(
+            got.2,
+            Color::rgba(c[0], c[1], c[2], c[3]),
+            "vertex {source}"
+        );
+    }
+    assert!(wet > 0, "the automatic mask wet something");
+    let mesh = Mesh::from_tmdl(&copy.tmdl).unwrap();
+    assert_eq!(
+        mesh.surf_palette(),
+        Some(PaletteId::from_name("surfaces/town"))
+    );
+}
+
+/// Paint that picks a surface the console folds to the same colors makes no
+/// copy: a copy is RAM of the console's.
+#[test]
+fn a_console_copy_is_made_only_for_colors_that_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    // A second brick, which a console can't tell from the first.
+    let twin = r#"(index: 2, name: "twin", color: "sprites/brick", maps: "sprites/brick_nrh",
+         gloss: 0.5, untile: true, project: true),
+    ],
+    tints:"#;
+    let palette = PALETTE.replacen("],\n    tints:", twin, 1);
+    assert_ne!(palette, PALETTE);
+    std::fs::write(root.join("surfaces/town.palette.ron"), palette).unwrap();
+    let n64 = bake(&root, dir.path(), Platform::N64);
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 2, "x > 1.5")]);
+    let entities = placed("entry", "wall", true);
+    let (resolved, out) = made(&root, dir.path(), &entities, &n64, Target::N64);
+    assert_eq!(out.problems, []);
+    // (Vertex 4 is plaster: painting it the twin changes its color.)
+    let Some(Edit::Model { model: copy, .. }) = edit(&resolved, &out, "entry") else {
+        panic!("{:?}", out.edits);
+    };
+    assert_ne!(out.models[*copy].tmdl, model(&n64, "wall").tmdl);
+    // Vertex 5 is brick already, and the only one painted.
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 2, "x > 4.5")]);
+    let (resolved, out) = made(&root, dir.path(), &entities, &n64, Target::N64);
+    assert_eq!(edit(&resolved, &out, "entry"), None, "{:?}", out.edits);
+    assert!(out.models.is_empty(), "{:?}", out.models.len());
+    let said = format!("{:?}", out.report.stages);
+    assert!(said.contains("changes no color here"), "{said}");
+}
+
+/// A palette instance's mask is a binding of its draw: the Web's budget counts
+/// a call for each mask, and one for those that share it.
+#[test]
+fn the_web_budget_counts_a_call_per_painted_mask() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let web = bake(&root, dir.path(), Platform::Web);
+    let wall = &model(&web, "wall").tmdl;
+    // (`c` takes in vertex 4, plaster too: another mask.)
+    for (name, upto) in [("a", "x < 1.5"), ("b", "x < 1.5"), ("c", "x < 4.5")] {
+        paint_file(dir.path(), name, wall, &[(Channel::Entry, 1, upto)]);
+    }
+    let entities =
+        ["a", "b", "c"].map(|n| placed(n, "wall", true)).concat() + &placed("bare", "wall", false);
+    let (mut resolved, out) = made(&root, dir.path(), &entities, &web, Target::Web);
+    assert_eq!(out.problems, []);
+    assert_eq!(out.blobs.len(), 2, "a and b share a mask");
+    let ids = products::apply_with_masks(&mut resolved, &out);
+    let blob = |id: u32| {
+        let mask = out.blobs.iter().find(|b| b.id == id);
+        mask.map(|b| b.bytes.as_slice())
+    };
+    let painted = Painted {
+        ids: &ids,
+        blob: &blob,
+    };
+    let meshes = |id: ModelId| (id.0 == asset_id("models/wall")).then_some(wall.as_slice());
+    let camera = Camera3 {
+        eye: Vec3::new(2.5, 0.5, 8.0),
+        target: Vec3::new(2.5, 0.5, 0.0),
+        ..Camera3::DEFAULT
+    };
+    let screen = Vec2::new(640.0, 480.0);
+    let budget = |masks: Painted| {
+        let light = DEFAULT_LIGHT;
+        estimate_painted(
+            &resolved,
+            masks,
+            &meshes,
+            &camera,
+            &light,
+            screen,
+            Target::Web,
+        )
+    };
+    let calls = budget(painted);
+    assert_eq!(calls.pc_gpu_draws, 4, "{:?}", calls.paths);
+    // The mask of a and b, the mask of c, and the unpainted one.
+    assert_eq!(calls.web.calls, 3);
+    assert_eq!(budget(Painted::NONE).web.calls, 1);
+}
+
+/// A console's painted copy is folded from the masters, which hold more than
+/// its baked mesh does: a changed one makes the products again.
+#[test]
+fn a_console_products_key_holds_the_painted_models_masters() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let n64 = bake(&root, dir.path(), Platform::N64);
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 1, "x < 1.5")]);
+    let entities = placed("entry", "wall", true);
+    let key = || made(&root, dir.path(), &entities, &n64, Target::N64).1.key;
+    let before = key();
+    assert_eq!(key(), before);
+    // (The baked mesh stays as it was: only the master differs.)
+    write_wall_entries(
+        &root.join("shared/models/wall.gltf"),
+        [0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+    );
+    assert_ne!(key(), before);
+}
+
+/// One set of source meshes reads a palette, and bakes a model with its
+/// surfaces kept, once for all the runs over it.
+#[test]
+fn the_source_meshes_keep_what_paint_is_folded_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let wall = &model(&pc, "wall").tmdl;
+    paint_file(dir.path(), "entry", wall, &[(Channel::Entry, 1, "x < 1.5")]);
+    let manifest = Manifest::load(&root.join("manifest.toml")).unwrap();
+    let manifest = std::sync::Arc::new(manifest);
+    let meshes = SourceMeshes::new(&root, Target::N64, manifest.clone());
+    let scene = format!(
+        r#"(version: 18, name: "s", entities: [{}])"#,
+        placed("entry", "wall", true)
+    );
+    let lib = Library::default();
+    let resolved = resolve_for(&Scene::from_ron(&scene).unwrap(), &lib, 0.0, Target::N64);
+    let run = || {
+        let req = Request {
+            scene: "s",
+            target: Target::N64,
+            lib: &lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        products::generate(&resolved, &req)
+    };
+    let first = run();
+    assert_eq!(first.problems, []);
+    assert_eq!(first.models.len(), 1);
+    std::fs::remove_file(root.join("shared/sprites/brick.png")).unwrap();
+    let again = run();
+    assert_eq!(again.problems, []);
+    assert_eq!(again.models, first.models);
+}
+
 #[test]
 fn a_copy_of_a_pc_palette_mesh_keeps_its_surfaces() {
     let dir = tempfile::tempdir().unwrap();
@@ -1206,6 +1416,18 @@ fn a_relief_strip_keeps_a_palette_models_surfaces() {
     let loaded = bake(&root, dir.path(), Platform::Pc);
     let cut = vertices(&model(&loaded, "corner").tmdl);
     assert!(cut.len() > 8, "nothing was cut: {}", cut.len());
+    // A copy of it (a burned receiver) keeps the strip's weights (`RLFW`).
+    let tmdl = &model(&loaded, "corner").tmdl;
+    let again = trino_asset_pipeline::model::MeshData::from_tmdl(tmdl).unwrap();
+    let again = again.encode().unwrap();
+    let weights = |tmdl: &[u8]| {
+        let mesh = Mesh::from_tmdl(tmdl).unwrap();
+        assert!(mesh.has_march_weights());
+        (0..mesh.vertex_count)
+            .map(|i| mesh.march_weight(i))
+            .collect::<Vec<u8>>()
+    };
+    assert_eq!(weights(&again), weights(tmdl));
     let surfaces: Vec<[u8; 4]> = cut.iter().map(|v| v.1.expect("a surface")).collect();
     // The entry is one end's or the other's, never a mix of the two.
     for entry in [0, 1] {

@@ -13532,6 +13532,16 @@ impl Renderer for PcRenderer {
                     Some((mask, p)) => {
                         let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
                         let of = (mask, gpu_key, rev);
+                        // Sent up like a mesh, and waits like one.
+                        if !gpu.has_paint(of) {
+                            let bytes = gpu_tnl::GpuTnl::paint_bytes(&mesh);
+                            if !self.memory.admits(bytes, &mut self.times) {
+                                return;
+                            }
+                            self.times.mesh_uploads += 1;
+                            self.times.mesh_upload_bytes += bytes;
+                            self.memory.grown = true;
+                        }
                         gpu.paint_stream(&self.device, &self.queue, of, &mesh, &p.surf)
                     }
                     None => 0,

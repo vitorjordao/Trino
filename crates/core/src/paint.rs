@@ -169,6 +169,32 @@ mod tests {
     }
 
     #[test]
+    fn only_what_paint_adds_over_the_model_darkens_a_color() {
+        let color = [200, 180, 160, 99];
+        let own = [1, 100, 200, 60];
+        // Saying what the model does adds nothing, nor does saying less.
+        assert_eq!(added_color(color, own, own), color);
+        assert_eq!(added_color(color, own, [2, 40, 255, 0]), color);
+        assert_eq!(wet_scale(60, 60), 255);
+        assert_eq!(wet_scale(60, 0), 255);
+        assert_eq!(wetted_color(color, 200, 100), color);
+        // Over a plain surface it is the whole paint.
+        let surf = [0, 200, 90, 180];
+        let (added, whole) = (
+            added_color(color, PLAIN_SURF, surf),
+            painted_color(color, surf),
+        );
+        assert!(
+            (0..4).all(|k| added[k].abs_diff(whole[k]) <= 2),
+            "{added:?}"
+        );
+        // The wet added over the model's own is the ratio of the two.
+        assert_eq!(wet_scale(0, 255), WET as u8);
+        let half = wetted_color([200; 4], 0, 255);
+        assert_eq!(half, [110, 110, 110, 200]);
+    }
+
+    #[test]
     fn a_mask_says_its_model_and_surfaces() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(TPNM_MAGIC);

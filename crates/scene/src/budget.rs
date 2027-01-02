@@ -708,6 +708,14 @@ impl Painted<'_> {
         blob: &|_| None,
     };
 
+    /// The mask of item `index` that lies over `model`: what a palette draw
+    /// of it binds, and so does not share a call with.
+    fn over(&self, index: usize, model: ModelId) -> Option<u32> {
+        let id = self.ids.get(index).copied().flatten()?;
+        let mask = (self.blob)(id).and_then(MaskBlob::parse)?;
+        mask.meshes().any(|(of, _)| of == model).then_some(id)
+    }
+
     /// Whether the mask of item `index` changes a color of `mesh`, the model
     /// `model` it is drawn with.
     fn recolors(&self, index: usize, model: ModelId, mesh: &Mesh) -> bool {
@@ -766,14 +774,15 @@ pub fn estimate_painted<'m>(
     let mut reasons: Vec<(RspReject, u32)> = Vec::new();
     let mut gpu_reasons: Vec<(GpuReject, u32)> = Vec::new();
     let mut pc_reasons: Vec<(PcGpuReject, u32)> = Vec::new();
-    // The Web's calls: (pipeline, model, texture) groups, and the
-    // pipelines used as bits.
-    let mut web_groups: Vec<(u8, u32, u32)> = Vec::new();
+    // The Web's calls: (pipeline, model, texture, painted mask) groups, and
+    // the pipelines used as bits.
+    let mut web_groups: Vec<(u8, u32, u32, Option<u32>)> = Vec::new();
     let mut web_pipes = 0u8;
-    let mut web_call = |pipe: u8, model: u32, texture: u32| {
+    let mut web_call = |pipe: u8, model: u32, texture: u32, mask: Option<u32>| {
         web_pipes |= 1 << pipe;
-        if pipe == WEB_WATER || !web_groups.contains(&(pipe, model, texture)) {
-            web_groups.push((pipe, model, texture));
+        let group = (pipe, model, texture, mask);
+        if pipe == WEB_WATER || !web_groups.contains(&group) {
+            web_groups.push(group);
         }
     };
     for (index, item) in resolved.items.iter().enumerate() {
@@ -808,7 +817,7 @@ pub fn estimate_painted<'m>(
             LodPick::Model(id) => id,
             LodPick::Impostor(imp) => {
                 b.billboards += 1;
-                web_call(WEB_TRIS, 0, imp.sprite.0);
+                web_call(WEB_TRIS, 0, imp.sprite.0, None);
                 b.paths.push(DrawPath {
                     name: item.name.clone(),
                     path: RenderPath::Impostor,
@@ -985,6 +994,7 @@ pub fn estimate_painted<'m>(
                             pipe,
                             id.0 ^ (slot as u32).wrapping_mul(0x9E37_79B1),
                             texture,
+                            mesh.surf_palette().and_then(|_| masks.over(index, id)),
                         );
                         b.pc_gpu_draws += 1;
                         b.pc_gpu_tris += (mesh.index_count / 3) as u32;
@@ -992,7 +1002,7 @@ pub fn estimate_painted<'m>(
                     }
                     Err(r) => {
                         let texture = mesh.texture_for(params).map_or(0, |t| t.0);
-                        web_call(WEB_TRIS, 0, texture);
+                        web_call(WEB_TRIS, 0, texture, None);
                         b.cpu_draws += 1;
                         b.cpu_tnl.add(&stats);
                         count(&mut pc_reasons, r);

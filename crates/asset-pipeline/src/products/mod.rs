@@ -31,8 +31,8 @@ pub mod world;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use trino_core::props::NO_NODE;
@@ -79,6 +79,36 @@ pub trait MeshSource: Sync {
     /// have no project.
     fn assets(&self) -> Option<PathBuf> {
         None
+    }
+    /// What the painted masks keep of this source between runs. `None`: each
+    /// run reads it again.
+    fn kept(&self) -> Option<&Kept> {
+        None
+    }
+}
+
+/// The palettes read and the consoles' meshes with their surfaces kept, which
+/// painted copies are folded from: as fresh as the source that holds them.
+#[derive(Default)]
+pub struct Kept {
+    pub(crate) palettes: crate::palette::PaletteMemo,
+    surfaces: Mutex<BTreeMap<String, Arc<crate::model::MeshData>>>,
+}
+
+impl Kept {
+    /// The mesh of the model `name`, `made` the first time it is asked for.
+    pub(crate) fn surfaces(
+        &self,
+        name: &str,
+        made: impl FnOnce() -> Result<crate::model::MeshData, String>,
+    ) -> Result<Arc<crate::model::MeshData>, String> {
+        let mut held = self.surfaces.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mesh) = held.get(name) {
+            return Ok(mesh.clone());
+        }
+        let mesh = Arc::new(made()?);
+        held.insert(name.to_string(), mesh.clone());
+        Ok(mesh)
     }
 }
 

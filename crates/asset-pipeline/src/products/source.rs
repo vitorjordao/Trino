@@ -10,7 +10,7 @@ use std::sync::{Arc, OnceLock};
 
 use trino_scene::Target;
 
-use super::{MeshSource, key};
+use super::{Kept, MeshSource, key};
 use crate::{Manifest, Platform};
 
 /// A baked model's bytes and their hash; `None` for one that does not bake.
@@ -24,8 +24,9 @@ struct Bakes {
     manifest: Arc<Manifest>,
     /// Per model of the manifest, once asked for.
     models: BTreeMap<String, OnceLock<Baked>>,
-    /// One read of each surface palette, however many models name it.
-    palettes: crate::palette::PaletteMemo,
+    /// One read of each surface palette, however many models name it, and
+    /// what painted masks are folded from.
+    kept: Kept,
 }
 
 /// The meshes `target` draws: its platform's bakes, less the models the
@@ -49,7 +50,7 @@ impl SourceMeshes {
             platform: Platform::of(target),
             manifest,
             models,
-            palettes: crate::palette::PaletteMemo::default(),
+            kept: Kept::default(),
         };
         SourceMeshes {
             bakes: Arc::new(bakes),
@@ -111,7 +112,7 @@ impl Bakes {
         // white.)
         let mut opts = self
             .manifest
-            .model_options(&self.assets, self.platform, name, decl, &self.palettes)
+            .model_options(&self.assets, self.platform, name, decl, &self.kept.palettes)
             .ok()?;
         opts.grading = self
             .manifest
@@ -141,5 +142,9 @@ impl MeshSource for SourceMeshes {
 
     fn assets(&self) -> Option<PathBuf> {
         Some(self.bakes.assets.clone())
+    }
+
+    fn kept(&self) -> Option<&Kept> {
+        Some(&self.bakes.kept)
     }
 }

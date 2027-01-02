@@ -8,6 +8,8 @@ mod surface_ref;
 
 use common::{headless, model, px};
 use trino_asset_pipeline::paint::{mask_blob, push_mask};
+use trino_core::lit::LinearLight;
+use trino_core::math3d::Quat;
 use trino_core::paint::{own_section, wet_scale};
 use trino_core::palette::{
     ENTRY_USED, PaletteId, PalettePoint, PaletteTexel, SurfacePalette, array_layers,
@@ -26,8 +28,9 @@ const DIRT_COLOR: [u8; 4] = [40, 200, 60, 255];
 /// Flat normal, fully rough, half high.
 const MAPS: [u8; 4] = [128, 128, 255, 128];
 const CORNERS: [[f32; 3]; 3] = [[-1.1, -0.9, 0.0], [0.0, 1.0, 0.0], [1.2, -0.8, 0.0]];
-/// The model's own surfaces: one entry, no dirt.
-const OWN: [[u8; 4]; 3] = [[0, 0, 255, 0]; 3];
+/// The model's own surfaces: one entry, some dirt (which a mask that says
+/// the same must not lay on a second time).
+const OWN: [[u8; 4]; 3] = [[0, 128, 255, 0]; 3];
 const MASK: u32 = 7;
 
 fn id() -> PaletteId {
@@ -64,6 +67,11 @@ fn table() -> Vec<u8> {
 
 /// A triangle with UVs, and a `SURF` of [`OWN`] when `palette`.
 fn mesh(palette: bool) -> Vec<u8> {
+    mesh_of(palette.then_some(OWN))
+}
+
+/// The same with `surf` for its `SURF`, if any.
+fn mesh_of(surf: Option<[[u8; 4]; 3]>) -> Vec<u8> {
     let mut out = b"TMDL".to_vec();
     out.extend_from_slice(&3u32.to_le_bytes());
     out.extend_from_slice(&3u32.to_le_bytes());
@@ -82,12 +90,12 @@ fn mesh(palette: bool) -> Vec<u8> {
     for v in [0.0f32, 1.0, 0.5, 0.0, 1.0, 1.0] {
         out.extend_from_slice(&v.to_le_bytes());
     }
-    if palette {
+    if let Some(surf) = surf {
         out.extend_from_slice(b"SURF");
         out.extend_from_slice(&20u32.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&id().0.to_le_bytes());
-        out.extend(OWN.as_flattened());
+        out.extend(surf.as_flattened());
     }
     out
 }
@@ -316,4 +324,96 @@ fn a_console_profile_adds_only_what_the_paint_adds() {
     );
     assert!(r.upload_mask(MASK, &blob([[0, 255, 255, 0]; 3])));
     assert!(frame(&mut r, twin, Some(MASK)) != bare, "the painted dirt");
+}
+
+/// Painted instances of one mesh, each with its own mask, and an unpainted
+/// one, in one frame: each draws as a mesh holding those surfaces, lit, in the
+/// classic light and in the linear one.
+#[test]
+fn painted_instances_of_a_frame_each_keep_their_own_surfaces() {
+    let _gpu = gpu();
+    let Some((mut r, walled, _)) = renderer() else {
+        return;
+    };
+    let surfaces = [[[2, 0, 255, 0]; 3], [[1, 255, 255, 0]; 3]];
+    let [a, b] = ["models/a", "models/b"].map(model);
+    for (i, (reference, surf)) in [a, b].into_iter().zip(surfaces).enumerate() {
+        r.upload_mesh(reference, mesh_of(Some(surf)));
+        assert!(r.upload_mask(MASK + i as u32, &mask_blob(walled, &surf)));
+    }
+    let lit = ModelParams {
+        shading: Shading::Gouraud,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    let draw = |r: &mut PcRenderer, draws: [(ModelId, Option<u32>); 3], linear: bool| {
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera());
+        r.set_linear_light(linear.then_some(&LinearLight::DEFAULT));
+        for ((id, mask), x) in draws.into_iter().zip([-1.0, 0.0, 1.0]) {
+            let small = Vec3::new(0.4, 0.4, 0.4);
+            let at = Mat34::from_trs(Vec3::new(x, 0.0, 0.0), Quat::IDENTITY, small);
+            r.set_draw_mask(mask);
+            r.draw_model_matrix(id, &at, Material::VertexLit, &lit);
+        }
+        r.set_draw_mask(None);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let mut classic = [Vec::new(), Vec::new()];
+    for linear in [false, true] {
+        for (path, hw) in [true, false].into_iter().enumerate() {
+            r.set_hw_tnl(hw);
+            let painted = [
+                (walled, Some(MASK)),
+                (walled, Some(MASK + 1)),
+                (walled, None),
+            ];
+            let painted = draw(&mut r, painted, linear);
+            assert_eq!(r.stats().tnl.pc_gpu_draws == 3, hw);
+            let want = draw(&mut r, [(a, None), (b, None), (walled, None)], linear);
+            assert!(painted == want, "hardware {hw}, linear {linear}");
+            match linear {
+                false => classic[path] = want,
+                true => assert!(want != classic[path], "no linear light: hardware {hw}"),
+            }
+        }
+    }
+}
+
+/// A painted instance's surface stream is video memory like a mesh: counted,
+/// held to the upload budget, and gone with its mesh.
+#[test]
+fn a_painted_instances_stream_is_counted_budgeted_and_let_go() {
+    let _gpu = gpu();
+    let Some((mut r, walled, _)) = renderer() else {
+        return;
+    };
+    r.set_hw_tnl(true);
+    frame(&mut r, walled, None);
+    let (bare, made) = (r.video_memory().meshes, r.mesh_buffers_created());
+    assert!(r.upload_mask(MASK, &mask_blob(walled, &[[2, 0, 255, 0]; 3])));
+    frame(&mut r, walled, Some(MASK));
+    // Three corners of eight bytes.
+    assert_eq!(r.video_memory().meshes, bare + 24);
+    assert_eq!(r.mesh_buffers_created(), made + 1);
+    // The mesh again: its streams were over the one that went.
+    r.upload_mesh(walled, mesh(true));
+    frame(&mut r, walled, None);
+    assert_eq!(r.video_memory().meshes, bare);
+
+    // Two new masks in a frame, and room for one: the other's draw waits.
+    r.set_mesh_upload_budget(Some(1));
+    assert!(r.upload_mask(MASK, &mask_blob(walled, &[[2, 0, 255, 0]; 3])));
+    assert!(r.upload_mask(MASK + 1, &mask_blob(walled, &[[1, 0, 255, 0]; 3])));
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&camera());
+    for mask in [MASK, MASK + 1] {
+        r.set_draw_mask(Some(mask));
+        r.draw_model_matrix(walled, &Mat34::IDENTITY, Material::VertexLit, &params());
+    }
+    r.set_draw_mask(None);
+    r.end_frame();
+    assert_eq!(r.frame_times().meshes_waiting, 1);
+    assert_eq!(r.video_memory().meshes, bare + 24);
 }

@@ -119,7 +119,9 @@ follow with the products. A debug view (ADR 0119) shows the painted colors.
 `Entry` paint changes no color of a model without a palette: the bake says so, and the draw
 stays on the GPU path, as does one whose colors weigh surface layers (`vertex_weights`: those are no
 look to recolor; the bake and the brush say those parts draw unpainted). A mask takes 4
-bytes a vertex, and 4 more for its colors once drawn. A mask nothing names any more is
+bytes a vertex, and 4 more for its colors once drawn. A palette instance on the GPU path also
+has a stream of 8 bytes a triangle corner: it is video memory like a mesh's (counted, held to
+the upload budget, let go with its mesh or mask). A mask nothing names any more is
 removed (the editor's view, an unloaded group).
 
 ### 6. Consoles: a copy of the model per distinct mask
@@ -129,7 +131,8 @@ names the copy. Nothing runs on the console for it. Identical masks share a copy
 model's copy is folded again from its surfaces, painted: a console shows an entry as its
 mean color and tint group, dirt as the palette's dirt mean and occlusion as a darkening. A
 level of detail is simplified with its surfaces kept, so its painted copy's triangles can
-differ a little from the unpainted level's. The levels
+differ a little from the unpainted level's. A copy is made only where the folded colors
+change: two surfaces of one mean color and tint make none. The levels
 of detail get painted copies too. `cargo xtask scene check` plans each console tier's memory with
 the copies and fails past the budget.
 

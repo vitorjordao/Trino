@@ -144,8 +144,9 @@ struct Instance {
     was: Option<Vec<u8>>,
     paint: Paint,
     stroke: Stroke,
-    /// What the model says of each vertex, and its automatic masks over that
-    /// once they are worked out.
+    /// What the model itself says of each vertex.
+    own: Vec<[u8; 4]>,
+    /// That, and the automatic masks over it once they are worked out.
     base: Vec<[u8; 4]>,
     auto: Vec<AutoMask>,
     /// It starts from a stroke no file holds yet.
@@ -534,8 +535,8 @@ impl Brush {
             let id = asset_id(&format!("brush/{}", i.path));
             let mut blob = mask_blob(i.model, &surf);
             // (A palette model's own surfaces, for a console view's twin.)
-            if i.base.iter().any(|&s| s != PLAIN_SURF) {
-                push_mask(&mut blob, own_section(i.model), &i.base);
+            if i.own.iter().any(|&s| s != PLAIN_SURF) {
+                push_mask(&mut blob, own_section(i.model), &i.own);
             }
             let blob = Some(blob);
             self.version += 1;
@@ -937,6 +938,7 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
             .filter(|_| !kept && held.is_none())
             .map(str::to_string);
         let world = own.placed(&item.matrix);
+        let own_surf = own_surfaces(tmdl, own.positions.len());
         let (lo, hi) = box_of(world.positions.iter().copied().map(vec));
         claimed.insert(path.clone());
         out.push(Instance {
@@ -947,7 +949,8 @@ fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
             lo,
             hi,
             stroke: Stroke::new(&paint, s.channel, s.tool, s.byte()),
-            base: own_surfaces(tmdl, own.positions.len()),
+            own: own_surf.clone(),
+            base: own_surf,
             auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
             world,
             path,
@@ -1078,5 +1081,58 @@ mod tests {
         assert!(ray_box(Vec3::new(0.5, 1.0, 0.5), down, flat.0, flat.1).is_some());
         assert_eq!(box_distance(Vec3::new(0.5, 1.0, 0.5), lo, hi), 0.0);
         assert_eq!(box_distance(Vec3::new(4.0, 2.0, 5.0), lo, hi), 5.0);
+    }
+
+    /// The brush's preview of an instance an automatic mask dirtied, its model
+    /// saying `own` of its three vertices: the mask it would upload.
+    fn preview_over(own: [u8; 4]) -> Vec<u8> {
+        let world = PaintMesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            indices: vec![0, 1, 2],
+        };
+        let paint = Paint::new(&world);
+        let mut brush = Brush::default();
+        brush.stroke.push(Instance {
+            item: 0,
+            owner: vec![0],
+            name: "wall".into(),
+            model: ModelId(7),
+            lo: [0.0; 3],
+            hi: [1.0; 3],
+            path: "paint/wall".into(),
+            named: false,
+            shared: None,
+            was: None,
+            stroke: Stroke::new(&paint, Channel::Dirt, Tool::Paint, 255),
+            paint,
+            own: vec![own; 3],
+            // What `Loaded::Auto` leaves in it.
+            base: vec![[own[0], 200, own[2], own[3]]; 3],
+            auto: Vec::new(),
+            world,
+            held: false,
+            changed: true,
+            stale: true,
+        });
+        brush.show();
+        brush.previews[0].blob.take().unwrap()
+    }
+
+    #[test]
+    fn a_preview_adds_the_automatic_masks_over_the_models_own_surfaces() {
+        // No palette: no section of the model's own, or the renderer would
+        // take the automatic dirt for the model's and draw none of it.
+        let blob = preview_over(PLAIN_SURF);
+        let mask = trino_core::paint::MaskBlob::parse(&blob).unwrap();
+        assert_eq!(mask.surf, [[0, 200, 255, 0]; 3]);
+        assert_eq!(mask.meshes().count(), 1);
+        // A palette's: its `SURF`, without the automatic dirt.
+        let own = [2, 10, 255, 0];
+        let blob = preview_over(own);
+        let mask = trino_core::paint::MaskBlob::parse(&blob).unwrap();
+        let held: Vec<_> = mask.meshes().collect();
+        assert_eq!(held[1].0, own_section(ModelId(7)));
+        assert_eq!(held[1].1, [own; 3]);
     }
 }

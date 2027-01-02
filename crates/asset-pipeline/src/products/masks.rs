@@ -12,10 +12,12 @@
 //! is: joined, it would lose what this stage put on it. A proxy takes the
 //! model's own colors.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use trino_core::paint::{own_section, painted_color, wetted_color};
 use trino_core::{ModelId, asset_id};
@@ -34,7 +36,8 @@ use crate::paint::{
     Channel, PLAIN, Paint, PaintMesh, add_mask, ground_amount, look, mask_blob, moss_amount,
     occlusion_amount, paint_over, push_mask, recolored, transfer, wet_amount,
 };
-use crate::palette::{PaletteBake, PaletteMemo};
+use crate::palette::{self, PaletteBake, PaletteMemo};
+use crate::record::model_inputs;
 
 type Triangle = [[f32; 3]; 3];
 
@@ -251,16 +254,28 @@ struct Palette {
 struct Console {
     source: PathBuf,
     opts: ModelOptions,
-    mesh: MeshData,
+    mesh: Arc<MeshData>,
+    /// `mesh` folded with its own surfaces, once asked for.
+    bare: OnceCell<Vec<u8>>,
 }
 
 impl Console {
+    /// The model as it is folded with nothing painted: what a painted copy
+    /// is compared with, and may equal (two surfaces of the same colors).
+    fn bare(&self) -> Result<&[u8], String> {
+        if let Some(bare) = self.bare.get() {
+            return Ok(bare);
+        }
+        let bare = self.painted(&self.mesh.surf)?;
+        Ok(self.bare.get_or_init(|| bare))
+    }
+
     /// The console's model with `surf` for its surfaces.
     fn painted(&self, surf: &[[u8; 4]]) -> Result<Vec<u8>, String> {
         if surf.len() != self.mesh.surf.len() {
             return Err("its mesh and its paint disagree".to_string());
         }
-        let mut mesh = self.mesh.clone();
+        let mut mesh = MeshData::clone(&self.mesh);
         for ((color, own), s) in mesh.colors.iter_mut().zip(&self.mesh.surf).zip(surf) {
             *color = wetted_color(*color, own[3], s[3]);
         }
@@ -305,7 +320,10 @@ impl Palettes {
     }
 
     fn read(&self, input: &Input<'_, '_>, name: &str) -> Result<Option<Palette>, String> {
-        let Some(bake) = palette_bake(input.req, name, &self.memo)? else {
+        // What the meshes' source keeps between runs, else this run's own.
+        let kept = input.req.meshes.kept();
+        let memo = kept.map_or(&self.memo, |k| &k.palettes);
+        let Some(bake) = palette_bake(input.req, name, memo)? else {
             return Ok(None);
         };
         if bake.console.is_none() {
@@ -321,21 +339,30 @@ impl Palettes {
             return Ok(None);
         };
         let platform = crate::Platform::of(input.req.target);
-        let mut opts = manifest.model_options(&assets, platform, key, decl, &self.memo)?;
+        let mut opts = manifest.model_options(&assets, platform, key, decl, memo)?;
         opts.grading = manifest.console_grading(&assets, platform, decl.grading.as_deref())?;
         let source = crate::resolve_source(&assets, platform, &decl.file)
             .map_err(|e| format!("`{name}`: {e}"))?;
-        let mesh = surfaces_mesh(&source, &opts)?;
+        let mesh = match kept {
+            Some(kept) => kept.surfaces(name, || surfaces_mesh(&source, &opts))?,
+            None => Arc::new(surfaces_mesh(&source, &opts)?),
+        };
         Ok(Some(Palette {
             bake,
-            console: Some(Console { source, opts, mesh }),
+            console: Some(Console {
+                source,
+                opts,
+                mesh,
+                bare: OnceCell::new(),
+            }),
         }))
     }
 }
 
 /// What the palettes of the painted items' models add to the products' key:
-/// their surfaces and, for a console, the colors they fold to (a painted copy
-/// may take a surface its model's own mesh never shows).
+/// their surfaces and, for a console, every file a painted copy is folded
+/// from (it may take a surface its model's own mesh never shows, and over the
+/// wet the master says, which the console's mesh does not hold).
 pub(super) fn hash_palettes(h: &mut Fnv, resolved: &trino_scene::Resolved, req: &Request<'_>) {
     let mut names = BTreeSet::new();
     for item in &resolved.items {
@@ -348,16 +375,40 @@ pub(super) fn hash_palettes(h: &mut Fnv, resolved: &trino_scene::Resolved, req: 
             _ => None,
         }));
     }
-    let memo = PaletteMemo::default();
+    let Some(assets) = req.meshes.assets() else {
+        return;
+    };
+    let platform = crate::Platform::of(req.target);
+    let console = !matches!(platform, crate::Platform::Pc | crate::Platform::Web);
     let mut said = String::new();
+    let mut files = BTreeSet::new();
     for name in names {
-        match palette_bake(req, name, &memo) {
-            Ok(None) => {}
-            Ok(Some(bake)) => _ = write!(said, "{name}{bake:?}"),
-            Err(e) => said.push_str(&e),
+        let decl = name.strip_prefix("models/");
+        let Some(decl) = decl.and_then(|key| req.manifest.models.get(key)) else {
+            continue;
+        };
+        let Some(logical) = &decl.palette else {
+            continue;
+        };
+        let _ = write!(said, "{name}{decl:?}");
+        let palette = palette::key_inputs(&assets, req.manifest, platform, logical);
+        let master = match console {
+            true => model_inputs(&assets, platform, &decl.file),
+            false => Some(Vec::new()),
+        };
+        match (palette, master) {
+            (Some((sprites, palette)), Some(master)) => {
+                said.push_str(&sprites);
+                files.extend(palette.into_iter().chain(master));
+            }
+            _ => said.push_str("?unreadable"),
         }
     }
     h.str(&said);
+    for file in files {
+        h.str(&file);
+        h.bytes(&std::fs::read(assets.join(&file)).unwrap_or_default());
+    }
 }
 
 fn is_painted(item: &DrawItem) -> bool {
@@ -524,13 +575,24 @@ fn copy(
     report: &mut StageReport,
 ) -> Result<Option<usize>, String> {
     // (What the copy is named by: its colors, and for a palette model, whose
-    // tint groups change with them, all of it.)
-    let (identity, tmdl) = match palette.and_then(|p| p.console.as_ref()) {
-        Some(console) => {
+    // tint groups or surfaces change with them, all of it.)
+    let (identity, tmdl) = match palette.map(|p| p.console.as_ref()) {
+        Some(Some(console)) => {
             if surf == console.mesh.surf {
                 return Ok(None);
             }
             let tmdl = console.painted(surf)?;
+            if tmdl == console.bare()? {
+                return Ok(None);
+            }
+            (tmdl.clone(), tmdl)
+        }
+        // On the PC and the Web the copy draws the palette too.
+        Some(None) => {
+            if surf == mesh.surf {
+                return Ok(None);
+            }
+            let tmdl = repainted(mesh.clone(), &mesh.surf, surf)?;
             (tmdl.clone(), tmdl)
         }
         None => {
@@ -599,6 +661,21 @@ fn paint_levels(
     Ok(())
 }
 
+const DISAGREE: &str = "its mesh and its paint disagree";
+
+/// A PC or Web copy of a palette mesh, which draws the palette too: its
+/// surfaces are `surf`, and the wet they add to `own` darkens its colors.
+fn repainted(mut mesh: MeshData, own: &[[u8; 4]], surf: &[[u8; 4]]) -> Result<Vec<u8>, String> {
+    if mesh.positions.len() != surf.len() || own.len() != surf.len() {
+        return Err(DISAGREE.to_string());
+    }
+    for ((color, own), s) in mesh.colors.iter_mut().zip(own).zip(surf) {
+        *color = wetted_color(*color, own[3], s[3]);
+    }
+    mesh.surf = surf.to_vec();
+    mesh.encode()
+}
+
 /// The mesh of `there`, a copy an earlier stage made, with `surf` painted
 /// over it: `None` when nothing changes.
 fn painted_over(
@@ -607,7 +684,7 @@ fn painted_over(
     palette: Option<&Palette>,
     surf: &[[u8; 4]],
 ) -> Result<Option<Vec<u8>>, String> {
-    let disagree = || "its mesh and its paint disagree".to_string();
+    let disagree = || DISAGREE.to_string();
     let mesh = MeshData::from_tmdl(there)?;
     let Some(palette) = palette else {
         let colors: Vec<[u8; 4]> = (mesh.colors.iter())
@@ -623,21 +700,17 @@ fn painted_over(
         return Ok(None);
     }
     let Some(console) = &palette.console else {
-        // The copy draws the palette too: its surfaces are the painted ones.
-        if mesh.positions.len() != surf.len() {
-            return Err(disagree());
-        }
-        let mut mesh = mesh;
-        for ((color, own), s) in mesh.colors.iter_mut().zip(&own.base).zip(surf) {
-            *color = wetted_color(*color, own[3], s[3]);
-        }
-        mesh.surf = surf.to_vec();
-        return mesh.encode().map(Some);
+        return repainted(mesh, &own.base, surf).map(Some);
     };
     // Its colors are already folded: what the earlier stage did to them
     // (a burn multiplies) goes over the painted ones.
-    let bare = MeshData::from_tmdl(&console.painted(&console.mesh.surf)?)?;
-    let mut painted = MeshData::from_tmdl(&console.painted(surf)?)?;
+    let painted = console.painted(surf)?;
+    let bare = console.bare()?;
+    if painted == bare {
+        return Ok(None);
+    }
+    let bare = MeshData::from_tmdl(bare)?;
+    let mut painted = MeshData::from_tmdl(&painted)?;
     if painted.colors.len() != mesh.colors.len() || bare.colors.len() != mesh.colors.len() {
         return Err(disagree());
     }
@@ -903,7 +976,7 @@ pub(crate) fn run(input: &Input<'_, '_>, burns: &Burns, out: &mut Products) {
             report.decisions.push(match input.req.target {
                 Target::Pc | Target::Web => format!(
                     "{painted} painted instance(s), {} mask(s): each is a draw of its own, on the \
-                     CPU T&L",
+                     CPU T&L where the model has no palette",
                     out.blobs.len() - blobs
                 ),
                 _ => format!(

@@ -1580,6 +1580,14 @@ impl GpuTnl {
     /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
+        let paints = &mut self.paints;
+        self.paint_of.retain(|&(_, of), &mut (_, number)| {
+            let stays = (of >> 8) != model as u64;
+            if !stays {
+                paints.remove(&number);
+            }
+            stays
+        });
         self.count_kept();
     }
 
@@ -1593,8 +1601,11 @@ impl GpuTnl {
     /// `sure` says.
     pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
         self.meshes.retain(|k, _| sure((*k >> 8) as u32));
-        // (A run's buffer may be the refused one: it is written again.)
+        // (A run's buffer may be the refused one: it is written again, and
+        // so are the painted instances' streams.)
         self.plants.clear();
+        self.paints.clear();
+        self.paint_of.clear();
         self.count_kept();
     }
 
@@ -1603,11 +1614,12 @@ impl GpuTnl {
         self.meshes.contains_key(&key)
     }
 
-    /// Resident vertex and index bytes (every uploaded mesh), and the kept
-    /// plants' instances.
+    /// Resident vertex and index bytes (every uploaded mesh), the kept
+    /// plants' instances and the painted instances' surface streams.
     pub fn resident_bytes(&self) -> u64 {
         let meshes: u64 = self.meshes.values().map(|m| m.bytes).sum();
-        meshes + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
+        let paints: u64 = self.paints.values().map(wgpu::Buffer::size).sum();
+        meshes + paints + self.plants.values().map(|p| p.buf.size()).sum::<u64>()
     }
 
     /// [`shares_vertices`], but under a view that tells a triangle's corners
@@ -1757,6 +1769,12 @@ impl GpuTnl {
         }
     }
 
+    /// Whether [`paint_stream`](Self::paint_stream) of the same would make
+    /// nothing.
+    pub(super) fn has_paint(&self, (mask, model, rev): (u32, u64, u64)) -> bool {
+        (self.paint_of.get(&(mask, model))).is_some_and(|&(made, _)| made == rev)
+    }
+
     /// The stream of `mesh` painted by mask `mask` (`surf`, per vertex of the
     /// mesh): made once for the mesh's revision, and named by the number a
     /// [`DrawKey`] takes.
@@ -1783,6 +1801,7 @@ impl GpuTnl {
             mapped_at_creation: false,
         });
         queue.write_buffer(&buf, 0, bytes);
+        self.buffers_created += 1;
         self.paints_made += 1;
         let number = self.paints_made;
         self.paints.insert(number, buf);
@@ -1799,6 +1818,11 @@ impl GpuTnl {
             }
             of != mask
         });
+    }
+
+    /// What the surface stream of a painted instance of `mesh` takes.
+    pub(super) fn paint_bytes(mesh: &Mesh<'_>) -> u32 {
+        (mesh.index_count / 3 * 3 * std::mem::size_of::<super::palette::SurfVertex>()) as u32
     }
 
     /// The surfaces a palette draw of `mesh` reads.

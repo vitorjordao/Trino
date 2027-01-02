@@ -1930,9 +1930,10 @@ topology = { allow = ["islands"], reason = "many closed pieces that touch" }
 
 # House A's two front corners, which a walker passes at an arm's length: the same
 # stones with their edges broken (issue #368). Every other house keeps them plain:
-# 440 triangles a corner, against tens of thousands here.
+# 440 triangles a corner, against about 11,000 here at one division (38,144 at two,
+# which looked the same at 2 m and cost 1.3 ms more of GPU at `threshold`).
 [models.street_corner_stone_worn]
-relief_edges = { material = "materials/old-street/dressed-relief", width = 0.05, divisions = 2, angle = 40 }
+relief_edges = { material = "materials/old-street/dressed-relief", width = 0.05, divisions = 1, angle = 40 }
 file = "models/old_street/street_corner_stone.glb"
 mirror_x = true
 submeshes = true

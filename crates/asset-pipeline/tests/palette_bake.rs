@@ -751,6 +751,120 @@ fn scene_check_names_what_a_palette_model_lacks() {
     assert!(has(&all, "wall", "index 1 (3 vertices)"), "{all}");
 }
 
+/// A palette model needs no `texture` to keep its UVs, so the material whose
+/// palette it draws with is read, and nothing says otherwise.
+#[test]
+fn a_correct_palette_scene_checks_with_no_problem() {
+    use trino_asset_pipeline::scene_check::{Checker, scene_files};
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let write = |file: &str, text: &str| {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/materials/town.material.ron",
+        r#"(version: 1, palette: (set: "surfaces/town"))"#,
+    );
+    write(
+        "scenes/street.scene.ron",
+        r##"(version: 18, name: "street", entities: [
+            (name: "wall", model: Some((path: "models/wall",
+                material: Some("materials/town")))),
+        ])"##,
+    );
+    let lib = trino_scene::Library::load(dir.path());
+    let mut check = Checker::new(dir.path(), &lib);
+    for file in scene_files(dir.path()) {
+        check.scene_file(&file);
+    }
+    let said: Vec<_> = check
+        .report
+        .problems
+        .iter()
+        .map(|p| p.message.clone())
+        .collect();
+    assert!(said.is_empty(), "{said:?}");
+
+    // A parallax that names no palette is said: its pipeline waits for the
+    // frame that draws it.
+    write(
+        "assets/materials/town.material.ron",
+        r#"(version: 1, maps: (height: "sprites/h", relief_mm: 40), parallax: (depth_mm: 40))"#,
+    );
+    let lib = trino_scene::Library::load(dir.path());
+    let mut check = Checker::new(dir.path(), &lib);
+    for file in scene_files(dir.path()) {
+        check.scene_file(&file);
+    }
+    assert!(
+        (check.report.problems.iter()).any(|p| p.message.contains("no `palette:`")),
+        "{:?}",
+        check
+            .report
+            .problems
+            .iter()
+            .map(|p| &p.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A proxy refuses a palette model for the same reason: it would show its
+/// surfaces no more. A model without them gets one.
+#[test]
+fn a_palette_model_gets_no_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let manifest = trino_asset_pipeline::Manifest::load(&root.join("manifest.toml")).unwrap();
+    let models: std::collections::BTreeMap<_, _> = ["wall", "plain"]
+        .map(|n| (format!("models/{n}"), model(&loaded, n).tmdl.clone()))
+        .into_iter()
+        .collect();
+    let lib = Library::default();
+    for (name, proxied) in [("wall", false), ("plain", true)] {
+        let parts: String = (0..4)
+            .map(|i| {
+                format!(
+                    r#"(name: "p{i}", static: true,
+                        transform: (pos: ({i}.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                        model: Some((path: "models/{name}"))),"#
+                )
+            })
+            .collect();
+        let text = format!(
+            r#"(version: 18, name: "s", entities: [
+                (name: "house", static: true, proxy: Auto, children: [{parts}]),
+            ])"#
+        );
+        let scene = Scene::from_ron(&text).unwrap();
+        let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+        let meshes = MapMeshes {
+            models: &models,
+            project: dir.path(),
+        };
+        let made = products::generate(
+            &resolved,
+            &Request {
+                scene: "s",
+                target: Target::Pc,
+                lib: &lib,
+                manifest: &manifest,
+                meshes: &meshes,
+                stages: Stages(Stages::PROXIES.0),
+                cancel: None,
+            },
+        );
+        assert_eq!(
+            !made.models.is_empty(),
+            proxied,
+            "{name}: {:?}",
+            made.report
+        );
+    }
+}
+
 /// An entity's tints are those of the palette its model is drawn with, which
 /// the manifest alone or a submesh's material may name.
 #[test]
@@ -825,5 +939,77 @@ fn the_maps_take_flip_green_and_linear_mips() {
         texel(true)[3].abs_diff(128) <= 3,
         "a plain mean: {:?}",
         texel(true)
+    );
+}
+
+/// A relief strip adds vertices to a palette model, and each has the surface,
+/// dirt, occlusion and wet of the edge it was cut from (issue #368 over
+/// #367).
+#[test]
+fn a_relief_strip_keeps_a_palette_models_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    // A front and a top that meet in one sharp edge; dirty on top only.
+    let mut g = Gltf::new();
+    let positions = g.f32s(
+        "VEC3",
+        &[
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, //
+            0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, -0.5, 0.0, 1.0, -0.5,
+        ],
+    );
+    let normals = g.f32s(
+        "VEC3",
+        &[[[0.0, 0.0, 1.0]; 4], [[0.0, 1.0, 0.0]; 4]]
+            .as_flattened()
+            .concat(),
+    );
+    let uv = g.f32s("VEC2", &[0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0].repeat(2));
+    let entries = g.f32s("SCALAR", &[[0.0; 4], [1.0; 4]].concat());
+    let dirt = g.f32s("SCALAR", &[[0.0; 4], [1.0; 4]].concat());
+    let open = g.f32s("SCALAR", &[1.0; 8]);
+    let indices = g.u16s("SCALAR", &[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    g.write(
+        &root.join("shared/models/corner.gltf"),
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes":
+  {{"POSITION": {positions}, "NORMAL": {normals}, "TEXCOORD_0": {uv},
+    "_ENTRY": {entries}, "_DIRT": {dirt}, "_OCCL": {open}}}, "indices": {indices}}}]}}]"#
+        ),
+    );
+    write_png(
+        &root.join("shared/sprites/joints.png"),
+        SIDE,
+        SIDE,
+        [0, 0, 0, 255],
+    );
+    std::fs::create_dir_all(root.join("materials")).unwrap();
+    std::fs::write(
+        root.join("materials/stone.material.ron"),
+        r#"(version: 1, maps: (height: "sprites/joints", relief_mm: 40))"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("manifest.toml"),
+        manifest(
+            "[sprites.joints]\nfile = \"sprites/joints.png\"\nkind = \"height\"\n\
+             [models.corner]\nfile = \"models/corner.gltf\"\npalette = \"surfaces/town\"\n\
+             relief_edges = { material = \"materials/stone\", width = 0.2, divisions = 4 }\n",
+        ),
+    )
+    .unwrap();
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let cut = vertices(&model(&loaded, "corner").tmdl);
+    assert!(cut.len() > 8, "nothing was cut: {}", cut.len());
+    let surfaces: Vec<[u8; 4]> = cut.iter().map(|v| v.1.expect("a surface")).collect();
+    // The entry is one end's or the other's, never a mix of the two.
+    for entry in [0, 1] {
+        assert!(surfaces.iter().any(|s| s[0] == entry), "no entry {entry}");
+    }
+    assert!(surfaces.iter().all(|s| s[0] <= 1), "{surfaces:?}");
+    assert!(
+        surfaces.iter().all(|s| s[2] == surfaces[0][2]),
+        "{surfaces:?}"
     );
 }

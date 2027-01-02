@@ -1153,6 +1153,9 @@ impl Report {
         );
         if let Some(t) = &self.texel {
             s += &texel_text(t);
+            if self.surf.is_some() {
+                s += "    palette surfaces: not measured (`span_m` is their size)\n";
+            }
         }
         s += &format!(
             "  topology: {}\n",

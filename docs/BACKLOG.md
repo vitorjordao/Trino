@@ -137,7 +137,6 @@ shipping a 3D game first**, then by cost:
     (`scene_player.rs::the_recap_covers_the_old_street_load`).
   - The Web without block compression uploads one of the street's textures in a 53 ms
     pump; the consoles' recap is measured with a stand-in level group only.
-  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
   - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the

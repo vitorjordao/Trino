@@ -337,7 +337,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Platform::load_group_for` / `unload_group_for`** with a `GroupHolder`: a group is held by each who asked
   for it (the game, `CellGroups`, a story) and freed when the last lets go. A story's groups are read ahead of
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps
-  working (the defaults load in order and unload at once).
+  working (the defaults load in order and unload at once). So a group you asked for with `load_group` stays
+  until your own `unload_group`, even after `CellGroups` that streamed it lets go.
 
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`

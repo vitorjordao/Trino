@@ -7,8 +7,8 @@ use trino_core::story::{
     StoryBlob, StoryButtons, StoryEnv, StoryEvent, StoryPlayer, StoryState, camera_at, layer_rect,
 };
 use trino_core::{
-    AccessSettings, Audio, CaptionMode, Color, GroupId, LangId, MusicId, Platform, SoundId,
-    StateHasher, TextBuf, Vec2,
+    AccessSettings, Audio, CaptionMode, Color, GroupHolder, GroupId, LangId, MusicId, Platform,
+    SoundId, StateHasher, TextBuf, Vec2,
 };
 
 use crate::selftest::GroupHost;
@@ -285,7 +285,10 @@ pub fn golden(host: &mut dyn GroupHost) -> Result<(), &'static str> {
 /// Free what [`golden`] left loaded, once the host has its picture.
 pub fn release(platform: &mut dyn Platform) {
     for name in ["story_p1", "story_p2", "story_p3"] {
-        platform.unload_group(GroupId::from_name(name));
+        // The player that still shows a panel holds its group: let both go.
+        let group = GroupId::from_name(name);
+        platform.unload_group_for(group, GroupHolder::Story);
+        platform.unload_group(group);
     }
 }
 

@@ -8,14 +8,14 @@ found before you fix anything.
 
 | Ask | Look with | If it fails |
 |---|---|---|
-| Does the black shape alone say what it is, and which one it is? | Blender: `view_mode("silhouette")` + `turntable` (`silhouette.png` of `cottage.py`), from the floor up | Roof angle, eaves, chimney, height: not texture |
+| Does the black shape alone say what it is, and which one it is? | `silhouette.png` of `references/review.py` (any `.glb`), from the floor up | Roof angle, eaves, chimney, height: not texture |
 | Is there a long straight line? | `scene shot` at full size; follow the ridge, the eaves, the foot of the wall | Bend it (`age`), break it with a post, or let something cross it |
 | Is the same stone, stain or plank twice in view? | `scene shot` from the furthest camera; squint | Turn the copy, tint it, put something in front, or a bigger repeat |
 | Are two neighbours the same house? | The `plan` camera, then the street camera in grey | Height, turn, roof color, door side |
 | Do two surfaces side by side have different pixel sizes? | `scene shot` at 1 to 2 m from the join; compute px/m (stage 5) | One density; fix the UVs, not the texture |
 | Does a house float, or does the ground cut into it? | `physics query <scene> --drop x,20,z` at the corners; `scene shot` from downhill | Longer foundation, or move the floor |
 | Is there a seam at a corner, or a flicker? | `scene shot` at the corner, then 20 cm to the side: what flickers changes | A post over it, UVs that run around, no two faces in one plane |
-| Is there a hole, or a face missing? | `orient.png` (`orient_mode`): red from outside; `model inspect --topology` | Turn the face, close the border |
+| Is there a hole, or a face missing? | `orient.png` of `review.py`: red from outside; `model inspect --topology` | Turn the face, close the border |
 | Does the relief show? | Two hours of sun (stage 9) | The sun is behind the camera, or the relief is only painted |
 | Is the nearest thing the best made? | The `door` camera | Move work from far to near |
 | Does the wall meet the ground with a clean line? | `scene shot` at the foot | Dirt in the vertex color, stones, a plank |

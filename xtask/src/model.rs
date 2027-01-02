@@ -1655,7 +1655,7 @@ fn parse_view_token(tok: &str) -> Result<(String, f32, f32), String> {
     }
 }
 
-fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
+pub(crate) fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
         return Err(format!("{label}: expected x,y,z (got `{s}`)"));

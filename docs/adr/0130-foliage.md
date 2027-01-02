@@ -240,21 +240,25 @@ not what bends. A model without it is the same bytes and the same picture.
 
 ### 13. No impostors for the far plants
 
-Measured on the engine's lawn (60 x 60 m, 1920 x 1080, 9 436 plants drawn after thinning,
-`xtask/tests/foliage_street.rs::the_cost_of_the_far_lawn`, three rounds alone on the machine):
+Measured on the engine's lawn (60 x 60 m, 1920 x 1080, 11 205 plants drawn after thinning,
+plants kept on the GPU, `xtask/tests/foliage_street.rs::the_cost_of_the_far_lawn`, three
+rounds alone on the machine):
 
 | Drawn | Triangles | Frame, median |
 |---|---|---|
-| The plants | 250 476 | 6.8–6.9 ms |
-| The same copies as two triangles each | 18 728 | 5.8–6.0 ms |
-| No plants | 0 | 1.3 ms |
+| The plants | 299 880 | 2.9–3.0 ms |
+| The same copies as two triangles each | 22 410 | 2.2–2.6 ms |
+| No plants | 0 | 1.3–1.4 ms |
 
 The two-triangle copies are the least an impostor could cost: they have no atlas, no alpha
-test and no overdraw of a square card. Thirteen times fewer triangles save 1 ms of the 5.5,
-because the cost is a plant's (about half a microsecond each: its matrix, tint and instance),
-not a triangle's. An impostor would add textures, a second handover distance and an atlas per
-species for less than that millisecond, so there are none. What would lower the cost is fewer
-instances far away: patches merged into one mesh, or a clump per cell.
+test and no overdraw of a square card. Thirteen times fewer triangles save 0.3 to 0.7 ms of
+the plants' 1.6. An impostor would add textures, a second handover distance and an atlas per
+species for that, so there are none. (Before plants were kept, each one cost its matrix, tint
+and instance on the CPU: 6.9 ms, and the cards saved 1 ms of the 5.5.)
+
+The same bench with the sun's map on: 4.0–4.6 ms with one post casting, 3.9–4.0 ms with
+the lawn's bushes (`shadow: true`, 0.08 per m²) casting as well. The cost is the shadow
+pass's; the casting bushes add nothing these timings can tell apart.
 
 ### 14. The walk back
 

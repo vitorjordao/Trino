@@ -252,9 +252,10 @@ shipping a 3D game first**, then by cost:
 ### P2 — when a game asks for it
 
 - **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: the overdraw view (#362),
-  flutter masks painted on the engine's own plants, paint on a prefab part's lawn, console plants with models of their own, measured budgets (the triangle
-  ceilings are estimates), and a cheaper far field: a plant costs about half a microsecond
-  however few its triangles (ADR 0130 §13), so merge far patches or draw a clump per cell.
+  flutter masks painted on the engine's own plants, paint on a prefab part's lawn, console
+  plants with models of their own, measured budgets (the triangle ceilings are estimates), and
+  a cheaper far field: merge far patches or draw a clump per cell (impostors would save under a
+  millisecond, ADR 0130 §13).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.

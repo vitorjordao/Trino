@@ -343,6 +343,19 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
                 );
                 assert!(b <= 1, "the flat top is not straight: {b} rows");
                 assert!(a >= 4, "the top's outline is not broken: {a} rows");
+                // A parallax on the material keeps the strip's outline: the
+                // march takes nothing off it.
+                let walls: Vec<String> = entities("")
+                    .iter()
+                    .map(|e| e.replace("materials/stone", "materials/deep"))
+                    .collect();
+                let text = scene(camera, env, &walls);
+                let deep = shot(&dir, "wall-top-parallax", &text).expect("a GPU, as above");
+                assert_eq!(
+                    outline(&deep, 0..W),
+                    outline(&with, 0..W),
+                    "a parallax moved the strip's outline"
+                );
             }
             // The top edge's shadow on the ground, as broken as the edge.
             "shadow" => {

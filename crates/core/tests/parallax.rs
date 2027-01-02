@@ -311,7 +311,8 @@ fn the_relief_shades_what_lies_behind_its_high_side() {
             &f,
             view(1.0, 0.0),
             &p,
-            1.0, 2.0,
+            1.0,
+            2.0,
             SurfaceSetting::High,
         );
         set::self_shadow(&ridge, &hit, &f, sun, &p, 1.0, 2.0)
@@ -327,11 +328,15 @@ fn the_relief_shades_what_lies_behind_its_high_side() {
         &f,
         view(1.0, 0.0),
         &p,
-        1.0, 2.0,
+        1.0,
+        2.0,
         SurfaceSetting::High,
     );
     let behind = Vec3::new(0.5, 0.0, 0.8);
-    assert_eq!(set::self_shadow(&ridge, &hit, &f, behind, &p, 1.0, 2.0), 1.0);
+    assert_eq!(
+        set::self_shadow(&ridge, &hit, &f, behind, &p, 1.0, 2.0),
+        1.0
+    );
 }
 
 #[test]

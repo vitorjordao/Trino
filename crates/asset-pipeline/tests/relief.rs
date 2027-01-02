@@ -440,10 +440,18 @@ fn a_levels_error_includes_how_far_the_strip_moved() {
 #[test]
 fn a_strip_bakes_the_pinned_bytes() {
     let blob = &models(project(LINE).path(), Platform::Pc)["models/block"];
-    let hash = blob.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    assert_eq!(hash, 0x1880_3562_2491_18e5, "{hash:#018x}");
+    let hash = |bytes: &[u8]| {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    // Without the march's weights, the bytes of the strip before it had them.
+    let at = blob.windows(4).rposition(|w| w == b"RLFW").unwrap();
+    let len = u32::from_le_bytes(blob[at + 4..at + 8].try_into().unwrap()) as usize;
+    let rest = [&blob[..at], &blob[at + 8 + len..]].concat();
+    assert_eq!(hash(&rest), 0x1880_3562_2491_18e5, "{:#018x}", hash(&rest));
+    let all = hash(blob);
+    assert_eq!(all, 0x34ea_fa15_cce5_da58, "{all:#018x}");
 }
 
 #[test]
@@ -492,10 +500,16 @@ fn the_march_is_left_what_the_strip_did_not_move() {
             .into_iter()
             .fold(f32::INFINITY, f32::min);
         if under > 1e-3 {
-            assert!(w < 255, "vertex {i} sank {under} m and marches it all again");
+            assert!(
+                w < 255,
+                "vertex {i} sank {under} m and marches it all again"
+            );
         }
     }
-    assert!(strip > 50 && whole > 8 && between > 50, "{strip} {whole} {between}");
+    assert!(
+        strip > 50 && whole > 8 && between > 50,
+        "{strip} {whole} {between}"
+    );
 
     // Nothing marches on a console, and a model without a strip has none.
     let named = project(

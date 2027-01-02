@@ -357,6 +357,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
+  `StoryPlayer::set_hold` keeps a story up while the game prepares more, like a level's pipelines.
 - **`Platform::load_group_for` / `unload_group_for`** with a `GroupHolder`: a group is held by each who asked
   for it (the game, `CellGroups`, a story) and freed when the last lets go. A story's groups are read ahead of
   the others; a loader sets what it was reading aside and takes it up afterwards. A platform of your own keeps

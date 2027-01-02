@@ -34,10 +34,8 @@ fn press_a(sim: &mut Sim, ground: &MeshInstance) {
 /// `frames` of walking toward (x, z), the feet never above `top`.
 fn walk(sim: &mut Sim, ground: &MeshInstance, x: f32, z: f32, frames: u32, top: f32) {
     for frame in 0..frames {
-        let input = InputState {
-            stick: toward(sim, x, z).0,
-            ..InputState::default()
-        };
+        let mut input = InputState::default();
+        input.stick = toward(sim, x, z).0;
         sim.update(&input, DT, ground);
         let feet = sim.feet();
         assert!(

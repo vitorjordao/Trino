@@ -434,6 +434,11 @@ shipping a 3D game first**, then by cost:
   an ADR line.
 - Console performance changes cite the `cargo xtask test n64` scene table (emulated N64
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
+- **`ui export`'s link trap (S, #361):** Solid Eleven's exported UI screens are compiled into
+  `xtask`, which depends on the game for headless replays. A field added to a UI struct keeps
+  xtask from building, and `ui export` is what writes them again. Do what the walk did for
+  `scene export`: the screens behind a feature xtask leaves off, and `xtask/tests/dep_graph.rs`
+  holding it.
 
 ---
 

@@ -47,6 +47,9 @@ pub struct Cut {
     pub cells: Vec<u8>,
     /// Per triangle, the item of the receiver it lies on.
     pub receivers: Vec<u32>,
+    /// The receivers it is cut from where their material marches a parallax
+    /// (issue #366): the mark lies on the flat face, over the relief.
+    pub marched: Vec<u32>,
     /// The receivers that are not `static` it would lie on, ascending: they
     /// move away from under it, and nothing of them is cut.
     pub loose: Vec<u32>,
@@ -344,7 +347,8 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
         let stands = fixed(&world.resolved().items[item as usize]);
         let cell = world.resolved().items[item as usize].cell;
         let mut hit = false;
-        world.triangles(item, &mut |p, n, c, _| {
+        let mut marched = false;
+        world.triangles(item, &mut |p, n, c, sub| {
             let face = (p[1] - p[0]).cross(p[2] - p[0]).normalized();
             if face.dot(at.from) < at.least {
                 return;
@@ -399,9 +403,14 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
                     }
                     out.cells.push(cell);
                     out.receivers.push(item);
+                    marched |= surface_of(&world.resolved().items[item as usize], sub)
+                        .is_some_and(|s| s.parallax.is_some());
                 }
             }
         });
+        if marched {
+            out.marched.push(item);
+        }
         if hit && !stands {
             out.loose.push(item);
         } else if hit && !world.resolved().items[item as usize].lod.is_empty() {
@@ -409,6 +418,15 @@ pub fn cut(world: &World<'_>, matrix: &Mat34, decal: &DecalDef, layers: &[String
         }
     }
     out
+}
+
+/// The surface submesh `sub` of `item` is drawn with, on the platforms that
+/// draw surfaces.
+fn surface_of(item: &DrawItem, sub: u8) -> Option<&trino_core::Surface> {
+    match item.sets.is_empty() {
+        true => item.surface.as_ref(),
+        false => item.sets.get(usize::from(sub))?.as_ref(),
+    }
 }
 
 impl Cut {
@@ -749,6 +767,17 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 ),
             }),
             (_, None) => {}
+        }
+        if let Some(&i) = cut.marched.first() {
+            let other = &input.resolved.items[i as usize].name;
+            out.warnings.push(Problem {
+                owner: item.owner.clone(),
+                message: format!(
+                    "{}: `{other}` has a parallax: the decal is not marched, and floats over \
+                     its relief by up to the parallax's depth",
+                    item.name
+                ),
+            });
         }
         if let Some(&i) = cut.levelled.first() {
             let other = &input.resolved.items[i as usize].name;

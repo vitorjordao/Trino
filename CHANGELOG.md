@@ -105,6 +105,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **`scene check` warns of a decal over a parallax** (PC and Web, ADR 0129, issue #366): a decal
+  cut from a wall whose material marches a parallax lies on the flat face, over the relief.
+
 - **A scaled, sharpened picture costs less** (PC and Web, ADR 0023, GitHub #381): with post-processing on and
   the 3D drawn below the window's size, the tone map runs once a texel and not five times a pixel. Medium
   under dynamic resolution saves about 1.1 to 1.4 ms at 1080p on an integrated GPU, and the picture moves by about 1 of 255.

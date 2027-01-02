@@ -1450,3 +1450,38 @@ fn a_burned_copy_of_a_relieved_wall_keeps_its_march_shares() {
     let painted = trino_asset_pipeline::paint::recolored(&copy.tmdl, &colors).unwrap();
     assert_eq!(shares(&painted, "the painted copy"), source);
 }
+
+/// A mark over a wall whose material marches a parallax lies on the flat face:
+/// `scene check` says so (issue #366), on the platforms that march.
+#[test]
+fn a_decal_over_a_parallax_it_does_not_march_is_said() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/deep.material.ron",
+        "(version: 1, maps: (height: \"sprites/red\"), parallax: (depth_mm: 40))",
+    );
+    let room = ROOM.replacen(
+        "path: \"models/wall\"",
+        "path: \"models/wall\", material: Some(\"materials/deep\")",
+        1,
+    );
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let said_of = |target| {
+        let m = made_for(dir.path(), &format!("{room}{mark}"), target);
+        assert_eq!(said(&m), [""; 0]);
+        let warnings = m.out.warnings.iter();
+        warnings.map(|w| w.message.clone()).collect::<Vec<_>>()
+    };
+    for target in [Target::Pc, Target::Web] {
+        let [warning] = &said_of(target)[..] else {
+            panic!("{target:?}: {:?}", said_of(target));
+        };
+        assert!(
+            warning.starts_with("mark: `wall` has a parallax: the decal is not marched"),
+            "{warning}"
+        );
+    }
+    // A console draws the wall flat: nothing floats.
+    assert_eq!(said_of(Target::N64), [""; 0]);
+}

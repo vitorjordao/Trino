@@ -339,7 +339,7 @@ impl App {
         if let Some(p) = &player
             && std::env::var("TRINO_PRECOMPILE").as_deref() != Ok("off")
         {
-            renderer.precompile(&p.precompile_request());
+            p.warm_up(&mut renderer);
         }
         // A recording, its replay and a smoke run take the same frames on any
         // machine: their loads wait for their threads, as a headless run's do.

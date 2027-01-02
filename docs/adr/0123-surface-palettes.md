@@ -131,9 +131,11 @@ A warm-up asked before the first palette was loaded does not promise its pipelin
 comes, those requests build the palette's pipelines for what frames draw with then (samples,
 scene format, linear light or not, blend format), not for every setting they name; another
 builds at its first use. A warm-up asked with a palette loaded, or before the first frame,
-builds all it names. In a
-browser on software WebGPU the whole set cost the frames after a level's first palette
-upload about 100 s.
+builds all it names. In a browser on software WebGPU the whole set cost the frames after a
+level's first palette upload about 100 s. A frame without a model says nothing of what a
+level is drawn with: until one comes after the last request (a level that loads under a
+loading screen or a story's panel), and wherever that request names a light, its light and
+its blend count too.
 
 ## Ground layers (#188)
 

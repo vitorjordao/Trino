@@ -124,6 +124,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   surface first drawn after a background warm-up draws flat for the frames until they are in.
   After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
   `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
+- **A level that loads under a loading screen or a story's panel is warmed for its own light** (PC
+  and Web, [ADR 0123](docs/adr/0123-surface-palettes.md), GitHub #380). The pipelines of its palettes and
+  grounds followed what frames drew with, and a frame of 2D alone drew with no light: the level's first
+  frame compiled them. Now its request counts (`with_linear`, `with_cascades`); the scene player names
+  its scene's cascades and surfaces.
 - **The base N64 self-test has more heap to spare** (GitHub #381): 52 KB at its tightest
   with everything of this release, against a floor of 32 KB. Its steps are built by size and the
   probes no N64 reaches are left out of the ROM; no golden or ceiling moved.

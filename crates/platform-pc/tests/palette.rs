@@ -17,9 +17,9 @@ use trino_core::lit::LinearLight;
 use trino_core::palette::{PalettePoint, PaletteTexel, SurfacePalette, array_layers};
 use trino_core::render3d::Camera3;
 use trino_core::{
-    BillboardParams, Color, DebugView, Instance, LayersId, Light, LodFade, Mat34, Material,
-    ModelId, ModelParams, PaletteRef, Parallax, PrecompileRequest, QualitySettings, Renderer,
-    Shading, Surface, SurfaceSetting, Vec2, Vec3,
+    BillboardParams, Color, DebugView, Instance, LayersId, Light, LinearPasses, LodFade, Mat34,
+    Material, ModelId, ModelParams, PaletteRef, Parallax, PostSettings, PrecompileRequest,
+    QualitySettings, Rect, Renderer, Shading, Surface, SurfaceSetting, Vec2, Vec3,
 };
 use trino_core::{ShadowCast, ShadowSettings};
 use trino_platform_pc::renderer::MemoryPolicy;
@@ -1132,6 +1132,60 @@ fn a_warm_up_from_before_the_palette_builds_what_frames_draw() {
     let all = total(&r) - before;
     eprintln!("a palette after its warm-up: {late} pipelines of {all}");
     assert!(late > 0 && late < all, "{late} of {all}");
+}
+
+/// A level that loads under frames of 2D alone (a loading screen, a story's
+/// panel) is warmed for the light its request names, not for what the panel
+/// draws with: its first frame builds nothing.
+#[test]
+fn a_level_loaded_under_2d_frames_is_warmed_for_its_own_light() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(SIZE.0, SIZE.1);
+    let light = LinearLight::DEFAULT;
+    let post = PostSettings::default();
+    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+    let panel = |r: &mut PcRenderer| {
+        frame(r, |r| {
+            r.fill_rect(Rect::new(0.0, 0.0, 40.0, 20.0), Color::WHITE)
+        });
+    };
+    panel(&mut r);
+    let level = PrecompileRequest::EVERYTHING
+        .with_surfaces()
+        .with_linear(LinearPasses::of(&light));
+    r.precompile(&level);
+    panel(&mut r);
+    // Its group arrives: a palette, then a surface that marches.
+    upload_bricks(&mut r);
+    let layers = marching(&mut r, 200, 0);
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        panel(&mut r);
+    }
+    let mesh_id = model("models/level");
+    r.upload_mesh(mesh_id, mesh([0, 1, 2]));
+    let before = r.pipeline_counts().render_thread;
+    let flat = ModelParams {
+        shading: Shading::Gouraud,
+        ..params()
+    };
+    let marched = ModelParams { layers, ..flat };
+    frame(&mut r, |r| {
+        r.set_linear_light(Some(&light));
+        r.set_post(Some(&post));
+        for p in [marched, flat] {
+            r.draw_model_matrix(mesh_id, &Mat34::IDENTITY, Material::VertexLit, &p);
+        }
+    });
+    assert_eq!(
+        r.pipeline_counts().render_thread - before,
+        0,
+        "the level's first frame built pipelines"
+    );
 }
 
 /// A warm-up from before the first ground builds what frames draw with, as

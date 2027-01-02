@@ -3,7 +3,7 @@
 use super::tsto::{Hold, Story, StoryLayer, StoryPanel};
 use crate::access::{AccessSettings, CaptionMode};
 use crate::audio::{Audio, Bus, MusicId, SoundId, SoundParams, VoiceId};
-use crate::group::{GroupId, LoadState};
+use crate::group::{GroupHolder, GroupId, LoadState};
 use crate::i18n::LangId;
 use crate::input::{Button, InputState, PointerButton};
 use crate::math::{Color, Rect, Vec2};
@@ -239,6 +239,8 @@ pub struct StoryPlayer {
     /// Skipped before the panel's picture was in memory: nothing of it to
     /// draw while the group behind loads.
     blank: bool,
+    /// The game is still preparing: the story does not end.
+    hold: bool,
 }
 
 impl StoryPlayer {
@@ -261,6 +263,7 @@ impl StoryPlayer {
             sound_due: false,
             music: 0,
             blank: false,
+            hold: false,
         }
     }
 
@@ -283,6 +286,17 @@ impl StoryPlayer {
         self.wait = wait.map_or(0, |g| g.0);
     }
 
+    /// While `held`, the story does not end: for what a game prepares behind
+    /// it besides the group of [`start`](Self::start), which clears the
+    /// hold. Say it before each update:
+    /// `set_hold(!renderer.precompile_status().is_done())` keeps the first
+    /// frame of a level from building its pipelines. Held frames are waiting
+    /// frames, left out of [`state_hash`](Self::state_hash), and their number
+    /// is the machine's, as a load's is.
+    pub fn set_hold(&mut self, held: bool) {
+        self.hold = held;
+    }
+
     /// Show `panel` from `t` seconds, for a tool or a game's chapter menu:
     /// its group is loaded at the next update.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -302,6 +316,12 @@ impl StoryPlayer {
     /// Whether the story has ended.
     pub fn is_done(&self) -> bool {
         self.state == StoryState::Done
+    }
+
+    /// Whether the panel's pictures are drawn: not while its group loads,
+    /// nor after a skip that found them not there.
+    pub fn shows_panel(&self) -> bool {
+        self.state != StoryState::Loading && !self.blank
     }
 
     /// The panel on screen.
@@ -348,7 +368,10 @@ impl StoryPlayer {
         // A skip from a pause menu goes on to the end.
         self.paused = false;
         self.stop_voice(audio);
-        self.blank = self.state == StoryState::Loading;
+        // A second hold of the button comes here again, from `Waiting`.
+        if self.state != StoryState::Waiting {
+            self.blank = self.state == StoryState::Loading;
+        }
         self.state = StoryState::Waiting;
         self.skip = 0.0;
         self.skipping = false;
@@ -443,7 +466,7 @@ impl StoryPlayer {
         if self.state == StoryState::Waiting {
             self.drop_unread(platform);
         }
-        if self.state == StoryState::Waiting && !self.paused && behind {
+        if self.state == StoryState::Waiting && !self.paused && behind && !self.hold {
             self.finish(platform, audio);
             self.state = StoryState::Done;
             event = StoryEvent::Finished;
@@ -486,7 +509,7 @@ impl StoryPlayer {
         renderer.fill_rect(full, Color::BLACK);
         // The panel's own layers, once they are in memory. While the next
         // group loads, the screen stays black (the fade in follows).
-        if self.state != StoryState::Loading && !self.blank {
+        if self.shows_panel() {
             let camera = camera_at(story, &panel, self.t, env.access.reduce_motion);
             for j in 0..panel.layers as usize {
                 let layer = story.layer(&panel, j);
@@ -736,17 +759,11 @@ impl StoryPlayer {
         let want = [group(here), group(here + 1)];
         self.release(platform, want);
         let mut ready = true;
-        let mut held = [0; 2];
         for (i, &g) in want.iter().enumerate() {
             if g == 0 {
                 continue;
             }
-            // The story's to free: one it already has, or one nobody asked
-            // for yet.
-            if self.held.contains(&g) || platform.group_state(GroupId(g)) == LoadState::Unloaded {
-                held[i] = g;
-            }
-            let state = platform.load_group_first(GroupId(g));
+            let state = platform.load_group_for(GroupId(g), GroupHolder::Story);
             if i == 0 {
                 match state {
                     LoadState::Loading { progress } => {
@@ -760,30 +777,28 @@ impl StoryPlayer {
                 }
             }
         }
-        self.held = held;
+        self.held = want;
         ready
     }
 
-    /// Free what the story loaded and no longer wants.
+    /// Let go of what the story no longer wants. A group the game or a cell
+    /// holds too stays loaded.
     fn release(&mut self, platform: &mut dyn Platform, want: [u32; 2]) {
         for held in &mut self.held {
-            if *held != 0 && *held != want[0] && *held != want[1] && *held != self.wait {
-                platform.unload_group(GroupId(*held));
+            if *held != 0 && *held != want[0] && *held != want[1] {
+                platform.unload_group_for(GroupId(*held), GroupHolder::Story);
                 *held = 0;
             }
         }
     }
 
-    /// Free what the story asked for and does not have yet (a skip). What is
-    /// in memory stays, and on screen, until the story ends.
+    /// Let go of what the story asked for and does not have yet (a skip).
+    /// What is in memory stays, and on screen, until the story ends.
     fn drop_unread(&mut self, platform: &mut dyn Platform) {
         for held in &mut self.held {
             let group = GroupId(*held);
-            if *held != 0
-                && *held != self.wait
-                && matches!(platform.group_state(group), LoadState::Loading { .. })
-            {
-                platform.unload_group(group);
+            if *held != 0 && matches!(platform.group_state(group), LoadState::Loading { .. }) {
+                platform.unload_group_for(group, GroupHolder::Story);
                 *held = 0;
             }
         }

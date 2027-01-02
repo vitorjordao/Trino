@@ -126,8 +126,12 @@ Not chosen:
   - a master path (a simplified mesh);
   - `"visual"` (the visual mesh's triangles, welded, degenerate ones dropped);
   - `"auto-hull"` (the convex hull: incremental, f64, deterministic).
-  It bakes `collision/<name>` on every target. A model's per-platform variants never
-  change it: collision is gameplay.
+  It bakes `collision/<name>` on every target. Neither a model's `platforms` (a proxy
+  kept out of a console's picture still holds a body there: what the Unity importer
+  writes) nor its per-platform variants change it: collision is gameplay.
+  On the N64 and the 3DS the blob rides its model's asset groups, as an animation graph
+  does, so that a level's mesh is not resident in every ROM of the project: a grouped
+  model's is read with `Platform::group_blob` once the group is loaded.
 - **The budget.** `Caps::max_collision_tris` is 4096 on the N64, 16 384 on the 3DS and
   10⁶ on the PC and the Web. `physics check` and the editor's HUD hold a scene to it.
 

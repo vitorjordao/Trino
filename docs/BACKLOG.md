@@ -13,8 +13,10 @@ shipping a 3D game first**, then by cost:
 
 - **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
   bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
-  the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
-  screen-space displacement prototypes, measured against the strip. From its review: many
+  parallax on a skinned model with a strip (it marches whole and tears at grazing angles, ADR
+  0124 §6: the march's share needs a stream beside the joints); the shell on the edges
+  as a feature of its own, if the strip's edges are not enough (ADR 0124, "The comparison with C
+  and D"). From its review: many
   separate stones hit the vertex and triangle limits with a message that does not name
   `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
   editor reads a relieved model's master a second time to count the strip.
@@ -147,12 +149,12 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **Story scene follow-ups (#380, ADR 0136)** (S–M each).
-  - A recap over the old street's load (#361) has one long frame on the PC: the group's
-    first load step takes about 83 ms of an 8 ms budget, with or without a story
-    (`story_priority.rs::the_recap_covers_the_old_street_load`). The loader needs a step it
-    can split. The street has no interior group of its own, and the consoles are measured
-    with a stand-in level group only.
-  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
+  - The first 3D frame of the old street (#361) is still 37–46 ms on the PC (about 20–27
+    after it): 13 MB of static shadow casters are sent then, and the level's first submit is
+    14–18 ms of CPU. Send the casters during the load, then split what is left
+    (`scene_player.rs::the_recap_covers_the_old_street_load`).
+  - The Web without block compression uploads one of the street's textures in a 53 ms
+    pump; the consoles' recap is measured with a stand-in level group only.
   - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
@@ -280,6 +282,9 @@ shipping a 3D game first**, then by cost:
   - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
     1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
   - The reference street takes none of it yet.
+- **Overdraw at the old street's doorway** (S–M, #361). The `overdraw` view's mean at
+  `threshold` is 3.0 (1.5 to 1.7 at the other cameras), and the near-first order of ADR 0090 does
+  not lower it there: a depth prepass or a finer order within a depth octave would pay.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
   cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
@@ -380,11 +385,11 @@ shipping a 3D game first**, then by cost:
     - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
-    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
-      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
-      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
-      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
-      casters over kept static maps; a cheaper far map for them.
+    - Cascades' cost (ADR 0135, Measured): with the still layers, walking, a character and
+      12 walkers meet #379's 1.5; a moving sun 1.9, swaying bushes 2.0 to 2.4 and a big mover
+      or crowd 1.5 to 2.0 do not.
+    - A layer's copy or its still casters drawn: choose by their measured costs (a truck's
+      cascade 0: 1.56 ms copying most of a tile, 1.24 drawing its casters).
     - With one map, light leaks along creases (an eave against a wall): the offset and
       bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
       picture's top row and left column unshadowed.

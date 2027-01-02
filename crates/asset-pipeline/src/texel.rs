@@ -685,17 +685,49 @@ impl SceneSurfaces {
         out
     }
 
+    /// [`off_target`](Self::off_target) gathered by what one change would
+    /// fix: a model's submesh, its texture and on which side of the target
+    /// it falls. Worst group first, each group's worst surface first.
+    pub fn off_target_by_model(&self) -> Vec<Vec<&Surface>> {
+        let mut at = BTreeMap::new();
+        let mut out: Vec<Vec<&Surface>> = Vec::new();
+        for s in self.off_target() {
+            let over = s.verdict == Some(Verdict::Over);
+            let key = (&s.model, s.submesh, s.use_, &s.texture, over);
+            let i = *at.entry(key).or_insert_with(|| {
+                out.push(Vec::new());
+                out.len() - 1
+            });
+            out[i].push(s);
+        }
+        out
+    }
+
     /// The first `limit` of [`off_target`](Self::off_target) with each one's
-    /// line and resizing help, as `scene check` and `scene budget` print
-    /// them. `periods` answers how often a texture's picture repeats within
-    /// itself ([`Periods`]); it is asked once per texture, and only for a
-    /// surface above its target.
+    /// line and resizing help. `periods` answers how often a texture's picture
+    /// repeats within itself ([`Periods`]); it is asked once per texture, and
+    /// only for a surface above its target.
     pub fn report_lines(&self, limit: usize, periods: &dyn Fn(&str) -> (u32, u32)) -> Vec<String> {
+        let some = self.off_target().into_iter().take(limit);
+        self.lines(some.map(|s| (s, 1)), periods)
+    }
+
+    /// The first `limit` of [`off_target_by_model`](Self::off_target_by_model),
+    /// one line each, as `scene check` and `scene budget` print them: the
+    /// worst surface's [line](Self::report_lines), and how many it stands for.
+    pub fn model_lines(&self, limit: usize, periods: &dyn Fn(&str) -> (u32, u32)) -> Vec<String> {
+        let groups = self.off_target_by_model().into_iter().take(limit);
+        self.lines(groups.map(|g| (g[0], g.len())), periods)
+    }
+
+    fn lines<'s>(
+        &'s self,
+        surfaces: impl Iterator<Item = (&'s Surface, usize)>,
+        periods: &dyn Fn(&str) -> (u32, u32),
+    ) -> Vec<String> {
         let mut asked = BTreeMap::<&str, (u32, u32)>::new();
-        self.off_target()
-            .into_iter()
-            .take(limit)
-            .map(|s| {
+        surfaces
+            .map(|(s, n)| {
                 let p = match s.verdict {
                     Some(Verdict::Over) => *asked
                         .entry(s.texture.as_str())
@@ -703,7 +735,11 @@ impl SceneSurfaces {
                     _ => (1, 1),
                 };
                 let help = s.advice(p, self.tolerance, self.max_texture);
-                format!("{}; {help}", s.describe(self.tolerance))
+                let line = format!("{}; {help}", s.describe(self.tolerance));
+                match n {
+                    1 => line,
+                    n => format!("{line} (the worst of {n} surfaces)"),
+                }
             })
             .collect()
     }

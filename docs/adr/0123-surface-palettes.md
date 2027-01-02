@@ -118,7 +118,8 @@ A palette material with `parallax` (ADR 0122) marches the palette's own heights,
 heaviest of a triangle's three, once; every surface is then read at the shifted point. The
 march's numbers are a uniform where a surface's fourth slot would be, and the draw's texture
 key keeps the material's surface id for it, so its pipelines, `write_depth` and the views are
-those of any marched surface. A palette without a parallax links no march. The depth views read the shown point; `density` reads the array
+those of any marched surface. On the strip of `relief_edges` it marches nothing, by whole
+triangles (ADR 0124 §6). A palette without a parallax links no march. The depth views read the shown point; `density` reads the array
 layer that counts most at the pixel, at that surface's tiling (the draw's own texture is the
 white texel).
 

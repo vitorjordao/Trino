@@ -186,11 +186,13 @@ impl Problems {
             lib.model_maps.clone(),
             lib.impostors.clone(),
         );
+        let collision = lib.collision.clone();
         let (say, done) = channel();
         self.job = Some(done);
         std::thread::spawn(move || {
             let mut lib = Library::load(&root);
             lib.model_bounds = bounds;
+            lib.collision = collision;
             lib.model_submeshes = submeshes;
             lib.model_lods = lods;
             lib.model_maps = maps;

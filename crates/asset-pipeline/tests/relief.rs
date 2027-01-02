@@ -440,10 +440,18 @@ fn a_levels_error_includes_how_far_the_strip_moved() {
 #[test]
 fn a_strip_bakes_the_pinned_bytes() {
     let blob = &models(project(LINE).path(), Platform::Pc)["models/block"];
-    let hash = blob.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    assert_eq!(hash, 0x1880_3562_2491_18e5, "{hash:#018x}");
+    let hash = |bytes: &[u8]| {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    // Without the march's weights, the bytes of the strip before it had them.
+    let at = blob.windows(4).rposition(|w| w == b"RLFW").unwrap();
+    let len = u32::from_le_bytes(blob[at + 4..at + 8].try_into().unwrap()) as usize;
+    let rest = [&blob[..at], &blob[at + 8 + len..]].concat();
+    assert_eq!(hash(&rest), 0x1880_3562_2491_18e5, "{:#018x}", hash(&rest));
+    let all = hash(blob);
+    assert_eq!(all, 0x34ea_fa15_cce5_da58, "{all:#018x}");
 }
 
 #[test]
@@ -466,4 +474,59 @@ fn levels_of_detail_get_no_console_twin() {
             "{logical}"
         );
     }
+}
+
+/// What of a parallax's depth the march draws is none where the strip moved
+/// the vertex by the height, all of it past the strip, and nothing of it is
+/// written where nothing marches (ADR 0124).
+#[test]
+fn the_march_is_left_what_the_strip_did_not_move() {
+    let dir = project(LINE);
+    let baked = models(dir.path(), Platform::Pc);
+    let mesh = Mesh::from_tmdl(&baked["models/block"]).unwrap();
+    assert!(mesh.has_march_weights());
+    let (mut strip, mut whole, mut between) = (0, 0, 0);
+    for i in 0..mesh.vertex_count {
+        let (p, w) = (mesh.position(i), mesh.march_weight(i));
+        match w {
+            0 => strip += 1,
+            255 => whole += 1,
+            _ => between += 1,
+        }
+        // How far under the nearest face of the block the vertex is: only
+        // one the strip moved is under all of them.
+        let under = [p.x.abs() - 0.5, (p.y - 0.5).abs() - 0.5, p.z.abs() - 0.5]
+            .map(|d| d.abs())
+            .into_iter()
+            .fold(f32::INFINITY, f32::min);
+        if under > 1e-3 {
+            assert!(
+                w < 255,
+                "vertex {i} sank {under} m and marches it all again"
+            );
+        }
+    }
+    assert!(
+        strip > 50 && whole > 8 && between > 50,
+        "{strip} {whole} {between}"
+    );
+
+    // Nothing marches on a console, and a model without a strip has none.
+    let named = project(
+        "relief_edges = { material = \"materials/stone\", width = 0.2, \
+         divisions = { pc = 4, n64 = 2, 3ds = 2 } }",
+    );
+    for platform in [Platform::N64, Platform::N3ds] {
+        let baked = models(named.path(), platform);
+        let mesh = Mesh::from_tmdl(&baked["models/block"]).unwrap();
+        assert!(mesh.index_count / 3 > 12, "a strip on {}", platform.key());
+        assert!(!mesh.has_march_weights(), "{}", platform.key());
+    }
+    let flat = project("");
+    let baked = models(flat.path(), Platform::Pc);
+    assert!(
+        !Mesh::from_tmdl(&baked["models/block"])
+            .unwrap()
+            .has_march_weights()
+    );
 }

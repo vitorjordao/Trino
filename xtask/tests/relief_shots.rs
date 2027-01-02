@@ -1,10 +1,11 @@
 //! Relief edges seen (issue #368, ADR 0124): a temp project with a
 //! procedural stone (its textures made here, CC0), shot by `scene shot` with
 //! and without `relief_edges`: a corner, a wall top against the sky, an
-//! eight-sided column, a shadow on the ground, and the two goldens, a wall at
-//! a grazing angle (the flat middle meets the strip) and a shelf pushed into
-//! the wall (the stones cut it). Every picture is left in
-//! `target/evidence/relief`.
+//! eight-sided column, a shadow on the ground, and the three goldens, a wall
+//! at a grazing angle (the flat middle meets the strip), the same wall with
+//! a parallax (the march draws the middle and leaves the strip its
+//! triangles) and a shelf pushed into the wall (the stones cut it). Every
+//! picture is left in `target/evidence/relief`.
 //!
 //! GPU-gated like `post_cli.rs` (`TRINO_REQUIRE_GPU=1` fails instead of
 //! skipping without an adapter). Bless with `TRINO_BLESS=1`.
@@ -89,6 +90,12 @@ fn project(name: &str) -> PathBuf {
         "assets/materials/stone.material.ron",
         "(version: 1, texture: Some(\"sprites/stone_c\"), \
          maps: (height: \"sprites/stone_h\", relief_mm: 60))",
+    );
+    write(
+        &dir,
+        "assets/materials/deep.material.ron",
+        "(version: 1, texture: Some(\"sprites/stone_c\"), \
+         maps: (height: \"sprites/stone_h\", relief_mm: 60), parallax: (depth_mm: 60))",
     );
     let white = "(255, 255, 255, 255)";
     let models = [
@@ -289,6 +296,15 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
             Box::new(|s| vec![stone(&format!("wall{s}"), [0.0; 3], "")]),
         ),
         (
+            "grazing-parallax",
+            "(eye: (-2.1, 1.0, -0.55), target: (0.2, 0.9, -0.15), fov: 45.0)",
+            "",
+            Box::new(|s| {
+                let wall = stone(&format!("wall{s}"), [0.0; 3], "");
+                vec![wall.replace("materials/stone", "materials/deep")]
+            }),
+        ),
+        (
             "object",
             "(eye: (-1.4, 1.75, -1.0), target: (-1.1, 1.02, -0.22), fov: 38.0)",
             "",
@@ -327,6 +343,19 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
                 );
                 assert!(b <= 1, "the flat top is not straight: {b} rows");
                 assert!(a >= 4, "the top's outline is not broken: {a} rows");
+                // A parallax on the material keeps the strip's outline: the
+                // march takes nothing off it.
+                let walls: Vec<String> = entities("")
+                    .iter()
+                    .map(|e| e.replace("materials/stone", "materials/deep"))
+                    .collect();
+                let text = scene(camera, env, &walls);
+                let deep = shot(&dir, "wall-top-parallax", &text).expect("a GPU, as above");
+                assert_eq!(
+                    outline(&deep, 0..W),
+                    outline(&with, 0..W),
+                    "a parallax moved the strip's outline"
+                );
             }
             // The top edge's shadow on the ground, as broken as the edge.
             "shadow" => {
@@ -340,6 +369,9 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
             }
             "grazing" => {
                 goldens.check("relief_grazing", &with).unwrap();
+            }
+            "grazing-parallax" => {
+                goldens.check("relief_grazing_parallax", &with).unwrap();
             }
             "object" => {
                 goldens.check("relief_object_in_wall", &with).unwrap();

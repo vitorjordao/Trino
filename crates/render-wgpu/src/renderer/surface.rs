@@ -79,8 +79,7 @@ impl Fill {
     /// light set, `eye` and `to_sun` are read from it for the parallax, and
     /// `flat` is where a palette draw's number is ([`palette.wgsl`]).
     fn pixel(self, [lit_by, eye, to_sun, flat]: [&str; 4]) -> String {
-        let maps =
-            format!("surf_pixel(in.uv, in.world, in.normal, in.weights.rgb, {eye}, {to_sun})");
+        let maps = format!("surf_pixel(in.uv, in.world, in.normal, in.weights, {eye}, {to_sun})");
         let call = match self {
             Fill::Maps => maps,
             // (The fourth weight, past the three the maps take.)
@@ -91,7 +90,7 @@ impl Fill {
                 );
             }
             Fill::Palette => format!(
-                "pal_pixel(in.uv, in.world, in.normal, in.weights, u32({flat} + 0.5), \
+                "pal_pixel(in.uv, in.world, in.normal, in.weights, u32(round({flat})), \
                  {eye}, {to_sun})"
             ),
         };
@@ -239,7 +238,7 @@ fn palette_cut(source: &str) -> String {
         "fs_linear_cut",
         &[(
             "let cut = (lin_bits(in.tint.w) >> 13u) | ((lin_bits(in.glow.w) >> 22u) << 11u);",
-            "let cut = (lin_bits(in.tint.w) >> 17u) << 8u;",
+            "let cut = ((lin_bits(in.tint.w) >> 17u) & 63u) << 8u;",
         )],
     )
 }
@@ -804,6 +803,16 @@ pub(crate) struct SurfaceSource {
     linear: Option<[[wgpu::PipelineLayout; 2]; 2]>,
 }
 
+/// `MeshIn`'s march weight into the weights' alpha, which no layer of a
+/// surface that marches reads (a ground's fourth slot weighs by it, and does
+/// not march). A palette draw's is its occlusion: its strip is said by the
+/// triangle (`pal_flat`).
+/// (`gpu_tnl::MARCH_MARK` is the joint no skeleton has.)
+const MARCH_WEIGHT: &str = "out.weights = vec4<f32>(
+        m.weights.rgb,
+        select(1.0, 1.0 - f32(v.skin2.x) / 255.0, v.skin.w == 255u),
+    );";
+
 /// The CPU path's module and the GPU path's. Only a parallax's `relief` has
 /// the march and the entries that write depth.
 fn surface_wgsl(
@@ -830,6 +839,17 @@ fn surface_wgsl(
     }
     // (After the twin: the depth entries return what the entries do.)
     let [tri, mesh] = sources;
+    // Under a march, a mesh's vertex says how much of the depth is left to it
+    // (`gpu_tnl::MARCH_MARK`); the CPU path's triangles carry it in the same
+    // alpha already.
+    let (entry, entry_of) = match linear {
+        None => ("vs_mesh_lit", "out.weights = m.weights;"),
+        Some(_) => ("vs_mesh_linear", "out.weights = m.weights;"),
+    };
+    let mesh = match fill {
+        Fill::Palette => mesh,
+        Fill::Maps | Fill::Ground => patched(&mesh, entry, &[(entry_of, MARCH_WEIGHT)]),
+    };
     match linear {
         None => [
             with_depth(tri, &["fs_tri_lit", "fs_tri_lit_cut"]),

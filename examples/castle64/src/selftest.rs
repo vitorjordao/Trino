@@ -9878,6 +9878,8 @@ pub fn door(host: &mut dyn GroupHost) -> Result<(), &'static str> {
     );
     host.parts().1.log(line.as_str());
     groups.release(host.parts().1);
+    // The step's own `load_group` holds the room too.
+    host.parts().1.unload_group(LEVEL);
     host.pump();
     Ok(())
 }

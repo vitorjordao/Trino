@@ -626,6 +626,9 @@ struct Strip<'a> {
     shell: Vec<([V3; 3], V3)>,
     /// How far each point moved.
     moved: Vec<V3>,
+    /// What of its way each point took: 1 on the strip's outer half, fading
+    /// to 0 where it ends, and 0 where it is locked.
+    share: Vec<f64>,
     before: usize,
     width: f64,
     cell: f64,
@@ -716,6 +719,7 @@ impl<'a> Strip<'a> {
             locked: vec![false; n],
             sharp: Vec::new(),
             moved: Vec::new(),
+            share: Vec::new(),
             width: f64::from(bake.width),
             cell: f64::from(bake.width) / f64::from(bake.divisions.max(1)),
             turn: f64::from(trino_core::math3d::cos(bake.angle.to_radians())),
@@ -1010,6 +1014,7 @@ impl<'a> Strip<'a> {
             }
         }
         let mut moved = vec![[0.0; 3]; self.points.len()];
+        self.share = vec![0.0; self.points.len()];
         let mut stats = ReliefStats {
             added_triangles: self.tris.iter().filter(|t| t.alive).count() - self.before,
             moved_points: 0,
@@ -1032,6 +1037,7 @@ impl<'a> Strip<'a> {
             if share <= 0.0 {
                 continue;
             }
+            self.share[p] = share;
             // The faces here, by the way they look: each asks to sink by the
             // height under it.
             let mut faces: Vec<Face> = Vec::new();
@@ -1305,6 +1311,22 @@ impl<'a> Strip<'a> {
             }
         }
         self.mesh.indices = indices;
+        self.weigh();
+    }
+
+    /// What of a parallax's depth is left to the march at each vertex: the
+    /// rest the vertex has moved by (issue #368). Where the surface is shaded
+    /// per pixel, which is where anything marches; a skinned model's are not
+    /// written, and it marches whole.
+    fn weigh(&mut self) {
+        if !self.keep_normals || self.mesh.skeleton.is_some() {
+            return;
+        }
+        self.mesh.relief = self
+            .of
+            .iter()
+            .map(|&p| (255.0 * (1.0 - self.share[p as usize]) + 0.5) as u8)
+            .collect();
     }
 
     /// Turn each vertex's normal as its faces turned, what the author gave it

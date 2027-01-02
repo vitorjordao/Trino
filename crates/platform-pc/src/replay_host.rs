@@ -607,7 +607,8 @@ mod tests {
         let _turn = TAIL_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let size = (320, 240);
         assert!(!InputSession::live("counter", size).waits_for_loads());
-        let path = std::path::PathBuf::from("unwritten.trec");
+        // Under a file, so a session dropped here writes nothing.
+        let path = std::path::PathBuf::from("Cargo.toml/unwritten.trec");
         let record = InputSession::record("counter", size, path.clone(), 1, 1);
         assert!(record.waits_for_loads());
         // Live until frame 40, but its replay waits: so does it, from boot.

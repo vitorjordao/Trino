@@ -580,6 +580,33 @@ fn a_kept_stroke_follows_its_entity_when_the_list_moves() {
     leave_temp_project(&repo);
 }
 
+/// The same with no stroke after the list moved: the save finds the entity.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_kept_stroke_is_saved_on_its_entity_after_the_list_moves() {
+    let entities = vec![
+        crate_at("First", [-3.0, 0.0, 0.0]),
+        crate_at("Left", [0.0, 0.0, 0.0]),
+        crate_at("Other", [3.0, 0.0, 0.0]),
+    ];
+    let Some(opened) = editor(entities, WIDE) else {
+        return;
+    };
+    let (mut h, tmp, repo) = brush_blocked(opened, &["Left"], 0.6);
+    refused_stroke(&mut h, 0.0);
+    let gone = find(&h.state().doc.scene, "First");
+    command(&mut h, Cmd::Delete(gone));
+
+    unblock_and_save(&mut h, tmp.path());
+    assert!(dirt(&paint_of(tmp.path(), "Left").expect("written")) > 0);
+    let scene = &h.state().doc.scene;
+    let named = |name: &str| scene.get(&find(scene, name)).unwrap().paint.clone();
+    assert_eq!(named("Left"), Some(format!("{DIR}/Left")));
+    assert_eq!(named("Other"), None);
+    assert!(!h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
 /// A kept stroke whose entity is renamed has no place to go: it stays kept,
 /// and is written once the name is back.
 #[test]

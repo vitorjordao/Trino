@@ -323,9 +323,9 @@ impl App {
                 session.start(&game);
             }
         }
-        // A replay or a smoke run draws the same frames on any machine: its
-        // loads wait for their threads, as a headless run's do.
-        if session.is_replay() || self.smoke_frames.is_some() {
+        // A recording, its replay and a smoke run take the same frames on any
+        // machine: their loads wait for their threads, as a headless run's do.
+        if session.is_recording() || session.is_replay() || self.smoke_frames.is_some() {
             groups.set_budget(std::time::Duration::MAX);
         }
         let bot = match std::env::var("TRINO_BOT").as_deref() {

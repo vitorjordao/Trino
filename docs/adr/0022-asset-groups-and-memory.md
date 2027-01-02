@@ -113,7 +113,8 @@ loading screen animates:
   decompresses and hashes the bundle and sends the assets in order, holding at most
   32 MB of them ahead; the pump uploads them one at a time and looks at the clock after
   each (a mesh's GPU streams go up in the load too). A budget of `Duration::MAX` waits for
-  the thread, so headless runs, goldens and replays have every asset by the next step.
+  the thread, so headless runs, goldens, recordings, replays and smoke runs have every asset by the
+  next step.
 - **Web** (`platform-web/src/groups.rs`): decodes and uploads in the pump; the Web fetches a bundle once, lazily, when the game first asks (#47),
   and keeps the bytes so a level loaded again needs no network (until ADR 0091 §5). It doesn't keep a
   failure (#236): `Failed` stays put on every target until the group is unloaded, and the

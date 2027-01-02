@@ -174,13 +174,16 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
   draw of that frame.
 - The engine's `story` self-test step runs on the N64 only with
   `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on` (its golden too).
-- The panels' groups are asked with `Platform::load_group_first`: the loader sets a level
-  aside, keeps what it read and takes it up after. Ask your own level with `load_group`.
+- The panels' groups are asked with `Platform::load_group_for(group, GroupHolder::Story)`:
+  the loader sets a level aside, keeps what it read and takes it up after. Ask your own
+  level with `load_group`. A group goes when its last holder lets go (the game, the cells,
+  a story).
 - The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.
-- A recording is exact only over the same loads. How many frames a panel or the level
-  takes differs by machine, and A or skip pressed during a load is part of the replay, so
-  a replay on a slower disk can end at another step. Record a story from `start(None)`
-  with its groups already loaded when that matters.
+- A recording is exact only over the same loads. On the PC a recording, its replay and a
+  smoke run wait for every load, so they agree; on the Web and the consoles, and in a
+  crash report's tail, the frames a load takes differ, and A or skip pressed during one is
+  part of the replay. Record a story from `start(None)` with its groups already loaded
+  when that matters.
 
 ## Verifying engine-side UI changes
 

@@ -2445,8 +2445,9 @@ since #122.
   rectangles and text only) runs on `dt` alone: a voiced panel's length is baked from its
   longest voice, the audio clock is never read. Per-panel asset groups; a story started
   with `start(Some(group))` covers that load, its panels' groups asked with
-  `Platform::load_group_first` (every loader serves those first and takes the other
-  bundle up where it was). `voice_language` names the default voices' language; a player
+  `Platform::load_group_for(group, GroupHolder::Story)` (every loader serves those first
+  and takes the other bundle up where it was; a group goes when the game, the cells and a
+  story have all let go of it). `voice_language` names the default voices' language; a player
   without a recording reads the caption. A advances, Start pauses, held B skips
   (toggle with hold-to-toggle); reduced motion holds the camera and fades; 3DS layers at
   stereo depths, captions on the touch screen; N64 two layers (its bake and check refuse
@@ -3449,6 +3450,13 @@ cargo test --workspace
   160×120 layers panicked in the N64 profile's `asset groups` test though the story tools'
   own renders passed (they are not strict). `StoryPlayer` draws strips; run a new
   full-screen picture through a strict host.
+- **`PcRenderer::precompile_status` doesn't move by itself:** a headless measurement that
+  sleeps until it is done hangs. Ask `precompile(&PrecompileRequest::EVERYTHING.blocking())`.
+- **A manifest's `formats` reads the key `3ds`,** and `n3ds` is ignored without a word:
+  the PC bake then measures every format for the 3DS preview (`auto`), minutes in a dev
+  build.
+- **The Web self-test pumps its asset loads itself** (`WebHost::pump_groups`): a stage that
+  only polls `group_state` waits forever at `Loading { progress: 0 }`.
 - **`story check` measures texture memory on the consoles only:** choosing the Web's KTX2
   format takes minutes a picture in a dev build, and the editor's check timed out on it.
 - **Content added to the engine's `assets/` reaches the castle64 and showcase templates**

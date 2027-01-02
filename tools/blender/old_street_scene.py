@@ -151,9 +151,9 @@ def numbered():
     return name
 
 
-def prefab(name, children, note):
+def prefab(name, children, note, own=""):
     body = indented(children, "        ")
-    return f"// {note}\n(\n    version: 2,\n    root: (name: \"{name}\", children: [\n{body},\n    ]),\n)\n"
+    return f"// {note}\n(\n    version: 2,\n    root: (name: \"{name}\"{own}, children: [\n{body},\n    ]),\n)\n"
 
 
 LEAF, GLOW = "materials/old-street/leaf", "materials/old-street/glow"
@@ -189,6 +189,8 @@ def house(h):
 # What a mark may lie on; the PC and the Web draw it instanced, so joining its draws there earns none.
 STILL = "static: true, merge: Never"
 MERGED = "static: true"   # a console's light copy: the bake joins its draws (issue #378)
+# The far house is one mesh from where the bake says (issue #361); the consoles keep their export.
+PROXY = ", static: true, proxy: Auto, platforms: (n64: Some((proxy: Some(false))), n3ds: Some((proxy: Some(false))))"
 
 
 # House A's doorway (issue #377): the portal's name, and half its shut leaf's width.
@@ -565,7 +567,7 @@ def files():
     for h in HOUSES:
         if h.get("far"):
             out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], [
-                ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', MERGED)], "The house on the hill: always its light copy.")
+                ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', MERGED)], "The house on the hill: its light copy, one mesh from afar on the PC and the Web.", PROXY)
             continue
         out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], house(h), f"{h['w']} x {h['d']} cells, {len(h['upper']) + 1} storeys: the kit's parts, and a light copy for the consoles.")
     out.update(kit_prefabs())

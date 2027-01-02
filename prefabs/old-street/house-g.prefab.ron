@@ -1,7 +1,7 @@
-// The house on the hill: always its light copy.
+// The house on the hill: its light copy, one mesh from afar on the PC and the Web.
 (
     version: 2,
-    root: (name: "house-g", children: [
+    root: (name: "house-g", static: true, proxy: Auto, platforms: (n64: Some((proxy: Some(false))), n3ds: Some((proxy: Some(false)))), children: [
         (name: "light", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/street_house_g_low")), static: true),
     ]),
 )

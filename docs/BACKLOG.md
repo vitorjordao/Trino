@@ -480,8 +480,8 @@ building from its distance with one mesh of what can be seen of it.
 
 Follow-ups: a palette's asset group (S, #367: `[palettes.<name>]` takes no `groups`, so its arrays
 load with every game on the manifest; the old street's door and window walls would save 12 draws);
-`proxy` on the old street (#361: its pieces are `static` and `merge: Never`, with no
-proxy), with its times in Azahar; N64 cells that split a cluster near the camera (the bake cannot know
+`proxy` on the old street past its far house (#361: its kit pieces are `static` and
+`merge: Never`, with no proxy), with its times in Azahar; N64 cells that split a cluster near the camera (the bake cannot know
 the near plane);
 the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);
 a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the

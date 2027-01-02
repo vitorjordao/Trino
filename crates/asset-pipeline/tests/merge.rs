@@ -1612,8 +1612,13 @@ fn a_mesh_with_a_section_merge_does_not_know_stays_as_it_is() {
         );
     }
     let said = format!("{:?}", made.report);
+    // Both stages say which section.
     assert!(
-        said.contains("has mesh data a merged mesh would lose"),
+        said.contains("has mesh data a merged mesh would lose (a `ZZZZ` section)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 has a `ZZZZ` section a proxy would lose"),
         "{said}"
     );
 }

@@ -3869,6 +3869,11 @@ cargo test --workspace
   `rdpq_triangle` writes 26 words per triangle into it. Shaving the conversion math
   before it doesn't help (it overlaps the drain); only fewer triangles or fewer words
   do.
+- **A kept plant has no model-view matrix and no emissive** (ADR 0130): `GpuTnl::push_plants`
+  writes zeros in `mv0..2` and the rank in `misc.y`, and `mesh_vertex` rebuilds the view
+  position from the context (`origin.w > 0.5`). Anything in that shader that reads `inst.mv*`
+  or `misc.y` (skinning did) needs the plant's branch, or `draw_plant_runs` refuses the draw.
+  Per-copy state that is not in the buffer's key (`run_key`) is read stale.
 - **A new surface or light feature must reach the RSP path.** Most N64 draws run on
   `rsp_trino.S`, which silently ignores what it doesn't implement. Exclude the feature
   in `rsp_eligible`, or implement it in the overlay behind the oracle and parity

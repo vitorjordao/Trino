@@ -328,7 +328,7 @@ fn scene_shot(
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
         r.set_camera(&camera);
         r.set_light(&env.core_light());
-        for item in &resolved.items {
+        for item in resolved.items.iter().filter(|i| !i.stand_in()) {
             let scales = (r.lod_bias(), r.lod_view());
             if let Some(id) = item.lod_in(camera.eye, scales).model() {
                 let params = item.params_for(&access);

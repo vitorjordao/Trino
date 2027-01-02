@@ -10,10 +10,11 @@ use trino_asset_pipeline::products::{self, Edit, Kind, Products, Request, Source
 use trino_scene::bake::to_tscn_of;
 use trino_scene::{Library, LodDraw, Resolved, Scene, Target, resolve_for};
 
-const MODELS: [(&str, &str); 3] = [
+const MODELS: [(&str, &str); 4] = [
     ("ground", "Box(size: (30.0, 1.0, 30.0))"),
     ("wall", "Box(size: (4.0, 3.0, 0.2))"),
     ("crate", "Box(size: (0.5, 0.5, 0.5))"),
+    ("jar", "Box(size: (0.4, 0.5, 0.4))"),
 ];
 
 fn write(root: &Path, file: &str, text: &str) {
@@ -89,9 +90,9 @@ fn town() -> String {
     .concat()
 }
 
-fn made(root: &Path, target: Target) -> (Scene, Resolved, Products) {
+fn made(root: &Path, target: Target, entities: &str) -> (Scene, Resolved, Products) {
     let lib = Library::load(root);
-    let text = format!(r#"(version: 18, name: "s", entities: [{}])"#, town());
+    let text = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
     let scene = Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let resolved = resolve_for(&scene, &lib, 0.0, target);
     assert_eq!(resolved.warnings, [""; 0]);
@@ -115,7 +116,7 @@ fn made(root: &Path, target: Target) -> (Scene, Resolved, Products) {
 fn what_an_earlier_stage_put_on_an_item_survives_merge_and_proxy() {
     let dir = project();
     for target in [Target::Pc, Target::N64] {
-        let (scene, resolved, out) = made(dir.path(), target);
+        let (scene, resolved, out) = made(dir.path(), target, &town());
         assert!(out.problems.is_empty(), "{target:?}: {:?}", out.problems);
         let index = |name: &str| {
             let found = resolved.items.iter().position(|i| i.name.ends_with(name));
@@ -170,4 +171,31 @@ fn what_an_earlier_stage_put_on_an_item_survives_merge_and_proxy() {
         let (_, warnings) = to_tscn_of(&scene, &applied, &out.chunks);
         assert!(warnings.is_empty(), "{target:?}: {warnings:?}");
     }
+}
+
+/// Two plain copies and two painted ones of two meshes: the painted ones draw
+/// by themselves, so joining the plain ones still saves a call (PC).
+#[test]
+fn a_painted_copy_keeps_no_shared_call_alive() {
+    let dir = project();
+    const ALWAYS: &str = "static: true";
+    const PAINTED: &str = "static: true, auto_masks: [Ground(height: 1.0)]";
+    let entities = [
+        entity("ground", "ground", [0.0, -0.5, 0.0], ""),
+        entity("a", "crate", [6.0, 0.25, 0.0], ALWAYS),
+        entity("b", "jar", [7.0, 0.25, 0.0], ALWAYS),
+        entity("painted-a", "crate", [6.0, 0.25, 1.0], PAINTED),
+        entity("painted-b", "jar", [7.0, 0.25, 1.0], PAINTED),
+    ]
+    .concat();
+    let (_, resolved, out) = made(dir.path(), Target::Pc, &entities);
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    let merged = (out.edits.iter())
+        .filter(|(_, edit)| matches!(edit, Edit::Drop | Edit::NoModel))
+        .map(|(i, _)| resolved.items[*i as usize].name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(merged.len(), 2, "{merged:?} {:?}", out.report);
+    let said = format!("{:?}", out.report);
+    // The ground, two painted and two plain; then one cluster for the two.
+    assert!(said.contains("the scene's calls 5 into 4"), "{said}");
 }

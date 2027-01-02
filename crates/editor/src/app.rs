@@ -252,6 +252,8 @@ pub enum Cmd {
     /// The levels of detail the bake makes of a model (`[models.*] lods`), or
     /// none. Name without `models/`.
     SetModelLods(String, Option<pipeline::simplify::LodGenDecl>),
+    /// The strip along a model's sharp edges (`relief_edges`), or none.
+    SetModelRelief(String, Option<Box<pipeline::relief::ReliefEdgesDecl>>),
     /// A texture's manifest `formats` entry for one platform (`None`: the
     /// platform's default).
     SetTextureFormat(String, pipeline::Platform, Option<String>),
@@ -3761,6 +3763,20 @@ impl App {
                             "models/{name}: baking ambient occlusion into its vertex colors"
                         ),
                         None => format!("models/{name}: baked ambient occlusion removed"),
+                    },
+                );
+            }
+            Cmd::SetModelRelief(name, edges) => {
+                self.project
+                    .set_model_relief_edges(&name, edges.as_deref())?;
+                if let Some(m) = self.project.models.get_mut(&format!("models/{name}")) {
+                    m.relief = edges.as_deref().cloned();
+                }
+                self.log.toast(
+                    Level::Ok,
+                    match edges {
+                        Some(_) => format!("models/{name}: cutting the relief of its edges"),
+                        None => format!("models/{name}: relief edges removed"),
                     },
                 );
             }
@@ -7281,7 +7297,9 @@ pub fn console_models(assets: &Path) -> ConsoleModels {
             let own = pipeline::resolve_source(assets, p, &d.file).ok();
             // Its own source there, or a model the PC doesn't bake at all
             // (a console's or a tier's only: the editor has no bake of it).
-            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc)) {
+            // A relief strip is each console's own too (issue #368).
+            let strip = d.relief_edges.is_some();
+            if own.is_some() && (own != pc || !d.bakes_for(Target::Pc) || strip) {
                 let made = own.and_then(|src| {
                     pipeline::model::bake_model_measured(&src, &d.options_for(p, name)).ok()
                 });
@@ -8396,6 +8414,49 @@ mod tests {
         assert!(!m.contains_key(&(Target::Web, pc_only)));
         assert_eq!(m[&(Target::Web, new_only)], None);
         assert_eq!(m.len(), 11);
+    }
+
+    /// The consoles' budgets count their own strip (issue #368): none on the
+    /// N64 unless named, the 3DS's cuts on the 3DS.
+    #[test]
+    fn console_models_count_each_consoles_relief_strip() {
+        use trino_scene::Target;
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        for d in ["shared/models", "shared/sprites", "materials"] {
+            std::fs::create_dir_all(assets.join(d)).unwrap();
+        }
+        std::fs::write(
+            assets.join("shared/models/block.prim.ron"),
+            "(shape: Box(size: (1.0, 1.0, 1.0)), color: (180, 170, 160, 255), pivot: Bottom)",
+        )
+        .unwrap();
+        // Any picture does for a height.
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/sprites/brick.png"),
+            assets.join("shared/sprites/stone_h.png"),
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("materials/stone.material.ron"),
+            "(version: 1, maps: (height: \"sprites/stone_h\", relief_mm: 40))",
+        )
+        .unwrap();
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n\
+             [models.block]\nfile = \"models/block.prim.ron\"\n\
+             relief_edges = { material = \"materials/stone\", divisions = { pc = 6, 3ds = 2 } }\n",
+        )
+        .unwrap();
+        let m = console_models(&assets);
+        let block = trino_core::asset_id("models/block");
+        let tris = |t| {
+            let blob = m[&(t, block)].as_deref().expect("its own strip");
+            trino_core::Mesh::from_tmdl(blob).unwrap().index_count / 3
+        };
+        assert_eq!(tris(Target::N64), 12);
+        assert!(tris(Target::N3ds) > 100);
     }
 
     /// A level starts on a platform with a master of its own by how far it is

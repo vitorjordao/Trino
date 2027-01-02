@@ -447,6 +447,15 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
   `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
+- **Relief edges (2027-01-01, ADR 0124, GitHub #368):** `[models.x] relief_edges = {
+  material, width, divisions, angle, lock }` has the bake cut the sharp edges
+  (`asset-pipeline/src/relief.rs`, longest-edge bisection, welded points, least-squares move
+  inward by `surface_set::below_face`) and push them by the material's height over
+  `Surface::height_span`. Levels of detail are cut without it; the consoles have none unless
+  `divisions` names them; `lock = "borders"` keeps open edges and `snap.*` outlines. A PC
+  development bake writes the console's mesh as a twin (`graded`, `graded_3ds`), which the
+  console profiles draw. Counted by `model inspect` and the editor (Model › Relief edges).
+
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
 measurement on real hardware (ares doesn't time the RDP). Palettes are on the overlay
@@ -3052,6 +3061,12 @@ cargo test --workspace
   Unity 6 API (`Rigidbody.linearDamping`), and the first draft said `2022.3`. A package
   added by path also writes its `dependencies` into the project's `packages-lock.json`:
   run Unity once after changing them and commit the fixture's lock.
+- **A model bake that reads more than the model needs it in three places** (#368): the
+  unit's `inputs` (`bake.rs`, or an incremental bake keeps the old bytes), the start
+  stamp (`stamp.rs` walks `materials/` only with scenes or `relief_edges`) and the watcher
+  (`watch.rs` skips a materials change with no scene).
+- **`ModelSources` shares one mesh between a model and its levels:** anything `full_mesh`
+  does only for one of them goes in its cache key (`relief` is left out of the levels).
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,

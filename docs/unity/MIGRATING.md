@@ -310,6 +310,7 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Normal map, its strength | `maps: (normal: "sprites/x_n", normal_scale: 1.0)`, the sprite with `kind = "normal"` (PC and Web, [ADR 0121](../adr/0121-surface-maps.md)) | **Today**; `unity import` writes it. On a console `bake_light` puts its shade in the color |
 | Metallic map, smoothness in its alpha, occlusion map | `maps: (orm: "sprites/x_orm")`: occlusion, roughness, metalness in one picture with `kind = "orm"` (`cargo xtask texture pack-orm`) | **Today**; `unity import` packs it |
 | Height map | `maps: (height: "sprites/x_h", relief_mm: 20)` tilts the light where there is no normal map; `parallax: (depth_mm: 40)` reads the textures where the view meets the height (URP's Parallax node, HDRP's per-pixel displacement) | **Today** (PC and Web) |
+| Displacement or tessellation on a stone or brick surface | `relief_edges` on the model: the bake cuts its sharp edges and pushes them in by the height ([ADR 0124](../adr/0124-relief-that-breaks-the-outline.md)); the middle of a face stays flat | **Today** for edges (a bake, not a shader) |
 | Detail maps | `detail` (a color, multiplied); layers in the file (`layers: (slots: [..])`) | **Today**; no detail normal map |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |

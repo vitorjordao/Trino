@@ -996,7 +996,7 @@ Fields:
   a house with rooms and doors ([ADR 0133](adr/0133-house-interiors.md)).
 - `lod: Auto`: the levels the bake made, each from where its error is a pixel
   ([ADR 0132](adr/0132-levels-of-detail-made-by-the-bake.md)).
-- `environment.shadows.cascades` and `cascade_split`: the sun's map in up to three, PC and Web
+- `environment.shadows.cascades` and `cascade_split`: the sun's map in 1 to 4 (0: the quality preset's), PC and Web
   ([ADR 0135](adr/0135-sun-shadow-cascades.md)).
 - `decal: Some((material, size, ..))`: a mark projected on the static surfaces behind it, cut into
   a mesh by the bake ([ADR 0129](adr/0129-projected-decals.md)). It is not a material's

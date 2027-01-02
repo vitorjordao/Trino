@@ -921,6 +921,7 @@ fn texel_json(t: &texel::SceneSurfaces) -> String {
                 "submesh": s.submesh,
                 "use": s.use_.label(),
                 "texture": s.texture,
+                "palette": s.palette,
                 "width": s.size.0,
                 "height": s.size.1,
                 "px_per_m": s.spread.median,

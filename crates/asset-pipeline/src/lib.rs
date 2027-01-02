@@ -49,6 +49,7 @@ pub mod memory;
 pub mod model;
 pub mod net;
 pub mod origin;
+pub mod paint;
 pub mod par;
 pub mod particles;
 pub mod primitive;
@@ -56,6 +57,7 @@ pub mod products;
 pub mod profile;
 pub mod quality;
 pub mod record;
+pub mod relief;
 pub mod resolve;
 pub mod rig;
 pub mod saves;
@@ -91,10 +93,10 @@ pub use loader::{
 };
 pub use manifest::{Manifest, Platform};
 pub use model::{
-    MeshData, ModelMapsMap, ModelOptions, SkinBudget, bake_model, bake_model_tmdl, bake_scene,
-    bake_scene_for, clip_names, compression_report, gltf_buffers, gltf_map_names, joint_names,
-    joints, manifest_model_bounds, manifest_model_facts, maps_by_submesh, material_names,
-    platform_model_facts,
+    MeshData, ModelMapsMap, ModelOptions, SkinBudget, SubmeshData, bake_model, bake_model_tmdl,
+    bake_scene, bake_scene_for, clip_names, compression_report, gltf_buffers, gltf_map_names,
+    joint_names, joints, manifest_model_bounds, manifest_model_facts, maps_by_submesh,
+    material_names, platform_model_facts,
 };
 pub use primitive::{Pivot, Primitive, Shape};
 pub use record::BakeMode;

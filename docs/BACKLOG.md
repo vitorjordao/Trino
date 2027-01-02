@@ -11,8 +11,18 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Relief edges left-overs (S–M, #368, ADR 0124):** a strip of quads along the edges instead of
+  bisection (fewer triangles on boxes and walls); the layers' height (slot alphas) as the source;
+  the march of parallax faded on the strip (a per-vertex weight); the shell on edges and
+  screen-space displacement prototypes, measured against the strip. From its review: many
+  separate stones hit the vertex and triangle limits with a message that does not name
+  `relief_edges`; the bake time grows with points times sharp edges (100 cubes: 1.3 s); the
+  editor reads a relieved model's master a second time to count the strip.
+
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+- **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
+  look and its per-model targets (ADR 0119 §3), layers
   named by materials so scenes can have them (#188), trim strip names (#369).
 
 ### P0 — blocks a real N64 release
@@ -236,19 +246,30 @@ shipping a 3D game first**, then by cost:
     citro3d shim (the PC's lit pipeline needs the same data).
 
 - **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
-  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
-  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
+  masks once #367 adds TMDL `SURF`; the engine has no underground flag, so a density tool there (#363) needs
   one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
 
 ### P2 — when a game asks for it
 
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: a host that draws a baked
+  scene's plants for a game (the `FOLI` chunk names them), plants in exported Rust code, the
+  editor's brush, impostors far away, the overdraw view (#362), a sway mask
+  read from `SURF`, wind from the scene's environment, console plants with models of their
+  own, and measured budgets (the triangle ceilings are estimates).
 - **Surface maps: what is left** (S each, ADR 0121, GitHub #365):
   - The `GraphicsOptions` page has no row for the `surface` level: a game sets it in
     `QualitySettings`, and the presets hold it.
   - An entity (`EntityStore::spawn_surfaced`) has one set for its whole model, not one per submesh.
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
-  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+  - Palettes (#367) have their field in the set and no shader yet.
+- **Parallax: what is left** (ADR 0122, GitHub #366):
+  - Relaxed cone maps (§10), if a picture with thin features shows what the linear search skips.
+  - Silhouettes stay flat: displacement is #368's comparison.
+  - The base tier's sun map follows the flat face without `write_depth`.
+  - The march reads heights at an isotropic level (ADR 0122 §3): anisotropic reads cost 0.4 to
+    1 ms more at High, if a grazing surface ever shows the blur. WebGL2's cost is not measured.
+  - The reference street takes none of it yet.
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
   cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
@@ -346,7 +367,17 @@ shipping a 3D game first**, then by cost:
 19. **Shadows follow-ups** (S–M each, from #57, ADR 0025 §10 and Consequences).
     - Baked static shadows into static receivers' vertex colors (with item 15's
       per-instance bake): free at run time on the consoles.
-    - Cascades for the PC map on Ultra, for long views past the shadow distance.
+    - Cascades (done, #379, ADR 0135). Left from it: no row in the in-game `GraphicsOptions` page
+      (the preset chooses); the linear tier has no contact hardening (as with one map);
+      underground foundation faces are left out once #370 marks them in the bake.
+    - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
+      shadow 1.17 times one map's standing and 1.15 walking, but 3.4 with a character
+      that walks before the camera (+5.4 ms of 25 ms), over #379's 1.5: maps 0 and 1
+      hold it and are drawn every frame. Ideas, none tried: a small map of the moving
+      casters over kept static maps; a cheaper far map for them.
+    - With one map, light leaks along creases (an eave against a wall): the offset and
+      bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
+      picture's top row and left column unshadowed.
     - Receivers other than horizontal box tops in the editor (slopes, ramps); the API
       already takes any plane.
     - An RSP shadow command if an N64 game ever needs more than two projected shapes (a
@@ -372,6 +403,20 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+## Left by projected decals (GitHub #373, ADR 0129)
+
+- The Inspector's component reset puts a starter mark's decal back to 1 × 1 m with no `rect`:
+  only a drop and Add component take the strip.
+- The N64's marks are 32 × 64 in all, with one-bit alpha: hard dithered edges.
+- The editor cuts a dragged decal with the whole product job, so the picture is a job
+  behind the box (about 21 ms of job on 10,000 entities).
+- Overlapping decals of different `order` can swap on the painter-sorted targets.
+- A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
+- A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
+  parallax (nothing warns of the last).
+- A project's own game on a scene the manifest does not list shows no decals or plants (M):
+  the runner bakes its entities alone (`runner-pc/src/play.rs`), so it would have to make the
+  products, upload their meshes and hand over their blobs.
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
     - The old street (#361) built with `kits/old_town.kit.ron`.
     - Parts inside a prefab instance offer no sockets in the editor's Kit tab.
@@ -379,7 +424,7 @@ shipping a 3D game first**, then by cost:
       `ground`), with the ground service of #375.
     - A corner part placed by itself where a run bends past `max_turn` (today it is
       reported).
-    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
+    - `palette` checked by `kit check` (#367).
 
 ## Engineering hygiene (ongoing)
 
@@ -402,6 +447,18 @@ the merge's call count knows neither the camera nor the foliage generated after 
 a proxy's colors are per vertex, so a wall's windows blur into its mean; what `merge: Never` or the
 budget keeps apart overlaps its proxy for its distance from the proxy's origin.
 
+## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
+
+The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
+painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
+
+- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
+  then a painted instance is a draw of its own on the CPU T&L.
+- A palette entry painted on a vertex changes no color without a palette.
+- The PC and Web draws of a painted instance under a material that weighs surface layers by
+  vertex color show no paint: a second stream would let both.
+- A stroke over hundreds of instances at once builds each reached mask on the UI thread
+  each frame; split it over workers if a scene needs it.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,
@@ -416,8 +473,8 @@ old street scene (#361).
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-Left for the issues that bring them: `density` (#363), `steps` (#366), the
-dirt and index channels of `masks` (#367).
+`density` came with #363's views and `steps` with #366's parallax. Left for the issue that
+brings them: the dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
@@ -916,7 +973,7 @@ run.
 | The PC renderer and the Web: its own `TexKey` (the core's `TexBind` and the slot of the draw's set in an interned table); group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (7, `the_renderer_interns_layers_by_value`): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
 
 Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
-triplanar and parallax.
+triplanar (parallax over layers came with ADR 0122).
 
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 
@@ -1445,7 +1502,8 @@ loader (the engine's own `fonts/i18n` stays in boot).
 | Editor: Inspector › Shadows, the Shadow component, each platform's tier in the Game view, the Scene view's as tier / off / debug (receivers and casters outlined), `TRINO_EDITOR_SHADOWS`, `TRINO_EDITOR_INSPECT=shadows` | `shadows_panel_components_tiers_and_view_modes`, `platform_lines_list_each_tiers_shadows`, the layout audit at 960×600 and 1600×940 |
 | castle64 and Solid Eleven on engine shadows; the `c64_shadow` disc, `player_shadow.glb` and `blob.glb` gone | `the_match_matches_its_goldens_on_every_look`, `the_match_frame_cost_is_pinned`, `castle64_tnl_work_matches_the_baseline`; ares `castle64_hub.png`, the football template's `match.png` |
 
-Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades;
+Deviations (ADR 0025): receivers are horizontal box tops in the editor; no cascades (since
+done, ADR 0135);
 the N64 projects at most two shapes a frame (the rest cast nothing); Phases 4 (an RSP
 shadow command) and 5 (baked static shadows) were evaluated and left as follow-ups.
 

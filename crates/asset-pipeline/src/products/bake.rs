@@ -6,13 +6,13 @@ use std::path::Path;
 use trino_scene::Target;
 
 use super::{
-    DirMeshes, PRODUCTS_VERSION, Products, Request, Stages, generate, key, load_saved,
+    DirMeshes, PRODUCTS_VERSION, Products, Request, Stages, generate_or_stop, key, load_saved,
     resolve_scene, save_text, wanted, write_tscn,
 };
 use crate::bake::BakedEntry;
 use crate::manifest::BlobDecl;
 use crate::model::ModelFacts;
-use crate::record::{Session, UnitBake};
+use crate::record::{STOPPED, Session, UnitBake};
 use crate::{Manifest, Platform};
 
 /// What every scene of one bake is made from.
@@ -31,6 +31,9 @@ impl SceneBake<'_, '_> {
     /// Bake the scene `logical` (`scenes/<name>`, handle `id`): its
     /// products' entries, then its TSCN's.
     pub fn bake(&self, logical: &str, id: u32, decl: &BlobDecl) -> Result<Vec<BakedEntry>, String> {
+        // (A scene is no unit of the record: it asks itself, before it reads
+        // the project's library.)
+        self.session.go_on()?;
         let project = self.assets_root.parent().unwrap_or(Path::new(""));
         let lib = crate::model::scene_library(self.assets_root, &decl.file, self.facts.clone())?;
         let target: Target = self.platform.into();
@@ -46,7 +49,7 @@ impl SceneBake<'_, '_> {
                 manifest: self.manifest,
                 meshes: &meshes,
                 stages: Stages::ALL,
-                cancel: None,
+                cancel: self.session.stop_flag(),
             };
             // (The key holds everything read: no file is an input.)
             let settings = (PRODUCTS_VERSION, key(&resolved, &req));
@@ -57,7 +60,8 @@ impl SceneBake<'_, '_> {
                 &settings,
                 || Some(Vec::new()),
                 || {
-                    let made = generate(&resolved, &req);
+                    // (A stop must not record a scene with no products.)
+                    let made = generate_or_stop(&resolved, &req).ok_or(STOPPED)?;
                     let unit = self.write(&made, logical, decl, &side);
                     fresh = Some(made);
                     unit
@@ -76,6 +80,7 @@ impl SceneBake<'_, '_> {
             };
         }
         if decl.blob {
+            self.session.go_on()?;
             let blob = write_tscn(&decl.file, &scene, &mut resolved, &made)?;
             let file = format!("{id:08x}.blob");
             let changed = self.session.write(&file, &blob)?;
@@ -91,6 +96,7 @@ impl SceneBake<'_, '_> {
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: None,
@@ -132,6 +138,7 @@ impl SceneBake<'_, '_> {
                 compressed: None,
                 ktx2: None,
                 graded: None,
+                graded_3ds: None,
                 changed,
                 groups: Vec::new(),
                 follows: Some(groups.to_vec()),

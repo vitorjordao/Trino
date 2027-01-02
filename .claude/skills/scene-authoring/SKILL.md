@@ -36,6 +36,10 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
         // Shadows on every target (scene v7, ADR 0025): blobs on the N64, planar on the
         // 3DS, a map on the PC/Web. Every field defaults: `shadows: Some(())` works.
         shadows: Some((tier_max: Map, distance: 40.0, softness: 160, color: (0, 0, 0, 140), map_size: 0)),
+        // Long views on the PC/Web (scene v18, ADR 0135): the map in cascades, sharp near
+        // and reaching far. `cascades` 1..=4, or 0 for the player's quality preset (Low 1,
+        // Medium 2, High 3, Ultra 4; the preset also caps a number). Default 1: one map.
+        // shadows: Some((distance: 200.0, cascades: 0, cascade_split: 0.75)),
         // Stereo 3D on the 3DS top screen (ADR 0032; no version bump). Every field
         // defaults: `stereo: Some(())` works. Convergence = the view depth on the
         // screen's plane (put it on the player); separation ≈ convergence / 20.
@@ -214,6 +218,98 @@ platforms: (
   `scene export|budget --platform n64_expanded|n3ds_new`. `scene check` resolves the
   tiers too (a tier-only model drawn on the base console fails it).
 
+## Painted masks (`paint`, `auto_masks`; ADR 0128)
+
+Two buildings of one model differ by their masks: four values per vertex of the placed
+instance (palette entry, dirt, occlusion, wet). The mesh stays shared.
+
+```ron
+(
+    name: "house-3",
+    model: Some((path: "models/house")),
+    // From the surroundings, at the bake, in this order.
+    auto_masks: [
+        Ground(height: 0.6),                  // dirt rising from the ground under it (see below)
+        Occlusion(strength: 0.5, distance: 1.0), // darker against neighbours
+        Wet(below: 0.3),                      // below a world height
+        Moss(up: 0.7, north: 0.3, strength: 0.6), // faces up and north (-Z)
+    ],
+    // Hand or agent paint, over them (without `.tpnt`).
+    paint: Some("paint/town/house-3"),
+)
+```
+
+Paint, then look:
+
+```text
+cargo xtask paint fill scenes/town.scene.ron house-3 --channel dirt --value 0.8 --where "y < 0.5"
+cargo xtask paint info scenes/town.scene.ron --json
+cargo xtask scene shot scenes/town.scene.ron --out target/shot.png
+cargo xtask scene check            # each console tier's memory with its painted copies
+```
+
+- `Ground` measures only from flat, solid items tagged `ground` or named `ground`,
+  `ground-*`, `ground_*` (any part of the name path): tag the street's paving, or the mask
+  gives nothing and `scene check` says so.
+- The automatic `Occlusion` ignores doorways' `stand_in` cards and door leaves.
+- One `.tpnt` per instance: a copy of an entity (duplicate, a prefab placed twice) gets its
+  own file at the next stroke or `fill`. `paint:` must start with `paint/` or `assets/`.
+- `paint` and `auto_masks` go on the entity that draws the model. A group or a prefab
+  instance hands neither down (write `auto_masks` in the prefab's parts), and a kit run's
+  pieces cannot be painted.
+- A surface whose layers are weighed by vertex colors (`vertex_weights`) shows no paint on
+  the PC and the Web; palette `entry` paint changes no color without a palette.
+- `--channel entry|dirt|occlusion|wet`; `--value` 0..1 (`entry`: 0..15); `--where` compares
+  a world coordinate (`x`, `y`, `z`) of the vertex; `--cover` below 1 mixes with what is
+  under it. `fill` adds the `paint:` line itself (an override on a prefab instance).
+- Only vertices take paint: a wall of two triangles cannot have a dirt band. Add loops in
+  the model first (`blender-asset`, `arch_tools.loops`/`density`).
+- After a model changes: `cargo xtask paint transfer <scene> [entity] --dry-run`, read what
+  would be lost, then without `--dry-run`. A PC bake fails on a lossy change until then.
+- Consoles draw a recolored copy of the model per distinct mask. `platforms: (n64:
+  Some((masks: false)))` leaves that instance unpainted there.
+- **Paint or decal (#373)?** Paint for what follows a whole surface and needs no texture:
+  grime, damp, which surface entry a patch shows. A decal for a shape with an edge: a
+  sign, a crack, a stain, a poster.
+
+## Projected decals (issue #373, ADR 0129)
+
+A leak, a stain, a crack or a poster cut onto whatever static geometry is behind an entity:
+
+```ron
+(name: "leak", static: true, transform: (pos: (2.0, 2.1, 0.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+ decal: Some((material: "materials/grime", size: (0.6, 1.8, 0.4), angle: 60.0, fade: 0.1,
+              order: 0, on: ["brick"], rect: (0.0, 0.0, 1.0, 0.25)))),
+```
+
+- It projects along the entity's **local -Z**. With no rotation it looks at a wall that faces
+  +Z; `rot: (-90.0, 0.0, 0.0)` looks down at a floor. `size` is the whole box, depth last:
+  keep the depth small (0.2–0.4 m), or it also marks what is behind the wall's face.
+- The entity has no `model`. The material is an ordinary one; `texture` with alpha, `tint`.
+- Receivers are `static: true`, opaque and not water. `on` narrows them by tag or collision
+  layer. `angle` leaves out faces turned further away (a sill's side).
+- `rect` picks a strip of a sheet. The starter marks (`assets/trims/decals.trim.ron`, group
+  `decal_marks`: the scene must `require` it) are `materials/decal-<name>`; give each its
+  strip's rect and a box of its shape, or stretched pixels show:
+  `leak` `(0, 0, 1, 0.25)` 2 × 1 m, `damp` `(0, 0.25, 1, 0.4375)` 2 × 0.75, `soot`
+  `(0, 0.4375, 1, 0.625)` 2 × 0.75, `crack` `(0, 0.625, 1, 0.75)` 2 × 0.5, `moss`
+  `(0, 0.75, 1, 0.875)` 2 × 0.5, `wear` `(0, 0.875, 1, 1)` 2 × 0.5. Damp and moss go with
+  their bottom edge on the ground. Dropping one in the editor sets both.
+- Decals of one material, `order` and cell are one draw.
+- Where water runs, where hands touch, where feet pass: a leak under a sill, damp at the foot
+  of a wall, a crack across the seam of two kit pieces, wear on the floor before a door.
+- The N64 draws decals on the CPU (64 triangles at most each): leave the small ones out
+  (`platforms: (n64: Some((disabled: true)))`) or burn them into the wall's vertex colors
+  (`platforms: (n64: Some((decal: Some(Burn))))`, which needs vertices where the mark is).
+- `cargo xtask scene check` refuses a decal that touches nothing, lies on nothing static or
+  cuts too many triangles; it warns of a receiver with LODs (the decal does not follow
+  them), a loose thing it skips and a receiver in another cell.
+- The mesh is in its receiver's cell, so the projector may sit anywhere in the tree.
+- In the editor, dropping a `decal: true` material on a surface makes the projector and makes
+  that surface `static` (one undo step); with Shift the material goes on the model.
+- Play here shows decals, plants and painted masks. A project's own game on a scene the manifest does not
+  list shows neither (it says so, and `scene check` warns): list the scene under `[scenes]`.
+
 ## Gameplay components (all optional)
 
 ```ron
@@ -285,7 +381,13 @@ rules in mind:
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
   planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
   scene's camera, the rest are counted as drawing none).
-- **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
+- **Long streets need cascades, not only `distance`** (ADR 0135): one map over 200 m has
+  texels tens of centimetres wide and thin beams break. Set `cascades: 0` (or 3) and keep
+  `distance` as far as shadows must show; Inspector › Shadows prints the texel size near
+  and far, and View › Shadow view › debug paints each cascade. A `BakedScene` carries the
+  count (TSCN v28), so a game that loads it gets what the editor shows.
+- **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066), or project
+  it (`decal:` below, ADR 0129). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
 - **Portal visibility:** without an exterior cell, a camera outside every cell sees
@@ -642,6 +744,49 @@ props: Some((
 - `cargo xtask scene budget <scene> --platform n64` prints every decision with its reason;
   `--no-products` gives the numbers before.
 
+## Foliage rules (`assets/foliage/<name>.foliage.ron`, issue #374)
+
+Which plants grow, how many per m² and what they keep off. Validate with
+`cargo xtask foliage check [--json]`.
+
+```ron
+(
+    species: [
+        (model: "models/foliage_grass", per_m2: 6.0, scale: (0.7, 1.2), slope: (0.0, 35.0),
+            align: 0.3, wind: 1.0, tint: ((255, 255, 255), (225, 240, 180))),
+    ],
+    keep_off: ["wall", "road", "door"], margin: 0.15, seed: 7,
+)
+```
+
+- `per_m2` is before the area's density; raising either only adds plants.
+- `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
+- `shadow: true` on a species casts its shape: into the shadow map on the PC and the Web
+  (swaying), flat on receivers on the planar tier (one draw a plant: a few bushes, not a
+  lawn), nothing on the N64's blob tier or from the consoles' merged patches. Off by default.
+- The same rules and seed give the same plants on every host. A painted density map or a
+  changed wall moves only what it touches.
+
+An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
+
+```ron
+(name: "lawn", transform: (pos: (0.0, 0.0, 4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
+    platforms: (n3ds: Some((foliage: Some(0.2))), n64: Some((foliage: Some(0.0))))),
+```
+
+- `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
+  `Mesh("models/x")` (on its surface, but not where another surface is within a metre above
+  it: a house's floor over the lawn), `Map(file: "lawn.png", size: (x, z))` (red channel of
+  a PNG in `assets/foliage/`, white is full).
+- The ground and `keep_off` come from the scene's solid items: tags or collider layers.
+- PC and Web draw every plant instanced; consoles draw merged patches and count their
+  triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
+  PC and Web only, so they don't grow on consoles: name models baked for them (the manifest's
+  `platforms`) in a console game's rules.
+- `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
+  `scene check` fails past the ceiling.
+
 ## Prefab
 
 ```ron
@@ -731,9 +876,12 @@ its own file, not in the scenes that use it.
   `Renderer::set_water(time, ripples)` every frame; a scene played by `apps/pc` or
   the editor gets the clock and the editor's ripples.
 
-- **A portal joins two cells, and what stands in no cell is always drawn.** A room with one door needs a
-  small cell outside the door too (`porch` in `prefabs/old-street/house-a.prefab.ron`), and the room's
-  camera still pays for the street outside: 330 draw calls, more than the street view's 270 (issue #377). Cells don't turn with a prefab.
+- **A portal joins two cells.** Without an exterior cell, what stands in no cell is always drawn,
+  so a room with one door needs a second cell outside it (`porch` in
+  `prefabs/old-street/house-a.prefab.ron`) and the room's camera still pays for the street: 330
+  draw calls there, against 270 in the street view. With `Cell(exterior: true)` the street is a
+  cell, seen from indoors only through an open door or a window, and a house turned about Y turns
+  its cell ("A house with an interior", above).
 - **An instance override has no `materials`**: a prefab placed twice has the same material per submesh.
 - `light.ground_color` costs the N64 its RSP path; a scene with `linear_light` doesn't need it.
 - The consoles' copy of a place is the same scene: big light models under

@@ -1574,3 +1574,46 @@ fn the_pc_bake_sees_its_budget_and_grading_change() {
     let said = format!("{:?}", bake().err());
     assert!(said.contains("no target `pcc`"), "{said}");
 }
+
+#[test]
+fn a_mesh_with_a_section_merge_does_not_know_stays_as_it_is() {
+    // A section a later format could add (palette surfaces, leaf flutter):
+    // a joined mesh would drop it.
+    let mut marked = slab(2);
+    marked.extend_from_slice(b"ZZZZ");
+    marked.extend_from_slice(&4u32.to_le_bytes());
+    marked.extend_from_slice(&[1, 2, 3, 4]);
+    let mut models = models();
+    models.insert("models/marked".to_string(), marked);
+    let entities = [
+        piece("a", "marked", 0.0, "merge: Always"),
+        piece("b", "marked", 1.0, "merge: Always"),
+        format!(
+            r#"(name: "house", static: true, proxy: Auto, children: [{}{}]),"#,
+            piece("wall", "marked", 4.0, ""),
+            piece("floor", "a", 5.0, ""),
+        ),
+    ]
+    .concat();
+    let resolved = resolve_for(&scene(&entities), &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models, &repo());
+    let index = |name: &str| {
+        let found = resolved.items.iter().position(|i| i.name.ends_with(name));
+        found.unwrap_or_else(|| panic!("no {name}")) as u32
+    };
+    // Neither merge nor the proxy takes them: no edit, so each draws its own
+    // mesh with all it has.
+    for name in ["a", "b", "wall"] {
+        let i = index(name);
+        assert!(
+            made.edits.iter().all(|(e, _)| *e != i),
+            "{name}: {:?}",
+            made.edits
+        );
+    }
+    let said = format!("{:?}", made.report);
+    assert!(
+        said.contains("has mesh data a merged mesh would lose"),
+        "{said}"
+    );
+}

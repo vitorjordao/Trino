@@ -720,6 +720,7 @@ fn bare(surfaces: Option<&'static [u8; trino_core::scene::NODE_SURFACES_BYTES]>)
         access: None,
         surfaces,
         light: 0,
+        mask: None,
     }
 }
 

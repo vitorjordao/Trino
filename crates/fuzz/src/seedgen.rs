@@ -152,6 +152,42 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
 pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
     let mut out = Vec::new();
     let text: Vec<u8> = b"the quick brown fox jumps over the lazy dog. ".repeat(20);
+    // Foliage patches (issue #374), as the scatter writes them: two species
+    // on a flat floor over four patches.
+    {
+        use trino_scene::foliage as fo;
+        struct Floor;
+        impl fo::ScatterWorld for Floor {
+            fn ground(&self, _: f32, _: f32, _: f32, _: f32) -> Option<fo::Hit> {
+                Some(fo::Hit {
+                    y: 0.0,
+                    normal: trino_core::Vec3::new(0.0, 1.0, 0.0),
+                })
+            }
+            fn keep_off(&self, _: trino_core::Vec3, _: &[String], _: f32) -> bool {
+                false
+            }
+            fn indoors(&self, _: trino_core::Vec3) -> bool {
+                false
+            }
+        }
+        let rules = fo::FoliageRules::from_ron(
+            r#"(species: [(model: "models/grass", per_m2: 2.0),
+                (model: "models/fern", per_m2: 0.5, wind: 0.5)])"#,
+        )
+        .expect("the seed's rules parse");
+        let area = fo::Area::Box {
+            place: trino_core::Mat34::IDENTITY,
+            size: [10.0, 1.0, 10.0],
+        };
+        let s = fo::scatter(&rules, &area, 1.0, Some(1), &Floor, 64).expect("a small area");
+        out.push((
+            "tfol",
+            "patches".to_string(),
+            fo::encode(&rules, &s.plants, &[0.5; 2]),
+        ));
+        out.push(("tfol", "empty".to_string(), fo::encode(&rules, &[], &[])));
+    }
     out.push((
         "lz4",
         "text".to_string(),
@@ -451,6 +487,36 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         {
             out.push(("t3au_shim", name.to_string(), blob));
         }
+    }
+    // A painted instance: two channels over a quad.
+    {
+        use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel};
+        let mesh = PaintMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+            ],
+            normals: vec![[0.0, 1.0, 0.0]; 4],
+            indices: vec![0, 2, 1, 1, 2, 3],
+        };
+        let mut paint = Paint::new(&mesh);
+        paint.channel_mut(Channel::Dirt)[0] = Texel {
+            value: 200,
+            cover: 255,
+        };
+        paint.channel_mut(Channel::Entry)[3] = Texel {
+            value: 2,
+            cover: 128,
+        };
+        out.push(("tpnt", "quad".to_string(), paint.write()));
+        let mut surf = vec![trino_asset_pipeline::paint::PLAIN; 4];
+        for (v, s) in surf.iter_mut().enumerate() {
+            trino_asset_pipeline::paint::paint_over(s, &paint, v);
+        }
+        let mask = trino_asset_pipeline::paint::mask_blob(trino_core::ModelId(7), &surf);
+        out.push(("tpnm", "quad".to_string(), mask));
     }
     // The PC's player files, as the runner writes them.
     use trino_platform_pc::{audio, input, system};

@@ -1413,14 +1413,14 @@ fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
     renderer.set_msaa(config.msaa);
     renderer.set_cvd_view(config.cvd);
     if let Some((view, range)) = config.view {
-        if let Some((near, far)) = range {
-            renderer.set_debug_view_range(near, far);
+        if let Some(spread) = range {
+            renderer.set_debug_view_spread(view, spread);
         }
         if !renderer.set_debug_view(view) {
             let key = view.key();
             crate::js::log(&format!("warning: ?view=: no view `{key}` on this GPU"));
         } else if view.is_active() {
-            let says = trino_render_wgpu::view_says(view, renderer.debug_view_range());
+            let says = trino_render_wgpu::view_says(view, renderer.debug_view_spread(view));
             crate::js::log(&format!("?view=: {says}"));
         }
     }

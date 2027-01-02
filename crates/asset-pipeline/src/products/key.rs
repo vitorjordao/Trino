@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
 
+use trino_core::VisVolume;
 use trino_core::props::NO_NODE;
 use trino_scene::art::{FoliageArea, ProxyDef};
 use trino_scene::{DrawItem, LodDraw, PropField, PropValue, Resolved};
@@ -117,6 +119,12 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
     let mut textures: BTreeSet<u32> = BTreeSet::new();
     let mut sampled: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     for (i, item) in resolved.items.iter().enumerate() {
+        // (A source may bake each model as it is asked. A key cut short is
+        // never used: `generate_or_stop` looks again.)
+        let stopped = || req.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+        if stopped() {
+            break;
+        }
         let model = item.model.as_ref().and_then(|(_, name)| {
             *models.entry(name.as_str()).or_insert_with(|| {
                 // (The hash counts even for bytes that hold no mesh.)
@@ -130,6 +138,10 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
         let under = item.art.as_ref().is_some_and(|a| a.proxy_root.is_some());
         if !makes(item) && !under && !solid_item(item, model.is_some_and(|m| m.1)) {
             continue;
+        }
+        // (Merge reads the meshes again, for the textures they sample.)
+        if stopped() {
+            break;
         }
         if merging && item.art.as_ref().is_some_and(|a| a.fixed) {
             merge::textures_of(item, &mut textures);
@@ -172,7 +184,58 @@ pub(crate) fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
             None => h.u32(u32::MAX),
         }
     }
+    let grows = |i: &DrawItem| i.art.as_ref().is_some_and(|a| a.foliage.is_some());
+    // (Products and warnings are named by the cells: a renamed cell makes
+    // them again.)
+    if resolved
+        .items
+        .iter()
+        .any(|i| i.art.as_ref().is_some_and(|a| a.decal.is_some()))
+    {
+        for item in &resolved.items {
+            if item.vis.is_some_and(|v| v.is_cell()) {
+                h.bytes(&[item.cell]);
+                h.str(&item.name);
+            }
+        }
+    }
+    if resolved.items.iter().any(grows) {
+        hash_foliage_inputs(&mut h, resolved, req);
+    }
     h.0
+}
+
+/// What the foliage stage reads of items that make no product and stop none
+/// (`foliage.rs`): the rooms, whatever the rules may keep off, the names of
+/// the collision layers, and which species the manifest bakes here.
+fn hash_foliage_inputs(h: &mut Fnv, resolved: &Resolved, req: &Request<'_>) {
+    let _ = write!(h, "{:?}", req.lib.physics);
+    let mut species = BTreeSet::new();
+    for item in &resolved.items {
+        if item.art.as_ref().is_some_and(|a| a.foliage.is_some()) {
+            species.extend(named_models(item, req));
+        }
+        let room = matches!(
+            item.vis,
+            Some(VisVolume::Cell { .. } | VisVolume::Room { .. })
+        );
+        if !room && item.tags.is_empty() && item.collider.is_none() {
+            continue;
+        }
+        for v in item.matrix.m.iter().flatten() {
+            h.u32(v.to_bits());
+        }
+        let _ = write!(h, "{:?}{:?}{:?}", item.vis, item.tags, item.collider);
+        if let Some((_, name)) = &item.model {
+            h.str(name);
+            h.u64(req.meshes.hash(name).unwrap_or(0));
+        }
+    }
+    for model in species {
+        let name = model.strip_prefix("models/").unwrap_or(&model);
+        let decl = req.manifest.models.get(name);
+        h.bytes(&[decl.is_none_or(|d| d.bakes_for(req.target)) as u8]);
+    }
 }
 
 fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, req: &Request<'_>) {
@@ -192,7 +255,6 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     let _ = write!(
         h,
         "{params:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-        item.vis,
         item.toon,
         item.outline,
         item.semantic,
@@ -205,6 +267,8 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
         item.collider,
         item.art,
         item.props.is_some(),
+        // (A stand-in is no neighbour of the automatic masks.)
+        item.vis,
     );
     // What keeps an item from being dropped.
     for held in [
@@ -226,7 +290,16 @@ fn hash_item(h: &mut Fnv, item: &DrawItem, model: Option<u64>, referred: bool, r
     }
     let Some(art) = &item.art else { return };
     if let Some(decal) = &art.decal {
-        let _ = write!(h, "{:?}", req.lib.materials.get(&decal.material));
+        let material = req.lib.materials.get(&decal.material);
+        let _ = write!(h, "{material:?}{:?}", req.lib.physics.layers);
+        // (A burned decal's texels are in the receivers' colors.)
+        if art.burn
+            && let Some(path) = material.and_then(|m| m.texture.as_deref())
+            && let Some((_, bytes)) = super::decals::master(req, path)
+        {
+            h.u32(bytes.len() as u32);
+            h.bytes(&bytes);
+        }
     }
     for path in side_files(art) {
         h.str(&path);

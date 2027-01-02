@@ -264,6 +264,7 @@ fn an_item_has_what_it_inherits_and_what_its_platform_says() {
             fade: 0.1,
             order: 1,
             on: vec!["world".into()],
+            rect: None,
         })
     );
     // `proxy: false` is of the entity it is said on.
@@ -334,6 +335,10 @@ fn each_problem_names_the_entity() {
             "with a `model`",
         ),
         (r#"(name: "a", paint: Some("paint/a"))"#, "no `model`"),
+        (
+            r#"(name: "a", model: Some((path: "m")), paint: Some("art/a"))"#,
+            "not under `paint/`",
+        ),
         (
             r#"(name: "a", model: Some((path: "m")), paint: Some("paint/a.tpnt"))"#,
             ".tpnt",
@@ -424,6 +429,24 @@ fn a_lod_error_is_at_the_files_line() {
 }
 
 #[test]
+fn a_lod_error_is_at_the_bad_levels_line() {
+    // (Not at the end of the list, four lines further down.)
+    let e = Scene::from_ron(
+        r#"(version: 18, name: "s", entities: [
+            (name: "a", model: Some((path: "m", lod: [
+                (distance: 10.0),
+                (distanse: 20.0),
+                (distance: 30.0),
+                (distance: 40.0),
+            ]))),
+        ])"#,
+    )
+    .unwrap_err();
+    assert!(e.contains(" 4:"), "{e}");
+    assert!(!e.contains("lines-up"), "{e}");
+}
+
+#[test]
 fn a_runs_points_do_not_keep_it_from_being_static() {
     let lib = library();
     let say = |entities: &str| {
@@ -469,4 +492,20 @@ fn a_proxy_root_resolved_alone_keeps_its_place_in_the_scene() {
     scene.get_mut(&[1]).unwrap().transform.pos[0] += 1.0;
     assert!(resolve_part(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]).is_some());
     assert_eq!(out, resolve_for(&scene, &lib, 0.0, Target::Pc));
+}
+
+/// A `paint:` line goes on its own entity: a name that is not under it is
+/// refused, and nothing is written (issue #372).
+#[test]
+fn set_paint_refuses_an_item_outside_its_entity() {
+    let mut e = trino_scene::Entity::new("house");
+    e.prefab = Some(trino_scene::PrefabInstance {
+        path: "prefabs/house".into(),
+        overrides: Vec::new(),
+    });
+    let before = e.clone();
+    assert!(e.set_paint("house", "other/wall", "paint/s/a").is_err());
+    assert!(e.set_paint("house", "houses", "paint/s/a").is_err());
+    assert!(e == before);
+    assert!(e.set_paint("house", "house/wall", "paint/s/a").is_ok());
 }

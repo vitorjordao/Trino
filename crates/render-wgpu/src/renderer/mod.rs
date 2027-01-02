@@ -13,6 +13,7 @@ mod atmosphere;
 mod batch;
 mod bench;
 pub(crate) mod blend;
+mod cascades;
 mod cpu_tnl;
 mod cut;
 mod cvd;
@@ -32,6 +33,7 @@ mod linear;
 mod memory;
 pub use memory::{MemoryPolicy, MeshUpload, VideoMemory};
 mod once;
+mod paint;
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -46,6 +48,7 @@ mod sky;
 mod stereo;
 mod sun_casters;
 mod surface;
+mod sway;
 mod take_over;
 mod toon;
 mod tri2d;
@@ -70,7 +73,7 @@ use trino_core::{
     GlyphPose, Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams,
     Palette, QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
     ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextFx, TextParams, Transform3,
-    Vec2, Vertex2d, WaterState, WaterTier,
+    Vec2, Vec3, Vertex2d, WaterState, WaterTier,
 };
 
 use crate::sim::SimProfile;
@@ -356,6 +359,10 @@ pub struct PcFrameTimes {
     /// Shadow map passes run (0 or 1: the light pass and its composite,
     /// the frame's 3D, once).
     pub shadow_maps: u32,
+    /// Maps of the sun's cascades drawn this frame, and those kept from an
+    /// earlier one (ADR 0135); both 0 without cascades.
+    pub cascades_drawn: u32,
+    pub cascades_kept: u32,
     /// Bytes of casters' triangles sent for the sun's map: those that moved,
     /// and those that came to rest (a still caster sends none, ADR 0025 §14).
     /// The draws of the map.
@@ -638,6 +645,29 @@ impl Pull {
     }
 }
 
+/// Where a caster whose surface writes depth casts from under the composite,
+/// which works from the depth it wrote: the bottom of its relief, its faces
+/// moved along the light and so drawing the same outline from it. Cast from
+/// the faces, it would shadow the points it shows behind them. (A frame lit in
+/// linear light asks its maps about the face instead: `surf_lit_at`.)
+#[derive(Clone, Copy)]
+struct Sink {
+    to_light: trino_core::Vec3,
+    /// The relief's depth, world units.
+    depth: f32,
+}
+
+impl Sink {
+    fn moved(&self, [x, y, z]: [f32; 3], n: trino_core::Vec3) -> [f32; 3] {
+        let facing = n.dot(self.to_light);
+        if facing <= 0.0 {
+            return [x, y, z];
+        }
+        let d = self.to_light * (self.depth / facing.max(0.25));
+        [x - d.x, y - d.y, z - d.z]
+    }
+}
+
 impl OwnMeshes {
     fn clear(&mut self) {
         self.normals.clear();
@@ -772,6 +802,8 @@ pub struct PcRenderer {
     tex_filter: TexFilter,
     /// TMDL blobs with their validated layout (parsed once, at register).
     meshes: HashMap<u32, (Vec<u8>, MeshLayout)>,
+    /// Painted instances' masks (issue #372).
+    masks: paint::Masks,
     /// [`Renderer::draw_mesh`]'s slots: the `meshes` keys the frame's
     /// dynamic meshes take (the k-th of a frame takes slot k, its GPU
     /// stream or its blob rewritten in place) with the memory of a blob not
@@ -922,6 +954,17 @@ pub struct PcRenderer {
     map_own: OwnMeshes,
     /// The mapped casters' triangles in the world, on the GPU.
     sun_casters: sun_casters::SunCasters,
+    /// The cascades' atlas (ADR 0135), made by the first frame that splits
+    /// the sun's map.
+    cascade_atlas: Option<cascades::Atlas>,
+    /// A frame's shadows asked for cascades, at this preset or another: a
+    /// warm-up takes their pipelines in.
+    cascades_asked: bool,
+    /// And under the linear tier, whose variants are many more: a warm-up
+    /// takes those in only then.
+    cascades_lit: bool,
+    /// The composites over cascades, by samples and color format.
+    cascade_maps: Vec<shadow_map::CascadeMap>,
     /// The parts of the casters, the sun's and the lamps', that their textures
     /// cut (`set_alpha_cutoff`).
     map_cuts: Vec<shadow_map::CasterCut>,
@@ -951,6 +994,10 @@ pub struct PcRenderer {
     water_state: WaterState,
     water_sets: water::WaterSets,
     water: WaterGpu,
+    /// This frame's wind (`set_wind`) and how much the next draws move with
+    /// it (`set_sway`, in steps); both cleared at `begin_frame`.
+    wind: Option<trino_core::wind::WindFrame>,
+    sway: u8,
     /// The T&L's working memory for per-pixel lit draws.
     surf_scratch: Box<SurfaceScratch>,
     camera: Camera3,
@@ -1146,6 +1193,8 @@ struct QualityState {
     ao: Option<AoSetting>,
     /// The shadows' level (`None`: never applied, the full Map tier).
     shadows: Option<ShadowSetting>,
+    /// Most cascades of the sun's map (`None`: never applied, the game's).
+    shadow_cascades: Option<u8>,
     /// The post stack's level (`None`: never applied, High).
     post: Option<trino_core::PostSetting>,
     /// How much of the surfaces' maps (`None`: never applied, Medium).
@@ -1165,6 +1214,7 @@ impl QualityState {
         scale: 1.0,
         ao: None,
         shadows: None,
+        shadow_cascades: None,
         post: None,
         surface: None,
         lod_bias: 1.0,
@@ -1667,6 +1717,23 @@ struct SurfaceEntry {
 /// The surface slot `slot` names, when it names one.
 fn surface_of(surfaces: &[SurfaceEntry], slot: u16) -> Option<&SurfaceEntry> {
     surfaces.get(trino_core::LayersId(slot).surface()?)
+}
+
+/// Whether the surface slot `slot` names writes the depth its parallax
+/// shows (it takes the depth pipelines).
+fn writes_depth(surfaces: &[SurfaceEntry], slot: u16) -> bool {
+    relief_of(surfaces, slot) == surface::Relief::Depth
+}
+
+/// How the pipelines of surface slot `slot` read its height: a surface
+/// without a parallax has none of the march in its shader.
+fn relief_of(surfaces: &[SurfaceEntry], slot: u16) -> surface::Relief {
+    use surface::Relief;
+    match surface_of(surfaces, slot).and_then(|s| s.set.parallax) {
+        Some(p) if p.depth_mm > 0 && p.writes_depth() => Relief::Depth,
+        Some(p) if p.depth_mm > 0 => Relief::March,
+        _ => Relief::Flat,
+    }
 }
 
 /// A draw's surface, where it shades with one.
@@ -3501,6 +3568,7 @@ impl PcRenderer {
             no_layers,
             tex_filter,
             meshes: HashMap::new(),
+            masks: Default::default(),
             dyn_slots: Vec::new(),
             dyn_used: 0,
             dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
@@ -3558,6 +3626,8 @@ impl PcRenderer {
             blend_copies: false,
             msaa_sampled: false,
             water_state: WaterState::NONE,
+            wind: None,
+            sway: 0,
             water_sets: water::WaterSets::default(),
             water,
             shadows: ShadowFrame::OFF,
@@ -3578,6 +3648,10 @@ impl PcRenderer {
             mesh_rev: 0,
             map_own: Default::default(),
             sun_casters: Default::default(),
+            cascade_atlas: None,
+            cascades_asked: false,
+            cascades_lit: false,
+            cascade_maps: Vec::new(),
             map_cuts: Vec::new(),
             sprite_rev: 0,
             sampling_rev: 0,
@@ -4008,13 +4082,20 @@ impl PcRenderer {
         if self.map_casters.len() == sun && self.lamp_casters.len() == lamp {
             return;
         }
+        let sway = self.map_casters[sun..]
+            .iter()
+            .chain(&self.lamp_casters[lamp..])
+            .find_map(|c| c.sway);
+        let root = sway::root_of(matrix);
         let own = &mut self.map_own;
         let (point, first) = (own.points.len(), own.indices.len());
         own.points.extend(mesh.vertices.iter().map(|v| {
             let w = matrix.transform_point(v.position);
-            [w.x, w.y, w.z]
+            let w = [w.x, w.y, w.z];
+            sway.map_or(w, |s| s.moved(root, w))
         }));
-        if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
+        let sunk = self.map_casters[sun..].iter().any(|c| c.sink > 0.0);
+        if sunk || self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
             let to_world = matrix.normal_map();
             own.normals.resize(point, trino_core::Vec3::ZERO);
             let normals = mesh.vertices.iter();
@@ -4129,12 +4210,46 @@ impl PcRenderer {
         if std::mem::replace(&mut self.data_maps, true) {
             return;
         }
+        self.ask_surfaces();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
+    }
+
+    /// Have every warm-up asked for cover the draws with maps, those asked
+    /// before too.
+    fn ask_surfaces(&mut self) {
         for w in &mut self.warm_waiting {
             w.request.surfaces = true;
         }
+        for a in &mut self.asked {
+            a.surfaces = true;
+        }
+        self.replay_asked();
+    }
+
+    /// Which pipelines the surfaces seen so far take, by [`surface::Relief`]:
+    /// the flat ones always, the march's once one has a parallax, the depth
+    /// ones once one writes it. (A depth surface takes the march's too, while
+    /// its own are on their way.)
+    fn reliefs_seen(&self) -> [bool; 3] {
+        let mut seen = [true, false, false];
+        for i in 0..self.surfaces.len() {
+            match relief_of(&self.surfaces, trino_core::LayersId::of_surface(i).0) {
+                surface::Relief::Flat => {}
+                surface::Relief::March => seen[1] = true,
+                surface::Relief::Depth => seen = [true; 3],
+            }
+        }
+        seen
+    }
+
+    /// Queue again everything that was asked, for what could not be planned
+    /// when it was: only what is not built yet becomes a job.
+    fn replay_asked(&mut self) {
         let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
         for i in 0..self.asked.len() {
-            self.asked[i].surfaces = true;
             let asked = precompile::Asked {
                 request: self.asked[i],
                 float,
@@ -4145,10 +4260,6 @@ impl PcRenderer {
             }
         }
         self.warm_next();
-        let blocking = trino_core::PrecompileMode::Blocking;
-        if self.asked.iter().any(|a| a.mode == blocking) {
-            self.warm_finish();
-        }
     }
 
     /// The float scene's format `request` names, if it names one.
@@ -4165,7 +4276,7 @@ impl PcRenderer {
         behind: Option<Option<wgpu::TextureFormat>>,
     ) -> trino_core::PrecompileStatus {
         let request = &trino_core::PrecompileRequest {
-            surfaces: request.surfaces || self.data_maps,
+            surfaces: request.surfaces || self.data_maps || self.reliefs_seen()[1],
             ..*request
         };
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
@@ -4300,6 +4411,7 @@ impl PcRenderer {
             request.linear_blend = request.linear_blend.or(self.blend_drawn);
             all.all_settings |= request.all_settings;
             all.toon |= request.toon;
+            all.cascades |= request.cascades;
             all.surfaces |= request.surfaces;
             all.linear = all.linear.or(request.linear);
             all.linear_blend = all.linear_blend.or(request.linear_blend);
@@ -4367,20 +4479,22 @@ impl PcRenderer {
         for two in [false, true] {
             jobs.extend([J::Hdr(two), J::HdrGpu(two)]);
         }
-        for i in 0..8 {
-            let [lamps, hdr, ms] = [i & 1 != 0, i & 2 != 0, i & 4 != 0];
+        for i in 0..4 {
+            let [hdr, ms] = [i & 1 != 0, i & 2 != 0];
             jobs.extend(
                 [blend::Part::Base, blend::Part::Mesh, blend::Part::Shadow]
                     .map(|part| J::Blend(part, hdr, ms)),
             );
             for terms in linear::Terms::ALL {
-                jobs.push(J::Blend(blend::Part::Linear(terms, lamps), hdr, ms));
-                jobs.push(J::Linear(linear::Variant {
-                    terms,
-                    lamps,
-                    hdr,
-                    ms,
-                }));
+                for maps in linear::Maps::ALL {
+                    jobs.push(J::Blend(blend::Part::Linear(terms, maps), hdr, ms));
+                    jobs.push(J::Linear(linear::Variant {
+                        terms,
+                        maps,
+                        hdr,
+                        ms,
+                    }));
+                }
             }
         }
         jobs.extend(toon::Variant::ALL.map(J::Toon));
@@ -4544,6 +4658,25 @@ impl PcRenderer {
                 jobs.push(J::Ao(true));
             }
         }
+        let cascades = request.cascades || self.cascades_asked;
+        let lit_cascades = request.cascades || self.cascades_lit;
+        if self.caps.shadow_tier == ShadowTier::Map && cascades {
+            if self.cascade_atlas.is_none() {
+                jobs.push(J::CascadeAtlas);
+            }
+            let post = self.caps.post_tier == trino_core::PostTier::Full
+                && self.hdr_ok
+                && (all || self.post_used || self.post_view != PostView::Game);
+            for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
+                if (hdr && !post) || (ms && !want_ms) {
+                    continue;
+                }
+                let format = if hdr { float } else { OFFSCREEN_FORMAT };
+                if !self.cascade_maps.iter().any(|c| c.is_for(ms, format)) {
+                    jobs.push(J::Cascades(hdr, ms));
+                }
+            }
+        }
         if self.caps.shadow_tier == ShadowTier::Map {
             if self.shadow_map.is_none() {
                 jobs.push(J::ShadowMap(false));
@@ -4681,15 +4814,20 @@ impl PcRenderer {
             let terms = linear::Terms::asked(&l);
             let post =
                 full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
-            for i in 0..8 {
-                let [lamps, hdr, ms] = [i & 1 != 0, i & 2 != 0, i & 4 != 0];
+            for i in 0..16 {
+                let [hdr, ms] = [i & 1 != 0, i & 2 != 0];
+                let maps = linear::Maps::ALL[i / 4];
                 let v = linear::Variant {
                     terms,
-                    lamps,
+                    maps,
                     hdr,
                     ms,
                 };
-                if (lamps && !marks) || (hdr && !post) || (ms && !want_ms) {
+                if (maps.lamps && !marks)
+                    || (maps.cascades && !lit_cascades)
+                    || (hdr && !post)
+                    || (ms && !want_ms)
+                {
                     continue;
                 }
                 let built = if hdr {
@@ -4718,7 +4856,11 @@ impl PcRenderer {
             for v in toon::Variant::ALL {
                 let wanted = match v.linear {
                     None => true,
-                    Some(lamps) => light.is_some() && (!lamps || marks),
+                    Some(maps) => {
+                        light.is_some()
+                            && (!maps.lamps || marks)
+                            && (!maps.cascades || lit_cascades)
+                    }
                 };
                 let blends = linear_blend.is_some_and(|b| b.scene);
                 if !wanted || (v.hdr && !post) || (v.ms && !want_ms) || (v.blend && !blends) {
@@ -4742,11 +4884,16 @@ impl PcRenderer {
             let terms = light.map(|l| linear::Terms::asked(&l));
             let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
             let blends = linear_blend.is_some_and(|b| b.scene);
-            for v in surface::Variant::all() {
+            let seen = self.reliefs_seen();
+            for v in surface::Variant::all().filter(|v| seen[v.relief as usize]) {
                 // (A frame that draws no marked lamp is without them.)
                 let wanted = match v.linear {
                     None => true,
-                    Some((t, lamps)) => terms == Some(t) && (!lamps || marks),
+                    Some((t, maps)) => {
+                        terms == Some(t)
+                            && (!maps.lamps || marks)
+                            && (!maps.cascades || lit_cascades)
+                    }
                 };
                 if !wanted || (v.hdr && !post) || (v.ms && !want_ms) || (v.blend && !blends) {
                     continue;
@@ -4783,6 +4930,8 @@ impl PcRenderer {
         use blend::Part;
         use precompile::{Effect, JobKind as J};
         let lit = request.linear.filter(|_| self.caps.linear_light);
+        let cascades = request.cascades || self.cascades_asked;
+        let lit_cascades = request.cascades || self.cascades_lit;
         for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
             if (hdr && !post) || (ms && !want_ms) {
                 continue;
@@ -4795,8 +4944,10 @@ impl PcRenderer {
             if let Some(l) = &lit {
                 let terms = linear::Terms::asked(l);
                 let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
-                parts.push((true, Part::Linear(terms, false)));
-                parts.push((marks, Part::Linear(terms, true)));
+                for maps in linear::Maps::ALL {
+                    let wanted = (!maps.lamps || marks) && (!maps.cascades || lit_cascades);
+                    parts.push((wanted, Part::Linear(terms, maps)));
+                }
             }
             for (wanted, part) in parts {
                 let job = J::Blend(part, hdr, ms);
@@ -4824,6 +4975,13 @@ impl PcRenderer {
                         Effect::Atmosphere,
                         self.caps.atmosphere,
                         air.is_none_or(|a| a.over.is_some()),
+                    ),
+                    (
+                        Effect::Cascades,
+                        self.caps.shadow_tier == ShadowTier::Map && cascades,
+                        self.cascade_maps
+                            .iter()
+                            .any(|c| c.is_for(ms, over.float) && c.has_over()),
                     ),
                 ];
                 for (effect, wanted, has) in effects {
@@ -5003,6 +5161,20 @@ impl PcRenderer {
             B::ShadowMap(true, p) => {
                 self.shadow_map_ms.get_or_insert(*p);
             }
+            B::Cascades(c) => {
+                let there = |t: &shadow_map::CascadeMap| t.is_for_same(&c);
+                if !self.cascade_maps.iter().any(there) {
+                    self.cascade_maps.push(*c);
+                }
+            }
+            B::CascadeAtlas(a) => {
+                self.cascade_atlas.get_or_insert(*a);
+            }
+            B::OverCascades(ms, format, p) => {
+                if let Some(c) = (self.cascade_maps.iter_mut()).find(|c| c.is_for(ms, format)) {
+                    c.adopt_over(*p);
+                }
+            }
             B::Upscale(p) => {
                 self.upscale.get_or_insert(*p);
             }
@@ -5131,10 +5303,11 @@ impl PcRenderer {
                 _ => {}
             }
         }
-        let lamps = self.linear_gpu.as_ref().is_some_and(|g| g.shadowed);
+        let maps = self.linear_gpu.as_ref().map(linear::LinearGpu::maps);
+        let maps = maps.unwrap_or_default();
         for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
             let v = toon::Variant {
-                linear: (tier == 1).then_some(lamps),
+                linear: (tier == 1).then_some(maps),
                 blend,
                 hdr,
                 ms,
@@ -5168,38 +5341,91 @@ impl PcRenderer {
     /// The pipelines the draws with maps among `segments` take, in a pass of
     /// this format and sample count (`blend`: into linear light, `blend.rs`).
     fn ensure_surface(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
-        // The base tier's, the linear tier's.
-        let mut tiers = [false; 2];
+        use surface::Relief;
+        // The base tier's and the linear tier's, by relief.
+        let mut needed = [[false; 3]; 2];
+        let relief = |slot| relief_of(&self.surfaces, slot);
         for s in segments {
             match s {
-                Segment::Tris { kind, texture, .. } if texture.is_some_and(|t| t.has_maps()) => {
-                    if let Some(linear) = kind.per_pixel() {
-                        tiers[linear as usize] = true;
+                Segment::Tris { kind, texture, .. } => {
+                    if let Some(t) = texture.filter(|t| t.has_maps())
+                        && let Some(linear) = kind.per_pixel()
+                    {
+                        needed[linear as usize][relief(t.layers) as usize] = true;
                     }
                 }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
-                        let (base, linear) = g.any_surface(*first..first + count);
-                        tiers = [tiers[0] | base, tiers[1] | linear];
+                        g.any_surface(*first..first + count, &relief, &mut needed);
                     }
                 }
                 _ => {}
             }
         }
-        let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.shadowed));
-        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
-            let v = surface::Variant {
-                linear: rung.filter(|_| tier == 1),
-                blend,
-                hdr,
-                ms,
-            };
+        let rung = self.linear_gpu.as_ref().map(|g| (g.terms, g.maps()));
+        let variant = |tier: usize, relief| surface::Variant {
+            linear: rung.filter(|_| tier == 1),
+            blend,
+            hdr,
+            ms,
+            relief,
+        };
+        // A pipeline a warm-up is still bringing (a scene shows its surfaces
+        // only as it draws them, after the warm-up was asked): depth is never
+        // waited for, those draws take the march. A march is waited for where
+        // a warm-up was asked to block, and where no flat pipeline is built to
+        // draw with meanwhile.
+        let blocking = trino_core::PrecompileMode::Blocking;
+        let blocking = self.asked.iter().any(|a| a.mode == blocking);
+        for (tier, needed) in needed.iter_mut().enumerate() {
+            let coming = |r| self.surface_coming(variant(tier, r));
+            let flat = self.surface_gpu.as_ref();
+            let flat = flat.is_some_and(|g| g.pipes(variant(tier, Relief::Flat)).is_some());
+            let waits = blocking || !flat || !coming(Relief::March);
+            let next = if waits { Relief::March } else { Relief::Flat };
+            let depth = Relief::Depth as usize;
+            if needed[depth] && coming(Relief::Depth) {
+                needed[depth] = false;
+                needed[next as usize] = true;
+            }
+            let march = Relief::March as usize;
+            if needed[march] && next == Relief::Flat {
+                needed[march] = false;
+                needed[Relief::Flat as usize] = true;
+            }
+        }
+        for i in 0..6 {
+            let (tier, relief) = (i / 3, Relief::ALL[i % 3]);
+            if !needed[tier][i % 3] {
+                continue;
+            }
+            let v = variant(tier, relief);
             self.warm_wait(precompile::JobKind::Surface(v));
             self.ensure_surface_gpu(tier == 1);
             let _pipes = pipes::scope(&self.pipe_entry);
             let gpu = self.surface_gpu.as_mut().expect("just made");
             gpu.ensure(&self.device, v, self.float);
         }
+    }
+
+    /// Whether a warm-up is still to build the pipelines of `v`, which are
+    /// not there.
+    fn surface_coming(&self, v: surface::Variant) -> bool {
+        let built = self
+            .surface_gpu
+            .as_ref()
+            .is_some_and(|g| g.pipes(v).is_some());
+        // (A job for the other precision is no help to this frame.)
+        if built || (v.hdr && self.warm_float != self.float) {
+            return false;
+        }
+        let job = precompile::JobKind::Surface(v);
+        self.warm.asked(job)
+            || self.warm_waiting.iter().any(|w| {
+                let float = w.float.unwrap_or(self.float);
+                (!v.hdr || float == self.float)
+                    && self.precompile_plan(&w.request, float).contains(&job)
+            })
     }
 
     /// The variant a frame that needs `v` draws with: `v`, or the one with the
@@ -5296,6 +5522,8 @@ impl PcRenderer {
             | J::Post
             | J::Stereo(_)
             | J::LampMap
+            | J::Cascades(..)
+            | J::CascadeAtlas
             | J::Over(..) => Vec::new(),
         }
     }
@@ -5734,6 +5962,7 @@ impl PcRenderer {
         self.set_msaa(q.msaa > 1);
         self.quality.ao = Some(q.ao);
         self.quality.shadows = Some(q.shadows);
+        self.quality.shadow_cascades = Some(q.shadow_cascades);
         self.quality.post = Some(q.post);
         self.quality.lod_bias = q.lod_bias;
         if self.quality.surface != Some(q.surface) {
@@ -6288,9 +6517,13 @@ impl PcRenderer {
     }
 
     /// A baked blob the host loads: when it is a grading LUT (`TLUT`
-    /// magic), also upload it as one (its handle is the blob's). Returns
-    /// whether it was a LUT; a broken one is logged and skipped.
+    /// magic), also upload it as one (its handle is the blob's), and a
+    /// painted mask (`TPNM`, issue #372) as one. Returns whether it was a
+    /// LUT; a broken one is logged and skipped.
     pub fn take_lut_blob(&mut self, id: u32, bytes: &[u8]) -> bool {
+        if bytes.starts_with(trino_core::paint::TPNM_MAGIC) && !self.upload_mask(id, bytes) {
+            eprintln!("[trino] painted mask {id:08x}: not a TPNM this engine reads");
+        }
         if !bytes.starts_with(&trino_core::post::TLUT_MAGIC) {
             return false;
         }
@@ -7473,7 +7706,8 @@ impl PcRenderer {
                         && (job.cutoff.is_some() || !job.texture.is_some_and(clear));
                     if !whole {
                         // (A pose, or a swell, takes it out of its sphere.)
-                        let still = mesh.joint_count() == 0 && job.swell.is_none();
+                        let still =
+                            mesh.joint_count() == 0 && job.swell.is_none() && job.sway.is_none();
                         let (c, r) = gpu_tnl::placed_sphere(&mesh, &job.matrix);
                         let c = ctx.view_point(c);
                         let r = if still { r } else { f32::INFINITY };
@@ -7899,6 +8133,30 @@ impl PcRenderer {
         self.pending_shadow = shadow;
     }
 
+    /// The sway of a draw (`set_wind`, `set_sway`) where it may move: a mesh
+    /// without a skeleton, not a water or a liquid, not flat-shaded (its face
+    /// normals are the rest pose's) and without a toon outline (the hull
+    /// stands).
+    fn sway_of(&self, mesh: &Mesh, params: &ModelParams) -> Option<sway::Sway> {
+        let frame = self.wind?;
+        let still = self.sway == 0
+            || mesh.joint_count() != 0
+            || params.water.is_some()
+            || params.layers.liquid().is_some()
+            || params.shading == trino_core::Shading::Flat
+            || toon_of(&self.toons, params.layers.0).is_some_and(|t| t.outline.is_some());
+        (!still).then_some(sway::Sway {
+            frame,
+            steps: self.sway,
+        })
+    }
+
+    /// The wind the GPU T&L's next draws read (zero without one: no draw
+    /// names a sway then).
+    fn wind_rows(&self) -> [[f32; 4]; 3] {
+        self.wind.map_or([[0.0; 4]; 3], |f| f.rows())
+    }
+
     /// The shadow `params.shadow` casts for a draw of `model` at `matrix`
     /// (ADR 0025): a blob or a planar shadow into the batch's shadow
     /// bucket. Every profile draws them like its console.
@@ -7916,10 +8174,13 @@ impl PcRenderer {
         {
             let mesh = Mesh::from_layout(tmdl, layout);
             let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+            let sway = self.sway_of(&mesh, params);
+            let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
             let sphere = caster_sphere(&mesh, matrix, self.caps.any_scale);
             let cuts = self.caster_cuts(model, params);
             lamp_cuts = Some(cuts.clone());
             self.lamp_casters.push(MapCaster {
+                sway,
                 model: model.0,
                 matrix: *matrix,
                 anim: params.anim,
@@ -7927,6 +8188,7 @@ impl PcRenderer {
                 own: None,
                 cuts,
                 both: params.double_sided,
+                sink: 0.0,
             });
         }
         // A target draws no shadows: its casters would join the screen's.
@@ -7958,6 +8220,8 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+        let sway = self.sway_of(&mesh, params);
+        let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
         let sphere = caster_sphere(&mesh, matrix, self.caps.any_scale);
         // A mirrored caster flattens from the faces it shows (the console
         // profiles draw it as their console does).
@@ -8027,9 +8291,11 @@ impl PcRenderer {
             ShadowPlan::Map => {
                 self.shadows.stats.mapped += 1;
                 let cuts = lamp_cuts.unwrap_or_else(|| self.caster_cuts(model, params));
+                let sink = self.sink_of(params);
                 // (A model of several surfaces has one double-sided or not.)
                 let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
+                    sway,
                     model: model.0,
                     matrix: *matrix,
                     anim: params.anim,
@@ -8037,9 +8303,26 @@ impl PcRenderer {
                     own: None,
                     cuts,
                     both,
+                    sink,
                 });
             }
         }
+    }
+
+    /// How far below its faces a draw with `params` writes depth, world
+    /// units: its surface's parallax, or the deepest of its parts'.
+    fn sink_of(&self, params: &ModelParams) -> f32 {
+        if self.surface_level() == trino_core::SurfaceSetting::Off
+            || self.caps.light_tier != LightTier::PerPixel
+        {
+            return 0.0;
+        }
+        let parts = self.cast_surfaces.iter().chain(core::iter::once(params));
+        parts
+            .filter(|p| p.water.is_none() && p.shading != trino_core::Shading::Unlit)
+            .filter_map(|p| surface_of(&self.surfaces, p.layers.0)?.set.parallax)
+            .filter(|p| p.writes_depth())
+            .fold(0.0, |deep, p| deep.max(p.depth()))
     }
 
     /// Note the parts of a caster of `model` drawn with `params` that their
@@ -8180,17 +8463,52 @@ impl PcRenderer {
         (self.cut_of(texture, params, pass).is_none()).then(|| share.faded(params))
     }
 
+    /// Let the cascades' atlas go, and what was bound over it (the linear
+    /// tier's lets it go as it draws the frame without it).
+    fn release_atlas(&mut self) {
+        if let Some(atlas) = &mut self.cascade_atlas {
+            atlas.release();
+            for c in &mut self.cascade_maps {
+                c.invalidate();
+            }
+        }
+    }
+
+    /// Whether a bind group still holds a cascades' atlas (for the tests).
+    #[doc(hidden)]
+    pub fn cascade_atlas_bound(&self) -> bool {
+        self.cascade_maps.iter().any(shadow_map::CascadeMap::bound)
+            || self
+                .linear_gpu
+                .as_ref()
+                .is_some_and(linear::LinearGpu::holds_atlas)
+    }
+
     /// The Map tier's frame: the triangles of the casters over the box
     /// into `sun_casters` (posed, whole; a still one's are there) and the
     /// composite's parameters for a `size` picture (its focal length set by
     /// the caller). `None` without a mapped caster.
     fn shadow_map_frame(&mut self, size: (u32, u32)) -> Option<shadow_map::MapUniform> {
+        // Shadows off, or on a tier without a map: the atlas (up to 64 MB)
+        // goes, and the bind groups that hold it; the next frame that reads
+        // cascades draws a new one.
+        if self.shadows.tier() != ShadowTier::Map {
+            self.release_atlas();
+        }
         if self.map_casters.is_empty() || self.shadows.tier() != ShadowTier::Map {
             return None;
         }
         let s = *self.shadows.settings()?;
         let max = self.device.limits().max_texture_dimension_2d;
         let map_size = self.fit_map(shadow_map::map_size(s.map_size, self.quality.shadows, max));
+        let count = s.cascade_count(self.quality.shadow_cascades.unwrap_or(0));
+        if count > 1 {
+            // Each cascade is at most the preset's map: four of a game's own
+            // 4096 would take an 8192² atlas, 256 MB.
+            let most = shadow_map::map_size(0, self.quality.shadows, max);
+            return self.cascade_frame(size, &s, count, map_size.min(most));
+        }
+        self.release_atlas();
         let spheres: Vec<_> = self.map_casters.iter().map(|c| c.sphere).collect();
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let fit = trino_core::shadow::map_fit(
@@ -8212,7 +8530,10 @@ impl PcRenderer {
             to_light: (self.light.dir * -1.0).normalized(),
             reach: s.normal_bias * fit.texel,
         });
-        if pull.is_some() {
+        // Lit in linear light, the scene reads the map itself: nothing sinks.
+        let composited = self.linear.is_none() && self.linear_sets.is_empty();
+        let to_light = (self.light.dir * -1.0).normalized();
+        if pull.is_some() || (composited && self.map_casters.iter().any(|c| c.sink > 0.0)) {
             // (Meshes drawn before the frame asked for a bias kept none:
             // they cast whole.)
             let own = &mut self.map_own;
@@ -8220,6 +8541,10 @@ impl PcRenderer {
         }
         for c in &self.map_casters {
             let pull = pull.map(|p| (p, c.both));
+            let sink = (composited && c.sink > 0.0).then_some(Sink {
+                to_light,
+                depth: c.sink,
+            });
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
@@ -8229,7 +8554,8 @@ impl PcRenderer {
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
                 // (Written by the game each frame: nothing says it is the same.)
-                own_triangles(&self.map_own, own, cuts, sun.loose(), pull);
+                let mine = &self.map_own;
+                sun.loose(1, |out| own_triangles(mine, own, cuts, out, pull, sink));
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -8248,13 +8574,23 @@ impl PcRenderer {
             geometry_state(&mut state, c.model, rev, &c.matrix, joints);
             state.push(cuts.len() as u32);
             state.extend(cuts.iter().flat_map(shadow_map::CasterCut::state));
+            if let Some(s) = c.sway {
+                s.state(&mut state);
+            }
             if let Some((p, both)) = pull {
                 let l = p.to_light;
                 state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
                 state.push(both as u32);
             }
-            sun.add(&state, limit, |out| {
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+            if let Some(s) = sink {
+                let l = s.to_light;
+                state.extend([u32::MAX, l.x.to_bits(), l.y.to_bits(), l.z.to_bits()]);
+                state.push(s.depth.to_bits());
+            }
+            sun.add(&state, limit, 1, |out| {
+                world_triangles(
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, pull, sink,
+                )
             });
         }
         self.map_world = world;
@@ -8268,8 +8604,20 @@ impl PcRenderer {
         }
         self.times.caster_draws += sun.draw_count() as u32;
         self.sun_casters = sun;
+        Some(self.map_uniform(size, &s, fit, map_size))
+    }
+
+    /// The composite's parameters for a `size` picture (its focal length set
+    /// by the caller) and a map of `map_size` texels fitted by `fit`.
+    fn map_uniform(
+        &self,
+        size: (u32, u32),
+        s: &trino_core::ShadowSettings,
+        fit: trino_core::shadow::ShadowMapFit,
+        map_size: u32,
+    ) -> shadow_map::MapUniform {
         let fog = self.light.fog;
-        Some(shadow_map::MapUniform {
+        shadow_map::MapUniform {
             size,
             focal: 0.0,
             near: self.camera.near_plane(),
@@ -8289,7 +8637,8 @@ impl PcRenderer {
             soft_growth: s.soft_growth,
             fade_distance: s.fade_distance,
             normal_bias: s.normal_bias,
-        })
+            cascades: None,
+        }
     }
 
     /// The first marked lamps some lighting state of the frame has, as many
@@ -8337,6 +8686,9 @@ impl PcRenderer {
                 geometry_state(&mut s, c.model, rev, &c.matrix, &joints[..n]);
                 s
             };
+            if let Some(s) = c.sway.filter(|_| c.own.is_none()) {
+                s.state(&mut state);
+            }
             // Its holes: another picture in the texture is another caster.
             state.push(c.cuts.len() as u32);
             for cut in &self.map_cuts[c.cuts.clone()] {
@@ -8988,6 +9340,13 @@ impl PcRenderer {
         } else {
             None
         };
+        // A map that no pass draws after all is not in the atlas.
+        // (The linear tier's is drawn with its sets.)
+        let undrawn = (split.is_none() && map.is_some_and(|m| m.cascades.is_some()))
+            || (self.linear_sets.is_empty() && linear_map.is_some_and(|m| m.cascades.is_some()));
+        if undrawn && let Some(atlas) = &mut self.cascade_atlas {
+            atlas.forget();
+        }
         // A scaled frame without 3D (a menu) draws on the picture alone.
         let scene_pass = scaled && split.is_some();
         let (first_part, rest) = segments.split_at(split.unwrap_or(segments.len()));
@@ -9004,6 +9363,12 @@ impl PcRenderer {
             }
             if map.is_some() && split.is_some() {
                 self.warm_wait(J::ShadowMap(ms));
+            }
+            if map.is_some_and(|m| m.cascades.is_some()) && split.is_some() {
+                self.warm_wait(J::Cascades(self.scene_is_hdr(scene_pass), ms));
+                if self.linear_scene(scene_pass) {
+                    self.warm_wait(J::Over(Effect::Cascades, ms));
+                }
             }
             if ao.is_some() && split.is_some() {
                 self.warm_wait(J::Ao(ms));
@@ -9078,22 +9443,27 @@ impl PcRenderer {
                     self.tex3d_group(self.map_cuts[cut].texture);
                 }
             }
+            let cascades = linear_map.is_some_and(|m| m.cascades.is_some());
             let variant = self.linear_variant(linear::Variant {
                 terms: self.linear_sets.terms(),
-                lamps: !lamp_marks.is_empty(),
+                maps: linear::Maps {
+                    lamps: !lamp_marks.is_empty(),
+                    cascades,
+                },
                 hdr,
                 ms,
             });
             self.warm_wait(precompile::JobKind::Linear(variant));
             let lamp_pass = self.linear_gpu.as_ref().is_some_and(|g| g.has_lamp_pass());
-            if variant.lamps && !lamp_pass {
+            if variant.maps.lamps && !lamp_pass {
                 self.warm_wait(precompile::JobKind::LampMap);
             }
             self.ensure_linear_gpu();
             let _pipes = pipes::scope(&self.pipe_entry);
             let gpu = self.linear_gpu.as_mut().expect("just made");
             let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
-            gpu.shadowed = variant.lamps;
+            gpu.shadowed = variant.maps.lamps;
+            gpu.cascaded = variant.maps.cascades;
             gpu.terms = variant.terms;
             gpu.ensure(&self.device, variant, self.float);
             let (meshes, all, owned) = (&self.meshes, &self.lamp_casters, &self.map_own);
@@ -9104,13 +9474,15 @@ impl PcRenderer {
                 let c = &all[*at];
                 let cuts = &map_cuts[c.cuts.clone()];
                 if let Some(own) = &c.own {
-                    return own_triangles(owned, own, cuts, out, None);
+                    return own_triangles(owned, own, cuts, out, None, None);
                 }
                 let Some((tmdl, layout)) = meshes.get(&c.model) else {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None);
+                world_triangles(
+                    &mesh, joints, &c.matrix, c.sway, cuts, &mut world, out, None, None,
+                );
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
                 marks: &lamp_marks,
@@ -9119,7 +9491,18 @@ impl PcRenderer {
                 emit: &mut emit,
                 textures: &self.tex3d,
             });
-            let casters = self.sun_casters.draws(&self.tex3d);
+            let casters: [_; sun_casters::SLOTS] =
+                core::array::from_fn(|i| self.sun_casters.draws(i, &self.tex3d));
+            let sun = match (&linear_map, &mut self.cascade_atlas) {
+                (Some(m), Some(atlas)) if m.cascades.is_some() => Some(linear::SunMaps::Cascades {
+                    params: m,
+                    frame: m.cascades.as_ref().expect("just looked"),
+                    atlas,
+                    casters: &casters,
+                }),
+                (Some(m), _) => Some(linear::SunMaps::One(m, &casters[0])),
+                (None, _) => None,
+            };
             // (Nothing is encoded yet: the first map's zone is the frame's
             // first.)
             let mut maps = 0;
@@ -9128,7 +9511,7 @@ impl PcRenderer {
                 &self.queue,
                 &mut encoder,
                 &self.linear_sets,
-                linear_map.as_ref().map(|m| (m, &casters)),
+                sun,
                 debug,
                 lamps,
                 &mut |e, label| {
@@ -9297,22 +9680,65 @@ impl PcRenderer {
                     scene_depth,
                 ),
             };
-            let casters = self.sun_casters.draws(&self.tex3d);
-            self.times.upload_bytes += pass.encode(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &casters,
-                depth,
-                color,
-                under,
-                &params,
-                &mut |e, label| {
-                    if let Some(z) = &mut zones {
-                        z.mark(e, label);
+            let casters: [_; sun_casters::SLOTS] =
+                core::array::from_fn(|i| self.sun_casters.draws(i, &self.tex3d));
+            let mut zone = |e: &mut wgpu::CommandEncoder, label| {
+                if let Some(z) = &mut zones {
+                    z.mark(e, label);
+                }
+            };
+            if params.cascades.is_some() {
+                // (The one map's textures aren't read meanwhile.)
+                pass.release();
+                let (ms, format) = (ms, pass.format());
+                if !self.cascade_maps.iter().any(|c| c.is_for(ms, format)) {
+                    let _pipes = pipes::scope(&self.pipe_entry);
+                    self.cascade_maps.push(shadow_map::CascadeMap::new(
+                        &self.device,
+                        ms,
+                        self.webgl2 && !ms,
+                        format,
+                    ));
+                }
+            }
+            self.times.upload_bytes += match (&params.cascades, &mut self.cascade_atlas) {
+                (Some(frame), Some(atlas)) => {
+                    let drawn = atlas.encode(&self.queue, &mut encoder, frame, &casters, &mut zone);
+                    let map = atlas.view().expect("ensured by the plan");
+                    let composite = (self.cascade_maps.iter_mut())
+                        .find(|c| c.is_for(ms, pass.format()))
+                        .expect("made above");
+                    drawn
+                        + composite.apply(
+                            &self.device,
+                            &self.queue,
+                            &mut encoder,
+                            frame,
+                            map,
+                            depth,
+                            color,
+                            under,
+                            &params,
+                            &mut zone,
+                        )
+                }
+                _ => {
+                    for c in &mut self.cascade_maps {
+                        c.invalidate();
                     }
-                },
-            );
+                    pass.encode(
+                        &self.device,
+                        &self.queue,
+                        &mut encoder,
+                        &casters[0],
+                        depth,
+                        color,
+                        under,
+                        &params,
+                        &mut zone,
+                    )
+                }
+            };
             self.times.shadow_maps += 1;
         }
         if let (Some((settings, mask)), Some(_)) = (ao, split) {
@@ -9655,13 +10081,13 @@ impl PcRenderer {
         });
         let linear = (self.linear_gpu.as_ref())
             .filter(|_| lit)
-            .map(|g| (g.source(), g.terms, g.shadowed));
+            .map(|g| (g.source(), g.terms, g.maps()));
         let needs = blend::Needs {
             hdr,
             ms,
             route,
             mesh: source.as_ref(),
-            linear: linear.as_ref().map(|(s, terms, lamps)| (s, *terms, *lamps)),
+            linear: linear.as_ref().map(|(s, terms, maps)| (s, *terms, *maps)),
             shadows: shadows && hdr,
         };
         for part in self.ensure_blend_gpu().missing(&needs) {
@@ -10070,11 +10496,10 @@ impl PcRenderer {
         let linear = self.linear_gpu.as_ref().and_then(|g| {
             let terms = g.terms;
             let pipes = match twins {
-                Some(t) if g.shadowed => t.lamps[terms as usize].as_ref()?,
-                Some(t) => t.linear[terms as usize].as_ref()?,
+                Some(t) => t.linear[g.maps().index()][terms as usize].as_ref()?,
                 None => g.pipes(linear::Variant {
                     terms,
-                    lamps: g.shadowed,
+                    maps: g.maps(),
                     hdr,
                     ms: ms.is_some(),
                 })?,
@@ -10091,20 +10516,27 @@ impl PcRenderer {
         };
         let toon_base = toon(None);
         let toon_linear =
-            (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
+            (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.maps()))?, &g.bg)));
         // The draws with maps, in the base tier and in the linear one.
-        let maps = |linear| {
+        let maps = |linear, relief| {
             self.surface_gpu.as_ref()?.pipes(surface::Variant {
                 linear,
                 blend: linear_target.is_some(),
                 hdr,
                 ms: ms.is_some(),
+                relief,
             })
         };
+        let rung = self.linear_gpu.as_ref().map(|g| Some((g.terms, g.maps())));
         let maps = [
-            maps(None),
-            (self.linear_gpu.as_ref()).and_then(|g| maps(Some((g.terms, g.shadowed)))),
+            surface::Relief::ALL.map(|relief| maps(None, relief)),
+            surface::Relief::ALL.map(|relief| rung.and_then(|r| maps(r, relief))),
         ];
+        // (A march or depth pipeline on its way: `ensure_surface`.)
+        let maps = maps.map(|[flat, march, deep]| {
+            let march = march.or(flat);
+            [flat, march, deep.or(march)]
+        });
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -10259,7 +10691,10 @@ impl PcRenderer {
                         _ if let Some(linear) = (kind.per_pixel())
                             .filter(|_| texture.is_some_and(|t| t.has_maps())) =>
                         {
-                            let Some(p) = maps[linear as usize] else {
+                            let relief = texture.map_or(surface::Relief::Flat, |t| {
+                                relief_of(&self.surfaces, t.layers)
+                            });
+                            let Some(p) = maps[linear as usize][relief as usize] else {
                                 continue;
                             };
                             match (kind.linear_block(), &self.linear_gpu) {
@@ -10270,7 +10705,8 @@ impl PcRenderer {
                                 _ => pass.set_bind_group(2, &self.lights_bg, &[]),
                             }
                             let slot = kind.surface_slot();
-                            (p.tri.get(slot), 35 + 5 * linear as u8 + slot as u8)
+                            let kind = 3 * linear as u8 + relief as u8;
+                            (p.tri.get(slot), 200 + 5 * kind + slot as u8)
                         }
                         TriKind::Lit => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
@@ -10399,6 +10835,7 @@ impl PcRenderer {
                             toon_base,
                             toon_linear,
                             maps,
+                            &|slot| relief_of(&self.surfaces, slot),
                         );
                     }
                 }
@@ -10699,6 +11136,7 @@ impl PcRenderer {
             eye,
         );
         let _pipes = pipes::scope(&self.pipe_entry);
+        let wind = self.wind_rows();
         let gpu = self.gpu.get_or_insert_with(|| {
             new_gpu_tnl(
                 &self.device,
@@ -10706,6 +11144,7 @@ impl PcRenderer {
                 self.webgl2,
             )
         });
+        gpu.set_wind(wind);
         if !resident {
             let t0 = Instant::now();
             gpu.upload_mesh(&self.device, &self.queue, key, &mesh);
@@ -11127,10 +11566,24 @@ impl Renderer for PcRenderer {
         &self.caps
     }
 
+    fn box_in_view(&self, min: Vec3, max: Vec3) -> bool {
+        // (A stereo frame is recorded once and drawn from two eyes.)
+        if self.screen == 0 && self.stereo.recording {
+            return true;
+        }
+        let ctx = TnlContext::new(&self.camera, &self.light, self.current_screen_size());
+        let reach = self.wind.map_or(0.0, |w| w.reach(max.y - min.y));
+        let grow = Vec3::new(reach, reach, reach);
+        ctx.box_visible(min - grow, max + grow)
+    }
+
     fn begin_frame(&mut self, clear: Color) {
         self.warm_poll();
         self.free_doomed_textures();
         self.clear = clear;
+        if let Some(line) = self.take_view_notice() {
+            eprintln!("TRINO_VIEW: {line}");
+        }
         self.view.begin_frame();
         self.stereo.begin();
         self.screen = 0;
@@ -11153,6 +11606,7 @@ impl Renderer for PcRenderer {
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
         self.scene_asked = false;
         self.alpha_cutoff = None;
+        self.masks.current = None;
         self.fading = Fading::Whole;
         self.back_faces = false;
         self.translucent_shadows = false;
@@ -11181,6 +11635,8 @@ impl Renderer for PcRenderer {
         self.linear_sets.clear();
         self.base_lit = 0;
         self.water_state = WaterState::NONE;
+        self.wind = None;
+        self.sway = 0;
         self.layer_phases.begin_frame();
         self.water_sets.clear();
         self.shadows.clear();
@@ -11778,6 +12234,15 @@ impl Renderer for PcRenderer {
                     layers: layers.0,
                 });
                 self.surface_slots.insert(set, i as u16);
+                // The first surface that marches, or that writes depth: those
+                // pipelines were in no warm-up asked before it was seen. (Of
+                // layers alone, it brought no texture of numbers to ask them
+                // either.)
+                let relief = |j| relief_of(&self.surfaces, LayersId::of_surface(j).0);
+                let new = relief(i);
+                if new != surface::Relief::Flat && !(0..i).any(|j| relief(j) == new) {
+                    self.ask_surfaces();
+                }
                 i
             }
         };
@@ -11809,6 +12274,26 @@ impl Renderer for PcRenderer {
         }
         self.shadow_game = shadows.copied();
         self.apply_shadow_view();
+        // Cascades now, or the preset's (0), which another preset draws: the
+        // warm-up the game asked for takes them in (issue #101).
+        if !self.cascades_asked
+            && self.caps.shadow_tier == ShadowTier::Map
+            && shadows.is_some_and(|s| s.cascades != 1)
+        {
+            self.cascades_asked = true;
+            if !self.asked.is_empty() {
+                self.follow_ups = 2;
+            }
+        }
+    }
+
+    fn plant_size_step(&self) -> f32 {
+        let cascaded = self.shadows.tier() == ShadowTier::Map
+            && self
+                .shadows
+                .settings()
+                .is_some_and(|s| s.cascade_count(self.quality.shadow_cascades.unwrap_or(0)) > 1);
+        if cascaded { 1.0 / 16.0 } else { 0.0 }
     }
 
     fn set_light_shadows(&mut self, shadows: &[trino_core::LightShadow]) {
@@ -11863,6 +12348,18 @@ impl Renderer for PcRenderer {
             }
         }
         self.water_state = WaterState::new(time, ripples, cap);
+    }
+
+    fn set_wind(&mut self, time: f32, wind: Option<&trino_core::wind::Wind>) {
+        // (A console's profile has no sway, as its console: nothing to record
+        // for a stereo replay either.)
+        self.wind = wind
+            .filter(|w| self.caps.wind_sway && (w.strength > 0.0 || w.flutter > 0.0))
+            .map(|w| w.at_time(time));
+    }
+
+    fn set_sway(&mut self, response: f32) {
+        self.sway = trino_core::wind::sway_steps(response);
     }
 
     fn draw_model(
@@ -11924,6 +12421,10 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
+        let Ok(mask) = self.mask_colors(model) else {
+            self.times.meshes_waiting += 1;
+            return;
+        };
         let lamps = self.lamps_reach(model, params, std::iter::once(matrix));
         let refused = self.times.light_refused;
         let (own, liquid) = match self.liquid_draw(params, lamps) {
@@ -12087,6 +12588,7 @@ impl Renderer for PcRenderer {
                     set,
                 );
                 let _pipes = pipes::scope(&self.pipe_entry);
+                let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
                     new_gpu_tnl(
                         &self.device,
@@ -12094,6 +12596,7 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
+                gpu.set_wind(wind);
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
                     if !self
@@ -12159,9 +12662,11 @@ impl Renderer for PcRenderer {
                     painted: false,
                     whole: false,
                     swell: None,
+                    sway: None,
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    mask: mask.clone(),
                     view: self.view.cpu_note(),
                 });
                 return;
@@ -12221,6 +12726,9 @@ impl Renderer for PcRenderer {
             self.tag_pending(before, added, texkey);
             return;
         }
+        // The wind (issue #374): the sphere takes every place it goes to.
+        let sway = self.sway_of(&mesh, params);
+        let mesh = sway.map_or(mesh, |s| s.bounds(mesh, matrix));
         let before = self.pending_tris.len();
         let per_pixel = self.caps.light_tier == LightTier::PerPixel;
         let offset = params.uv_scroll.offset(self.water_state.time);
@@ -12344,7 +12852,13 @@ impl Renderer for PcRenderer {
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
             let active = self.gpu_tnl_active();
-            let decided = pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active);
+            // (Colors that weigh surface layers are not a color: no mask
+            // recolors them, and the draw stays where it was.)
+            let decided = match mask.as_ref().filter(|_| !painted) {
+                // Its colors are the mask's: the CPU path reads them.
+                Some(_) => Err(PcGpuReject::Painted),
+                None => pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active),
+            };
             // One whose texture blends may still go there, if its order among
             // the batch's others doesn't show: the flush knows.
             let mut both = None;
@@ -12352,6 +12866,7 @@ impl Renderer for PcRenderer {
                 && decided == Err(PcGpuReject::TextureAlpha)
                 && mesh.joint_count() == 0
                 && liquid.is_none()
+                && sway.is_none()
             {
                 let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
                 let shape = match &self.dyn_shape {
@@ -12416,9 +12931,11 @@ impl Renderer for PcRenderer {
                 let inst = gpu_tnl::painted_instance(inst, painted);
                 let inst = gpu_tnl::whole_instance(inst, whole);
                 let inst = gpu_tnl::swelling_instance(inst, swell.is_some());
+                let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let inst = moded_instance(inst, drawn, linear.is_some(), cutout, cutoff);
                 let _pipes = pipes::scope(&self.pipe_entry);
+                let wind = self.wind_rows();
                 let gpu = self.gpu.get_or_insert_with(|| {
                     new_gpu_tnl(
                         &self.device,
@@ -12426,6 +12943,7 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
+                gpu.set_wind(wind);
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
                     if !self
@@ -12532,7 +13050,7 @@ impl Renderer for PcRenderer {
                 cpu_tnl::JobKind::Plain
             };
             let job_ctx = push_ctx(&mut self.job_ctxs, ctx);
-            let hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
+            let mut hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
                 kind: cpu_tnl::JobKind::HullOutline {
                     outline: hull,
                     linear: self.linear.is_some(),
@@ -12550,16 +13068,18 @@ impl Renderer for PcRenderer {
                 painted: false,
                 whole: false,
                 swell: None,
+                sway: None,
                 offset: [0, 0],
                 back_faces: false,
                 cutoff: None,
+                mask: None,
                 view: self.view.cpu_note(),
             });
             // Emit the opaque hull before the main job when there is no `both`
             // record (so front faces win equal-depth ties), or after `both`'s
             // job index so `both.job` still points at the main draw.
             if both.is_none()
-                && let Some(hj) = hull_job
+                && let Some(hj) = hull_job.take()
             {
                 self.cpu_jobs.push(hj);
             }
@@ -12582,19 +13102,29 @@ impl Renderer for PcRenderer {
                 painted,
                 whole,
                 swell,
+                sway,
                 offset,
                 back_faces: self.back_faces,
                 cutoff,
+                // (Colors that weigh surface layers are not a color.)
+                mask: mask.clone().filter(|_| !painted),
                 view: self.view.cpu_note(),
             });
             if both.is_some()
-                && let Some(hj) = hull_job
+                && let Some(hj) = hull_job.take()
             {
                 self.cpu_jobs.push(hj);
             }
             self.both.extend(both);
             return;
         }
+        // A console profile tessellates here: a painted instance's colors
+        // (`set_draw_mask`) take the mesh's place, as in the CPU jobs.
+        // (Colors that weigh surface layers are not a color.)
+        let mesh = match mask.as_ref().filter(|_| !painted) {
+            Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+            None => mesh,
+        };
         let t0 = Instant::now();
         self.times.lit_draws += lit as u32;
         let tnl = if let Some(set) = lit_set {
@@ -12768,6 +13298,14 @@ impl Renderer for PcRenderer {
         self.runtime_texture_version(sprite)
     }
 
+    fn set_draw_mask(&mut self, mask: Option<u32>) {
+        if let Some(r) = self.recording_state() {
+            r.cmds.push(trino_core::stereo::StereoCmd::DrawMask(mask));
+            return;
+        }
+        self.masks.current = mask;
+    }
+
     fn set_alpha_cutoff(&mut self, cutoff: Option<f32>) {
         self.alpha_cutoff = cutoff.filter(|_| self.caps.draw_modes).map(cut::first_kept);
     }
@@ -12811,7 +13349,10 @@ impl Renderer for PcRenderer {
         // The trait's loop, the shadow the first draw casts for all of them
         // knowing each one's surface: its texture may cut it.
         let draws = (surfaces.iter().enumerate()).map(|(i, s)| s.over(params).only_submesh(i));
-        if self.alpha_cutoff.is_some() && params.shadow.casts() {
+        // (And each one's depth: a caster is cast from the deepest.)
+        if params.shadow.casts()
+            && (self.alpha_cutoff.is_some() || draws.clone().any(|p| self.sink_of(&p) > 0.0))
+        {
             self.cast_surfaces.extend(draws.clone());
         }
         for (i, mut p) in draws.enumerate() {
@@ -12837,7 +13378,10 @@ impl Renderer for PcRenderer {
         if !self.meshes.contains_key(&model.0) || self.fading == Fading::Nothing {
             return;
         }
-        if !self.gpu_tnl_active() || (self.screen == 0 && self.stereo.recording) {
+        if !self.gpu_tnl_active()
+            || (self.screen == 0 && self.stereo.recording)
+            || self.masks.current.is_some()
+        {
             // The trait's loop, counted (the CPU path and the console
             // profiles).
             for i in instances {
@@ -12930,6 +13474,8 @@ impl Renderer for PcRenderer {
                 let whole = liquid.is_some_and(|l| l.painted);
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
+                let sway = self.sway_of(&mesh, &p);
+                let mesh = sway.map_or(mesh, |s| s.bounds(mesh, &i.matrix));
                 let unlit = p.shading == trino_core::Shading::Unlit;
                 let reach = if per_pixel && !unlit && !self.locals.is_empty() {
                     lights::reach_mask(&mesh, &i.matrix, self.locals.as_slice())
@@ -13027,6 +13573,7 @@ impl Renderer for PcRenderer {
                     let swells =
                         mesh.joint_count() == 0 && liquid.is_some_and(|l| l.swell.is_some());
                     let inst = gpu_tnl::swelling_instance(inst, swells);
+                    let inst = gpu_tnl::swaying_instance(inst, sway.map_or(0, |s| s.steps));
                     let time = self.water_state.time;
                     let toon = ramp && lit;
                     let phase = match liquid {
@@ -13183,9 +13730,11 @@ impl Renderer for PcRenderer {
                 painted: false,
                 whole: false,
                 swell: None,
+                sway: None,
                 offset: [0, 0],
                 back_faces: false,
                 cutoff,
+                mask: None,
                 view: self.view.cpu_note(),
             });
             return;
@@ -13349,6 +13898,16 @@ impl Renderer for PcRenderer {
         self.flush();
         self.free_doomed_textures();
         self.times.submit_us += micros(t0);
+        if !self.cascades_lit
+            && (self.linear.is_some() || !self.linear_sets.is_empty())
+            && self.caps.shadow_tier == ShadowTier::Map
+            && self.shadow_game.is_some_and(|s| s.cascades != 1)
+        {
+            self.cascades_lit = true;
+            if !self.asked.is_empty() {
+                self.follow_ups = 2;
+            }
+        }
         self.warm_step();
         let built = self
             .pipe_entry
@@ -13570,6 +14129,8 @@ fn clip_at(scissor: Option<trino_core::Rect>, shift: f32) -> Option<batch::Clip>
 
 /// A caster of the Map tier: what the light pass draws of it.
 struct MapCaster {
+    /// The wind that moves it.
+    sway: Option<sway::Sway>,
     model: u32,
     matrix: Mat34,
     anim: Option<trino_core::AnimRef>,
@@ -13581,6 +14142,9 @@ struct MapCaster {
     cuts: std::ops::Range<usize>,
     /// Drawn double-sided: the light sees the faces that turn away from it.
     both: bool,
+    /// How far below its faces its surface writes depth, world units (0:
+    /// it doesn't): where a composited frame casts it from ([`Sink`]).
+    sink: f32,
 }
 
 /// What the world triangles of a caster of `model` come from, but for its
@@ -13627,8 +14191,16 @@ fn own_triangles(
     cuts: &[shadow_map::CasterCut],
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
-    let world = &own.points[*point..];
+    let points = &own.points[*point..];
+    let world: std::borrow::Cow<'_, [[f32; 3]]> = match sink {
+        Some(s) => {
+            let normals = &own.normals[*point..];
+            (points.iter().zip(normals).map(|(p, n)| s.moved(*p, *n))).collect()
+        }
+        None => points.into(),
+    };
     let corners = own.indices[run.clone()].iter().map(|&i| i as usize);
     if let Some((pull, both)) = pull {
         let normals = &own.normals[*point..];
@@ -13657,14 +14229,20 @@ fn own_triangles(
 /// the parts in `cuts` with their holes. Each vertex is placed once, in
 /// `world` (scratch): a triangle list names one about six times. `pull`: as
 /// [`own_triangles`]'.
+//
+// (Issue #370: no bake marks underground faces yet; one that does has them
+// left out here, which every map of the sun and the lamps' reads.)
+#[allow(clippy::too_many_arguments)]
 fn world_triangles(
     mesh: &Mesh,
     joints: &[Mat34],
     matrix: &Mat34,
+    sway: Option<sway::Sway>,
     cuts: &[shadow_map::CasterCut],
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
     pull: Option<(Pull, bool)>,
+    sink: Option<Sink>,
 ) {
     let n = joints.len();
     world.clear();
@@ -13677,11 +14255,26 @@ fn world_triangles(
         let w = matrix.transform_point(p);
         [w.x, w.y, w.z]
     }));
-    if let Some((pull, both)) = pull {
+    if let Some(s) = sway {
+        let root = sway::root_of(matrix);
+        for p in world.iter_mut() {
+            *p = s.moved(root, *p);
+        }
+    }
+    let normals: Vec<_> = if pull.is_some() || sink.is_some() {
         let to_world = matrix.normal_map();
-        let normals: Vec<_> = (0..mesh.vertex_count)
+        (0..mesh.vertex_count)
             .map(|i| to_world.apply(mesh.posed_normal(i, joints, n)).normalized())
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(sink) = sink {
+        for (p, n) in world.iter_mut().zip(&normals) {
+            *p = sink.moved(*p, *n);
+        }
+    }
+    if let Some((pull, both)) = pull {
         for (p, n) in world.iter_mut().zip(&normals) {
             *p = pull.moved(*p, *n);
         }
@@ -14100,6 +14693,14 @@ mod webgl2_tests {
         Ok(module.entry_points.len())
     }
 
+    /// The linear tier's maps with the sun's cascades (and `lamps`').
+    fn cascaded(lamps: bool) -> linear::Maps {
+        linear::Maps {
+            lamps,
+            cascades: true,
+        }
+    }
+
     /// The scene, AO and GPU T&L shaders as the WebGL2 renderer builds them
     /// (`depth_as_float`) translate to GLSL ES 3.00, entry point by entry
     /// point — and the scene shader as written would not: its depth read is
@@ -14113,6 +14714,7 @@ mod webgl2_tests {
             ("shaders_tnl.wgsl", gpu_tnl::MESH_WGSL),
             ("shaders_tnl water", gpu_tnl::MESH_WATER_WGSL),
             ("depth_blit", depth_blit::SHADER),
+            ("shadow layer copy", cascades::COPY_WGSL),
             ("upscale.wgsl", upscale::SHADER),
             (
                 "cvd (deuteranopia)",
@@ -14150,19 +14752,56 @@ mod webgl2_tests {
             ("occlusion", ao::linear_wgsl(false, true)),
             ("atmosphere", atmosphere::over_wgsl(false, true)),
             ("shadow map", shadow_map::over_wgsl(false, true)),
+            (
+                "shadow cascades",
+                shadow_map::over_cascade_wgsl(false, true),
+            ),
+            (
+                "linear light, cascades",
+                blend::twin(&cascaded(true).on(linear::tri_wgsl(true, linear::Terms::Tabled))),
+            ),
             ("once per pixel", once::wgsl(false)),
         ] {
             let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name} (linear blend): {e}"));
             assert!(n > 0, "{name}");
         }
+        // The sun's cascades (ADR 0135), in both tiers; the base composite
+        // also as the other backends read it.
+        for (name, source) in [
+            ("cascades composite", shadow_map::cascade_wgsl(false, true)),
+            (
+                "cascades, linear",
+                cascaded(false).on(linear::tri_wgsl(true, linear::Terms::Plain)),
+            ),
+            (
+                "cascades, linear mesh",
+                cascaded(true).on(linear::mesh_wgsl(linear::Terms::Measured)),
+            ),
+        ] {
+            let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(n > 0, "{name}");
+        }
         // The bands' and outline's (ADR 0115), and their twins.
+        let plain = linear::Maps::default();
+        let lamps = linear::Maps {
+            lamps: true,
+            ..plain
+        };
         for (name, source) in [
             ("bands", toon::tri_base_wgsl(true)),
             ("bands, mesh", toon::MESH_BASE_WGSL.to_string()),
-            ("bands, linear", toon::tri_linear_wgsl(true, false)),
-            ("bands, linear, lamps", toon::tri_linear_wgsl(true, true)),
-            ("bands, linear mesh", toon::mesh_linear_wgsl(false)),
-            ("bands, linear mesh, lamps", toon::mesh_linear_wgsl(true)),
+            ("bands, linear", toon::tri_linear_wgsl(true, plain)),
+            ("bands, linear, lamps", toon::tri_linear_wgsl(true, lamps)),
+            (
+                "bands, linear, cascades",
+                toon::tri_linear_wgsl(true, cascaded(true)),
+            ),
+            ("bands, linear mesh", toon::mesh_linear_wgsl(plain)),
+            ("bands, linear mesh, lamps", toon::mesh_linear_wgsl(lamps)),
+            (
+                "bands, linear mesh, cascades",
+                toon::mesh_linear_wgsl(cascaded(false)),
+            ),
             ("outline", toon::outline_wgsl(false)),
             ("outline, linear", toon::outline_wgsl(true)),
         ] {
@@ -14381,5 +15020,47 @@ mod batch_order_tests {
         assert!(!blends(&tris[4], texs[4], |id| id == 5));
         assert!(blends(&tris[2], texs[2], |id| id == 5));
         assert!(blends(&tris[0], None, |_| false));
+    }
+}
+
+#[cfg(test)]
+mod relief_tests {
+    use super::*;
+    use trino_core::{LayersId, Parallax, Surface};
+
+    #[test]
+    fn only_a_depth_of_its_own_marches_and_only_write_depth_writes() {
+        use surface::Relief;
+        let entry = |depth_mm: Option<u16>, flags| SurfaceEntry {
+            set: Surface {
+                parallax: depth_mm.map(|depth_mm| Parallax {
+                    depth_mm,
+                    steps: 24,
+                    fade_dm: [120, 180],
+                    flags,
+                }),
+                ..Surface::NONE
+            },
+            layers: 0,
+        };
+        let entries = [
+            entry(None, 0),
+            entry(Some(0), 0),
+            entry(Some(0), Parallax::WRITE_DEPTH),
+            entry(Some(40), Parallax::SHADOW),
+            entry(Some(40), Parallax::WRITE_DEPTH),
+        ];
+        let of = |i| relief_of(&entries, LayersId::of_surface(i).0);
+        let want = [
+            Relief::Flat,
+            Relief::Flat,
+            Relief::Flat,
+            Relief::March,
+            Relief::Depth,
+        ];
+        assert_eq!(std::array::from_fn::<_, 5, _>(of), want);
+        // A slot that names no surface, and plain layers.
+        assert_eq!(relief_of(&entries, 0), Relief::Flat);
+        assert_eq!(relief_of(&entries, LayersId::of_surface(9).0), Relief::Flat);
     }
 }

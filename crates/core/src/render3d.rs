@@ -1265,6 +1265,12 @@ impl<'a> Mesh<'a> {
         self.submeshes.len().max(1)
     }
 
+    /// The vertex colors, one per vertex.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn colors(&self) -> &'a [[u8; 4]] {
+        self.colors
+    }
+
     /// This mesh as [`ModelParams::submesh`] `sel` selects it: `0` is the
     /// mesh itself; `n` ≥ 1 is submesh `n - 1` alone, with its own indices,
     /// default texture, bounds and opacity (the vertices stay shared, so
@@ -4457,6 +4463,31 @@ impl TnlContext {
             || outside(self.lim_y * c.z - c.y, self.lim_y)
             || outside(self.lim_y * c.z + c.y, self.lim_y))
     }
+    /// Whether a world box can touch the guard-band frustum: false when all
+    /// of its corners are past one plane of it.
+    pub fn box_visible(&self, min: Vec3, max: Vec3) -> bool {
+        // (Behind, left, right, below, above.)
+        let mut past = 0b1_1111u8;
+        for i in 0..8 {
+            let c = self
+                .view
+                .transform_point(crate::foliage::corner(min, max, i));
+            let planes = [
+                c.z <= self.near,
+                self.lim_x * c.z - c.x < 0.0,
+                self.lim_x * c.z + c.x < 0.0,
+                self.lim_y * c.z - c.y < 0.0,
+                self.lim_y * c.z + c.y < 0.0,
+            ];
+            let of = planes
+                .iter()
+                .enumerate()
+                .fold(0u8, |m, (k, &out)| m | (u8::from(out) << k));
+            past &= of;
+        }
+        past == 0
+    }
+
     /// This context with `lights` (the first [`MAX_VERTEX_LIGHTS`]) added to
     /// the vertex colors of every lit draw they reach — the per-vertex
     /// tier ([`crate::LightTier::PerVertex`]). Lights with no radius or no

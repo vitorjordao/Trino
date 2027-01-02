@@ -22,7 +22,8 @@ use super::merge::{
     texture_source, translation,
 };
 use super::{
-    Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, gen_name, groups_for, key,
+    Edit, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, cull_at, gen_name,
+    groups_for, key,
 };
 use crate::ao::{Bvh, V3};
 use crate::model::MeshData;
@@ -156,7 +157,17 @@ fn holds(input: &Input<'_, '_>, item: &DrawItem, sources: &mut Sources) -> bool 
     if !fixed || liquid || item.stand_in() || item.alpha_cutoff.is_some() || culled {
         return false;
     }
-    sources.load(input.req, model);
+    // (Nor would a proxy carry what a merged mesh would lose.)
+    let levels = item.lod.iter().filter_map(|l| match &l.draw {
+        LodDraw::Model(_, name) => Some(name),
+        _ => None,
+    });
+    for name in levels.chain([model]) {
+        sources.load(input.req, name);
+        if sources.get(name).is_some_and(|source| source.extra) {
+            return false;
+        }
+    }
     sources.get(model).is_some_and(|source| {
         drawn_subs(item, &source.data)
             .iter()
@@ -564,11 +575,18 @@ fn leave_at(
     held: &[u32],
     (distance, reach): Switch,
 ) {
+    let pivot = origin(&input.resolved.items[root as usize].matrix);
+    // Measured from its own origin: never gone before the proxy is there. (A
+    // cluster's is the pivot; a decal's mark has its own.)
+    let leaves = |matrix: &Mat34| {
+        let away = origin(matrix) - pivot;
+        farther(distance, reach, sqrt(away.dot(away)), input.req.target)
+    };
     for node in out.nodes.iter_mut().filter(|n| n.root == Some(root)) {
+        let (distance, reach) = leaves(&node.matrix);
         node.lod.retain(|&(d, r, _)| d + r < distance + reach);
         node.lod.push((distance, reach, None));
     }
-    let pivot = origin(&input.resolved.items[root as usize].matrix);
     for &i in held {
         let item = &input.resolved.items[i as usize];
         let gone = out
@@ -578,13 +596,26 @@ fn leave_at(
         if gone {
             continue;
         }
-        // Measured from its own origin: never gone before the proxy is
-        // there.
-        let away = origin(&item.matrix) - pivot;
-        let away = sqrt(away.dot(away));
-        let (distance, reach) = farther(distance, reach, away, input.req.target);
-        out.edits.push((i, Edit::Cull { distance, reach }));
+        let (distance, reach) = leaves(&item.matrix);
+        // A copy an earlier stage made (a burned or painted one, a
+        // console's) takes the cull in its own chain; a mask stays beside it.
+        let copy = (out.edits.iter_mut()).find_map(|(e, edit)| match edit {
+            Edit::Model { lod, .. } if *e == i => Some(lod),
+            _ => None,
+        });
+        match copy {
+            Some(lod) => cull_at(lod, distance, reach),
+            None => out.edits.push((i, Edit::Cull { distance, reach })),
+        }
     }
+}
+
+/// The items a proxy that was made stands for, each with its root: what lies
+/// on one (a decal's mark) leaves with it.
+pub(super) fn stood_for(prepared: &[Prepared]) -> BTreeMap<u32, u32> {
+    (prepared.iter().filter(|p| p.made.is_some()))
+        .flat_map(|p| p.held.iter().map(|&i| (i, p.root)))
+        .collect()
 }
 
 /// The proxy of one root, made before merge so that it is counted first.

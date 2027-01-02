@@ -323,6 +323,29 @@ ns["trim_report"](obj, layout)               # faces by strip; across, padding, 
   --time 0.3 --name x-pose` (or Animation › Console pose) bakes a static glTF of that
   pose and declares it; point the entity's N64 variant at it (`platforms`).
 
+## Relief edges: let the bake break the outline (#368, ADR 0124)
+
+A stone or brick model keeps straight corners however good its normal map is. Add to its
+manifest entry `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6,
+angle = 40 }`: the bake cuts the edges sharper than `angle` and pushes them in by the
+material's `maps.height` over `relief_mm`.
+
+- Model **plain boxes with UVs**; don't model the notches. The height must tile with the
+  same UVs the surface uses, or the notches and the painted joints part.
+- A kit part keeps its open edges and `snap.*` socket outlines (`lock = "sockets"` moves the
+  open ones). A closed part without sockets has every edge cut, ends and foot included: two of
+  them side by side leave a groove (`model inspect` says so), and gaps show under it unless it
+  stands into the ground by `relief_mm`.
+- Check the cost: `cargo xtask model inspect models/x` prints `relief edges: +N triangles`.
+  A console has none unless `divisions` names it: `{ pc = 6, n64 = 2, 3ds = 2 }`.
+  For each console it names, the same command prints `on the n64: +N triangles`.
+- The count grows fast. Measured with `width = 0.2` (N64 total, 12 triangles without the
+  strip; at 1, 2 and 4 divisions): a 1 m box 336 / 1296 / 5040, a 1.4 m box 720 / 2352 / 7728,
+  a 3 x 1.2 x 0.4 m wall 1064 / 3544 / 12208. The N64's ceiling is 4000 triangles a frame
+  (`Caps::N64.max_tris_per_frame`), so name `n64` at 1 or 2, on few pieces, or not at all.
+- The height is what the strip reads, not what is drawn: the drawn material needs the same
+  `maps.height` (or a normal map of it), or the PC and the Web light the notches as a flat face.
+
 ## Buildings
 
 Houses, walls, roofs and stone work follow their own path: **`references/buildings.md`**
@@ -387,6 +410,20 @@ about the origin.
 5. Textured model: add `texture = "sprites/<tile>"` to its `[models.*]` entry (UVs from
    `TEXCOORD_0`), declare the sprite (`formats = { n64 = "CI4" }` or `CI8`), or set
    `texture` in a material to swap it per entity.
+
+## Plants (`tools/blender/foliage_models.py`, issue #374)
+
+The engine's grass, fern, ivy and bush are that script's; a rules file
+(`assets/foliage/*.foliage.ron`, the `scene-authoring` skill) names them. For a new plant:
+
+- Open leaves of a few triangles with flat vertex colors, no texture: a scatter places
+  thousands. Draw them double-sided.
+- Root at the origin: the wind bends a vertex by its height above it.
+- Custom normals that lean up, so both sides of a blade are lit alike.
+- Ivy and other covers grow flat, their up axis out of the surface (`align: 1`).
+- A closed core under a bush's leaf cards hides the gaps between them.
+- Manifest: `topology = { allow = ["open-borders", "islands"], reason = .. }`, its own
+  asset group, and `origin`.
 
 ## Levels of detail: what to leave to the bake (#376, ADR 0132)
 

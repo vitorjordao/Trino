@@ -37,6 +37,7 @@ const fn node(name: &'static str, tags: &'static [&'static str], x: f32, z: f32)
         access: None,
         surfaces: None,
         light: 0,
+        mask: None,
     }
 }
 
@@ -429,9 +430,9 @@ fn baked_scene_rejects_bad_blobs() {
     // `carried.rs` there), v20 (alpha cutoffs, `alpha_cutoff.rs` there) and
     // v21 (stylized toon surfaces, `toon.rs` there); v22 is the chunk
     // directory (`chunks.rs` there), v23 the surface sets
-    // (`surface_sets.rs` there) and v27 the levels of detail made by the bake
-    // (`lods.rs`).
-    let future = scene::TSCN_LODS_VERSION as u8 + 1;
+    // (`surface_sets.rs` there), v27 the levels of detail made by the bake
+    // (`lods.rs`) and v28 the sun's cascades (`export.rs` there).
+    let future = scene::TSCN_CASCADES_VERSION as u8 + 1;
     for v in [1u8, 2, 3, 4, 5, 6, 7, future] {
         let mut other = good.to_vec();
         other[4] = v;

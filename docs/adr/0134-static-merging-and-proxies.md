@@ -201,6 +201,35 @@ merge takes out of the export move the indices of `Resolved::doors`, which
 Products are named after the proxy's entity, with its place in the scene when
 two have one name.
 
+### Beside painting and decals
+
+The stages run burns, masks, merge, proxies, foliage.
+
+- An item an earlier stage changed (a burned decal's copy, a painted mask, a
+  console's painted copy) is not merged, and the report says why: joined, it
+  would lose them.
+- Under a proxy it leaves like its neighbours: a copy takes the cull in its own
+  chain, a painted mask stays beside the cull.
+- A decal's mark on what a proxy stands for is grouped by that proxy and leaves
+  with it, measured from the mark's own origin.
+- The proxy's colors are the models' own: it reads no mask and no painted copy,
+  so a painted or burned wall changes color where the proxy takes over. Reading
+  them is left out; `static: false` or no `proxy` keeps such a house as it is.
+
+### The sun's map (ADR 0135)
+
+A cluster and a proxy are casters like any other draw, and the cascades' rules
+are unchanged:
+
+- A cluster is one caster with one sphere where its parts were several. It does
+  not move, so it counts as standing still and its triangles are kept.
+- At a proxy's switch the building's casters leave and the proxy, another
+  model, comes with no successor. The maps over them are stale and are drawn
+  again; where that building is more than half of the casters, or of the still
+  ones, every map is drawn in that frame, as for another level. The picture is
+  right either way; the cost is the one frame.
+- On the targets without a map no caster merges, and the proxy casts its blob.
+
 ## Measured
 
 Draws are nodes drawn; calls are what the renderer issues (on the consoles one

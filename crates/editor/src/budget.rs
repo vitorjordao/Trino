@@ -2,10 +2,15 @@
 //! the selected profile's `Caps` (N64 / 3DS / PC). Pure data here; the
 //! viewport draws it as an overlay (green < 75%, amber < 100%, red over).
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
 use trino_core::perf::{FRAME_30FPS_US, N64_COST};
 use trino_core::{Caps, FrameStats};
-use trino_scene::Target;
-use trino_scene::budget::FrameBudget;
+use trino_scene::budget::{FrameBudget, Painted};
+use trino_scene::{DrawItem, LodDraw, Target};
 
 /// The scene camera's frame on every target (`trino_scene::budget`, what
 /// `cargo xtask scene budget` prints), in [`BUDGET_TARGETS`] order.
@@ -14,24 +19,91 @@ pub type Budgets = [FrameBudget; 6];
 /// A model's baked bytes on a platform.
 type Meshes<'m> = &'m dyn Fn(Target, trino_core::ModelId) -> Option<&'m [u8]>;
 
-/// The scene's [`Budgets`], at time 0.
+/// The scene's [`Budgets`], at time 0, with its decals cut and its painted
+/// masks made as the bake makes them (issues #372 and #373): a projector is
+/// no draw, its mesh is; a painted draw leaves the PC's GPU path; a console
+/// holds a copy of the model. `products` is the project's manifest and folder;
+/// without it projectors count nothing and nothing is painted.
 pub fn budgets_of(
     scene: &trino_scene::Scene,
     lib: &trino_scene::Library,
+    products: Option<(&Manifest, &Path)>,
     meshes: Meshes,
 ) -> Budgets {
     let env = &scene.environment;
     let (camera, light) = (env.core_camera(), env.core_light());
     BUDGET_TARGETS.map(|t| {
-        trino_scene::budget::estimate(
-            &trino_scene::resolve_for(scene, lib, 0.0, t),
-            &|id| meshes(t, id),
+        let mut resolved = trino_scene::resolve_for(scene, lib, 0.0, t);
+        let made = products.and_then(|of| make_products(&resolved, lib, of, t, meshes));
+        let made = made.unwrap_or_default();
+        let masks = products::apply_with_masks(&mut resolved, &made);
+        let blob = |id: u32| {
+            let mask = made.blobs.iter().find(|b| b.format == "TPNM" && b.id == id);
+            mask.map(|b| b.bytes.as_slice())
+        };
+        trino_scene::budget::estimate_painted(
+            &resolved,
+            Painted {
+                ids: &masks,
+                blob: &blob,
+            },
+            &|id| match made.models.iter().find(|m| m.id == id) {
+                Some(made) => Some(made.tmdl.as_slice()),
+                None => meshes(t, id),
+            },
             &camera,
             &light,
             trino_scene::budget::screen_of(t, trino_core::Vec2::new(640.0, 480.0)),
             t,
         )
     })
+}
+
+/// Whether a budget of `items` runs the products: never in the frame a
+/// projector or a painted item is dragged in.
+pub fn makes_products(items: &[DrawItem]) -> bool {
+    items.iter().any(|i| {
+        i.art
+            .as_ref()
+            .is_some_and(|a| a.decal.is_some() || a.paint.is_some() || !a.auto_masks.is_empty())
+    })
+}
+
+/// The decals and painted masks of `resolved`, as `target` draws them.
+fn make_products(
+    resolved: &trino_scene::Resolved,
+    lib: &trino_scene::Library,
+    (manifest, root): (&Manifest, &Path),
+    target: Target,
+    meshes: Meshes,
+) -> Option<Products> {
+    if !makes_products(&resolved.items) {
+        return None;
+    }
+    // (The levels too: paint follows an instance to each of them.)
+    let drawn = resolved.items.iter().flat_map(|i| {
+        let levels = i.lod.iter().filter_map(|l| match &l.draw {
+            LodDraw::Model(id, name) => Some((id, name)),
+            _ => None,
+        });
+        i.model.iter().map(|(id, name)| (id, name)).chain(levels)
+    });
+    let models: BTreeMap<String, &[u8]> = drawn
+        .filter_map(|(id, name)| Some((name.clone(), meshes(target, *id)?)))
+        .collect();
+    let req = Request {
+        scene: "budget",
+        target,
+        lib,
+        manifest,
+        meshes: &MapMeshes {
+            models: &models,
+            project: root,
+        },
+        stages: Stages(Stages::DECALS.0 | Stages::MASKS.0),
+        cancel: None,
+    };
+    Some(products::generate(resolved, &req))
 }
 
 /// The targets of [`Budgets`]: the N64, the 3DS, the PC, the Web, then the
@@ -633,6 +705,65 @@ pub const HUD_MIN_WIDTH: f32 = 210.0;
 
 #[cfg(test)]
 mod tests {
+    /// Issue #373: the Inspector's budget cuts the decals, so a scene's
+    /// marks are draws and triangles there as in the game.
+    #[test]
+    fn the_platform_budgets_count_the_decals() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let assets = root.join("assets");
+        let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")).unwrap();
+        let scene =
+            trino_scene::Scene::load(&root.join("scenes/selftest-decals.scene.ron")).unwrap();
+        let lib = trino_scene::Library::load(&root);
+        let decl = &manifest.models["selftest_decal_wall"];
+        let pc = trino_asset_pipeline::Platform::Pc;
+        let src = trino_asset_pipeline::resolve_source(&assets, pc, &decl.file).unwrap();
+        let opts = decl.options_for(pc, "selftest_decal_wall");
+        let wall = trino_asset_pipeline::bake_model(&src, &opts).unwrap();
+        let wall_id = trino_core::ModelId::from_path("models/selftest_decal_wall");
+        let meshes = |_, id: trino_core::ModelId| (id == wall_id).then_some(wall.as_slice());
+        let count = |decals| {
+            let budgets = super::budgets_of(&scene, &lib, decals, &meshes);
+            super::BUDGET_TARGETS.map(|t| super::budget_of(&budgets, t).draws)
+        };
+        // (The scene's corner is the two walls and the sill.)
+        assert_eq!(count(None), [3; 6]);
+        assert_eq!(count(Some((&manifest, root.as_path()))), [4; 6]);
+    }
+
+    /// Issue #372: and the paint, as `scene budget` does: a painted draw
+    /// leaves the PC's GPU path, and a console holds a copy of the model.
+    #[test]
+    fn the_platform_budgets_count_the_paint() {
+        use trino_core::render3d::PcGpuReject;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let assets = root.join("assets");
+        let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")).unwrap();
+        let scene =
+            trino_scene::Scene::load(&root.join("scenes/selftest-paint.scene.ron")).unwrap();
+        let lib = trino_scene::Library::load(&root);
+        let decl = &manifest.models["selftest_card"];
+        let pc = trino_asset_pipeline::Platform::Pc;
+        let src = trino_asset_pipeline::resolve_source(&assets, pc, &decl.file).unwrap();
+        let opts = decl.options_for(pc, "selftest_card");
+        let card = trino_asset_pipeline::bake_model(&src, &opts).unwrap();
+        let card_id = trino_core::ModelId::from_path("models/selftest_card");
+        let meshes = |_, id: trino_core::ModelId| (id == card_id).then_some(card.as_slice());
+        let of = |products| {
+            let budgets = super::budgets_of(&scene, &lib, products, &meshes);
+            let pc = super::budget_of(&budgets, trino_scene::Target::Pc);
+            let painted = pc.off_pc_gpu.iter();
+            let painted = painted.filter(|(r, _)| *r == PcGpuReject::Painted);
+            let painted: u32 = painted.map(|(_, n)| *n).sum();
+            let n64 = super::budget_of(&budgets, trino_scene::Target::N64);
+            (painted, n64.model_bytes)
+        };
+        let (painted, bytes) = of(Some((&manifest, root.as_path())));
+        let (plain, plain_bytes) = of(None);
+        assert_eq!((painted, plain), (1, 0));
+        assert!(bytes > plain_bytes, "{bytes} <= {plain_bytes}");
+    }
+
     #[test]
     fn the_quality_line_shows_the_preset_and_the_live_scale() {
         let low = super::quality_line(&trino_core::QualitySettings::LOW, 0.8125);

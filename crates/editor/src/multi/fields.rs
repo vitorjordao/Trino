@@ -132,7 +132,7 @@ whole! {
     bool, u8, i8, u32, i32, String, [u8; 3], [u8; 4], BlockRef,
     // (The environment fields written whole: a choice, or a mask of a list.)
     Option<MergeDef>, Option<ProxyDef>, Option<DecalOn>, Option<KitRef>, Option<u32>,
-    AutoMask, FoliageArea, RunGround,
+    AutoMask, RunGround,
     // (A choice of one, or of none.)
     Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
@@ -199,12 +199,75 @@ fields! {
     LodDef { distance, path, impostor, platforms }
     LodPlatforms { pc, n64, n3ds, web, n64_expanded, n3ds_new }
     Variant { model, material, scale, visible, disabled, decal, masks, merge, proxy, foliage }
-    DecalDef { material, size, angle, fade, order, on }
     RunDef { kit, name, points, seed, ground }
     LoosenDef { seed, turn, offset, scale }
     FoliageDef { rules, area, density, seed }
     CurveProp { pre, post, keys }
     KeyDef { time, value, in_tangent, out }
+}
+
+/// A decal by its fields, all of them as in [`fields!`]: its region not
+/// written is the whole texture, a value like any other, not a part that
+/// comes and goes.
+impl Fields for DecalDef {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        if said.contains(&at) {
+            return to.clone_from(now);
+        }
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = now;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(Fields::write(&was.$name, $name, &mut to.$name, at.field(stringify!($name)), said);)*
+            };
+        }
+        each! { material size angle fade order on }
+        let mut region = region(to.rect);
+        Fields::write(
+            &self::region(was.rect),
+            &self::region(*rect),
+            &mut region,
+            at.field("rect"),
+            said,
+        );
+        to.rect = (region != WHOLE).then_some(region);
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        let DecalDef {
+            material,
+            size,
+            angle,
+            fade,
+            order,
+            on,
+            rect,
+        } = a;
+        let mut any = false;
+        macro_rules! each {
+            ($($name:ident)*) => {
+                $(any |= Fields::differ($name, &b.$name, at.field(stringify!($name)), out);)*
+            };
+        }
+        each! { material size angle fade order on }
+        any |= Fields::differ(&region(*rect), &region(b.rect), at.field("rect"), out);
+        if any {
+            out(at);
+        }
+        any
+    }
+}
+
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+fn region(rect: Option<[f32; 4]>) -> [f32; 4] {
+    rect.unwrap_or(WHOLE)
 }
 
 impl<const N: usize> Fields for [f32; N] {
@@ -254,6 +317,7 @@ impl Part for RunDef {}
 impl Part for LoosenDef {}
 impl Part for FoliageDef {}
 impl Part for [f32; 3] {}
+impl Part for [f32; 4] {}
 
 impl<T: Part> Fields for Option<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
@@ -629,6 +693,43 @@ impl Fields for ShapeDef {
                 true
             }
         }
+    }
+}
+
+impl Fields for FoliageArea {
+    fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        use FoliageArea::*;
+        choose(was, now, to, at, said);
+        match (was, now, to) {
+            (Box(a), Box(b), Box(size)) => Fields::write(a, b, size, at.field("size"), said),
+            (Mesh(a), Mesh(b), Mesh(to)) => Fields::write(a, b, to, at.field("mesh"), said),
+            (Map { file: a, size: b }, Map { file: c, size: d }, Map { file, size }) => {
+                Fields::write(a, c, file, at.field("file"), said);
+                Fields::write(b, d, size, at.field("size"), said);
+            }
+            // Another kind of area: these numbers are not of it.
+            _ => {}
+        }
+    }
+    fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
+        use FoliageArea::*;
+        // (The Area row is the whole of it, whatever part differs.)
+        let any = match (a, b) {
+            (Box(a), Box(b)) => Fields::differ(a, b, at.field("size"), out),
+            (Mesh(a), Mesh(b)) => Fields::differ(a, b, at.field("mesh"), out),
+            (Map { file: a, size: b }, Map { file: c, size: d }) => {
+                Fields::differ(a, c, at.field("file"), out)
+                    | Fields::differ(b, d, at.field("size"), out)
+            }
+            _ => {
+                out(at.kind());
+                true
+            }
+        };
+        if any {
+            out(at);
+        }
+        any
     }
 }
 

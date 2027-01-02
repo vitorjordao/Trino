@@ -225,6 +225,16 @@ impl DrawItem {
         Some(out)
     }
 
+    /// Whether its material, whole or a submesh's, blends layers by the
+    /// mesh's colors (`vertex_weights`): those colors are no look, so a painted
+    /// mask recolors nothing there on the PC and the Web.
+    pub fn colors_weigh_layers(&self) -> bool {
+        let weighs = |s: &Option<trino_core::Surface>| {
+            (s.as_ref().and_then(|s| s.layers.as_ref())).is_some_and(|l| l.vertex_weights)
+        };
+        weighs(&self.surface) || self.sets.iter().any(weighs)
+    }
+
     /// A doorway's `stand_in` model: the game draws it while the door is
     /// covered, not with the scene.
     pub fn stand_in(&self) -> bool {
@@ -315,6 +325,16 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// Whether `item` is a door's leaf or part of one.
+    pub fn of_a_leaf(&self, item: &DrawItem) -> bool {
+        let leaf = |i: &DrawItem| i.tags.iter().any(|t| t.starts_with("leaf:"));
+        let holds = |i: &DrawItem| {
+            let rest = item.name.strip_prefix(i.name.as_str());
+            rest.is_some_and(|r| r.starts_with('/'))
+        };
+        leaf(item) || self.items.iter().any(|i| leaf(i) && holds(i))
+    }
+
     /// The entity warning `i` is about: its index path, `None` when it is
     /// the scene's own.
     pub fn warned(&self, i: usize) -> Option<&[usize]> {
@@ -478,6 +498,20 @@ impl Resolved {
         self.cells().visible(camera, screen)
     }
 
+    /// The exterior's cell (issue #377), if the scene has one.
+    pub fn exterior_cell(&self) -> Option<u8> {
+        let exterior = |v: VisVolume| v.flags().0 & VisFlags::EXTERIOR != 0;
+        let found = self.items.iter().find(|i| i.vis.is_some_and(exterior));
+        found.map(|i| i.cell)
+    }
+
+    /// Whether the scene's plants (issue #374) are drawn with the cells of
+    /// `visible` ([`visible_cells`](Self::visible_cells)): they grow outdoors
+    /// alone, so they are the exterior's.
+    pub fn plants_seen(&self, visible: u64) -> bool {
+        trino_core::vis::in_view(self.exterior_cell().unwrap_or(NO_CELL), visible)
+    }
+
     /// Which of the [`doors`](Self::doors) `item` is a leaf of: its entity
     /// is tagged `leaf:<the portal's name>`, and the nearest portal of that
     /// name is its door. The engine moves no leaf (a game swings or hides
@@ -633,6 +667,8 @@ impl<'a> Ctx<'a> {
 struct Inherited {
     /// `static`.
     fixed: bool,
+    /// Under a door's leaf, or one.
+    leaf: bool,
     merge: MergeDef,
     /// Item index of the proxy's root above.
     proxy_root: Option<u32>,
@@ -643,9 +679,12 @@ struct Inherited {
 }
 
 impl Inherited {
-    /// With what `e`, drawn with `variant`, says of it.
+    /// With what `e`, drawn with `variant`, says of it. A door's leaf (a
+    /// `leaf:<portal>` tag) moves with its door, and what it holds with it:
+    /// none of it is `static`, whatever it or the house above says.
     fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
-        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.leaf |= e.tags.iter().any(|t| t.starts_with("leaf:"));
+        self.fixed = !self.leaf && e.fixed.unwrap_or(self.fixed);
         self.merge = variant
             .and_then(|v| v.merge)
             .or(e.merge)
@@ -680,7 +719,8 @@ fn art_of(
             problems.push(format!("{name}: `proxy` inside another proxy"));
         }
     }
-    if e.foliage.is_some() && ctx.cell != NO_CELL {
+    // (The exterior's cell is outdoors: plants belong there.)
+    if e.foliage.is_some() && ctx.cell != NO_CELL && ctx.exterior != Some(ctx.cell) {
         problems.push(format!("{name}: `foliage` under an interior cell"));
     }
     ctx.out.warnings.extend(problems);

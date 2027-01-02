@@ -324,6 +324,14 @@ pub struct Caps {
     /// consoles (and the PC's console profiles), which keep the fixed 0.5
     /// cutout, front/both culling and alpha/additive blending.
     pub draw_modes: bool,
+    /// Draws given a sway move with the frame's wind (issue #374,
+    /// [`crate::wind`], [`crate::Renderer::set_sway`]): PC native and the
+    /// Web. Elsewhere plants stand still.
+    pub wind_sway: bool,
+    /// Most triangles a scene's foliage may bake into its merged patches
+    /// (issue #374): the consoles have no instancing. 0: no foliage on this
+    /// target; `u32::MAX`: drawn instanced, no bake ceiling.
+    pub max_foliage_tris: u32,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -497,6 +505,8 @@ impl Caps {
         any_scale: false,
         draw_order: false,
         draw_modes: false,
+        wind_sway: false,
+        max_foliage_tris: 0,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -515,6 +525,7 @@ impl Caps {
             layers: 2,
             clips: 6,
         },
+        max_foliage_tris: 1_000,
         ..Caps::N64
     };
 
@@ -580,6 +591,8 @@ impl Caps {
         any_scale: false,
         draw_order: false,
         draw_modes: false,
+        wind_sway: false,
+        max_foliage_tris: 3_000,
         sprite_filter: false,
         cursor_control: false,
         toon: false,
@@ -599,6 +612,7 @@ impl Caps {
         particle_percent: 200,
         anim_layers: crate::anim::AnimLayers::MAX,
         max_spring_chains: 4,
+        max_foliage_tris: 6_000,
         ..Caps::N3DS
     };
 
@@ -663,6 +677,8 @@ impl Caps {
         any_scale: true,
         draw_order: true,
         draw_modes: true,
+        wind_sway: true,
+        max_foliage_tris: u32::MAX,
         sprite_filter: true,
         cursor_control: true,
         toon: true,
@@ -735,6 +751,8 @@ impl Caps {
         any_scale: true,
         draw_order: true,
         draw_modes: true,
+        wind_sway: true,
+        max_foliage_tris: u32::MAX,
         sprite_filter: true,
         cursor_control: true,
         toon: true,
@@ -766,6 +784,7 @@ impl Caps {
             particle_percent: table.particle_percent,
             anim_layers: table.anim_layers,
             max_spring_chains: table.max_spring_chains,
+            max_foliage_tris: table.max_foliage_tris,
             ..self
         }
     }
@@ -1027,7 +1046,7 @@ mod tests {
     #[test]
     fn expanded_tiers_only_change_what_their_hardware_adds() {
         // The Expansion Pak: memory, and what it holds (a second animation
-        // layer's pose table, issue #112).
+        // layer's pose table, issue #112; plants, issue #374).
         let x = Caps::N64_EXPANDED;
         assert_eq!(x.ram_bytes, 2 * Caps::N64.ram_bytes);
         assert_eq!(x.hw_tier, HwTier::Expanded);
@@ -1037,6 +1056,7 @@ mod tests {
                 ram_bytes: Caps::N64.ram_bytes,
                 hw_tier: HwTier::Base,
                 anim_layers: crate::anim::AnimLayers::AREF,
+                max_foliage_tris: Caps::N64.max_foliage_tris,
                 ..x
             },
             Caps::N64
@@ -1057,6 +1077,7 @@ mod tests {
                 particle_percent: 100,
                 anim_layers: Caps::N3DS.anim_layers,
                 max_spring_chains: Caps::N3DS.max_spring_chains,
+                max_foliage_tris: Caps::N3DS.max_foliage_tris,
                 ..n
             },
             Caps::N3DS

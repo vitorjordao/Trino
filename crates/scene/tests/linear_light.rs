@@ -1,10 +1,12 @@
 //! The linear-light tier in scene files (ADR 0067): what a file says, what
 //! the renderer gets, what `scene export` writes.
 
-use trino_core::Vec3;
 use trino_core::lit::{Ambient, LinearLight, LocalFalloff, Reflection, linear};
+use trino_core::scene::BakedScene;
+use trino_core::{DrawFlags, Vec3};
 use trino_scene::{
-    Entity, LinearAmbientDef, LinearLightDef, LinearSurroundingsDef, LocalFalloffDef, Scene, Target,
+    Entity, Library, LinearAmbientDef, LinearLightDef, LinearSurroundingsDef, LocalFalloffDef,
+    Scene, Target,
 };
 
 const SCENE: &str = r#"(
@@ -68,6 +70,17 @@ fn every_field_reaches_the_renderer_and_survives_a_save() {
     let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
     assert_eq!(again.environment.linear_light, s.environment.linear_light);
     assert!(again.entities[0].shadow.unwrap().unshadowed);
+}
+
+/// The bake keeps the mark (TSCN flag bit 20, ADR 0129), so a baked game
+/// honors it as the scene player does.
+#[test]
+fn a_baked_node_keeps_that_it_takes_no_sun_shadow() {
+    let s = scene("linear_light: Some(()),");
+    let (blob, _) = trino_scene::bake::to_tscn_for(&s, &Library::default(), Target::Pc);
+    let baked = BakedScene::parse(blob.leak()).unwrap();
+    let node = baked.nodes().next().unwrap();
+    assert!(node.params.flags.has(DrawFlags::NO_SHADOW_RECEIVE));
 }
 
 #[test]

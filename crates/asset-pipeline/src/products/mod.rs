@@ -19,9 +19,9 @@
 pub(crate) mod bake;
 mod console;
 mod decals;
-mod foliage;
+pub(crate) mod foliage;
 mod key;
-mod masks;
+pub mod masks;
 mod merge;
 mod proxy;
 mod source;
@@ -43,18 +43,20 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub use decals::{Cut, MOST_TRIS, MOST_TRIS_N64, cut, cut_one};
 pub use merge::{Limits, limits as merge_limits};
-pub(crate) use source::Bakes;
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
 ///
-/// 2: a stored node's level of detail has its reach (issue #376).
-/// 4: merged clusters and proxies, a stored node's surface (issue #378). (3
-/// is the decals' number.)
-pub const PRODUCTS_VERSION: u32 = 4;
+/// 2: a stored node's level of detail has its reach (issue #376);
+/// 3: a stored node has its surface (issue #373);
+/// 4: merged clusters and proxies (issue #378);
+/// 5: painted instances have masks (issue #372);
+/// 6: all of them: a merge leaves alone what an earlier stage edits.
+pub const PRODUCTS_VERSION: u32 = 6;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -259,6 +261,9 @@ pub struct GenNode {
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
+    /// [`DrawItem::surface`]: its maps and layers (PC, Web), by name (an id
+    /// is a renderer's own); a cluster's are those its members share.
+    pub surface: Option<trino_core::Surface>,
     /// `(distance, reach, model)`, the model into [`Products::models`] (`None`
     /// = cull). A level worked out from its error has the reach of its object
     /// ([`LodItem::reach`]), which the picker needs to move it with the lines of
@@ -269,8 +274,6 @@ pub struct GenNode {
     pub blob: Option<usize>,
     /// [`DrawItem::alpha_cutoff`].
     pub alpha_cutoff: Option<u8>,
-    /// [`DrawItem::surface`]: the maps and layers its members share.
-    pub surface: Option<trino_core::Surface>,
     /// The `proxy` item a cluster stands under: what the proxies stage reads
     /// (an item index of the scene before [`apply`]).
     pub root: Option<u32>,
@@ -366,6 +369,8 @@ pub struct Products {
     pub chunks: Chunks,
     pub report: Report,
     pub problems: Vec<Problem>,
+    /// Said and not refused: the scene bakes, maybe not as it was meant.
+    pub warnings: Vec<Problem>,
 }
 
 /// What a stage reads.
@@ -380,6 +385,14 @@ pub(crate) struct Input<'w, 'r> {
 impl Input<'_, '_> {
     fn proxies(&self) -> &[proxy::Prepared] {
         self.proxies.get_or_init(|| proxy::prepare(self))
+    }
+}
+
+impl Input<'_, '_> {
+    /// Whether [`Request::cancel`] was set: what a stage still makes is thrown
+    /// away.
+    pub(crate) fn stopped(&self) -> bool {
+        self.req.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
     }
 }
 
@@ -439,6 +452,14 @@ pub fn wanted(resolved: &Resolved) -> bool {
     resolved.items.iter().any(makes)
 }
 
+/// [`wanted`] of the scene at `file` of `project`, on the PC; `false` for one
+/// that does not load.
+pub fn wanted_at(project: &Path, file: &str) -> bool {
+    let lib = Library::load(project);
+    let scene = resolve_scene(project, file, &lib, Target::Pc, None);
+    scene.is_ok_and(|(_, resolved)| wanted(&resolved))
+}
+
 /// The key of the products of `resolved` (design §1.7): equal keys, equal
 /// products.
 pub fn key(resolved: &Resolved, req: &Request<'_>) -> u64 {
@@ -464,6 +485,9 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         key: key(resolved, req),
         ..Products::default()
     };
+    if stopped() {
+        return None;
+    }
     let world = World::new(resolved, req.meshes);
     let input = Input {
         resolved,
@@ -471,10 +495,19 @@ pub fn generate_or_stop(resolved: &Resolved, req: &Request<'_>) -> Option<Produc
         world: &world,
         proxies: Default::default(),
     };
+    // The receivers a burned decal colored: the masks stage writes them.
+    let mut burns = decals::Burns::new();
+    if req.stages.has(Stages::DECALS) {
+        burns = decals::run(&input, &mut out);
+    }
+    if stopped() {
+        return None;
+    }
+    if req.stages.has(Stages::MASKS) {
+        masks::run(&input, &burns, &mut out);
+    }
     type Stage = fn(&Input<'_, '_>, &mut Products);
-    let stages: [(Stages, Stage); 5] = [
-        (Stages::DECALS, decals::run),
-        (Stages::MASKS, masks::run),
+    let stages: [(Stages, Stage); 3] = [
         (Stages::MERGE, merge::run),
         (Stages::PROXIES, proxy::run),
         (Stages::FOLIAGE, foliage::run),
@@ -569,7 +602,12 @@ fn finish(p: &mut Products, resolved: &Resolved) {
     }
     let mut clashes = Vec::new();
     for pair in p.edits.windows(2) {
-        if pair[0].0 == pair[1].0 {
+        // (A painted item a proxy stands for keeps its mask and is culled.)
+        let painted_then_culled = matches!(
+            (&pair[0].1, &pair[1].1),
+            (Edit::Mask { .. }, Edit::Cull { .. })
+        );
+        if pair[0].0 == pair[1].0 && !painted_then_culled {
             clashes.push(format!("two scene products change item {}", pair[0].0));
         }
     }
@@ -682,7 +720,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
             !dropped[i - 1]
         });
     }
-    for node in &products.nodes {
+    for node in drawn(products) {
         let model = node.model.and_then(|i| products.models.get(i));
         let mut lod: Vec<LodItem> = node
             .lod
@@ -703,9 +741,6 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 draw: LodDraw::Model(ModelId(asset_id(name)), name.clone()),
             });
         }
-        if model.is_none() && lod.is_empty() {
-            continue;
-        }
         let model = model.map(|m| (m.id, m.name.clone()));
         resolved.items.push(generated(node, model, lod));
     }
@@ -720,6 +755,16 @@ pub fn cull_at(lod: &mut Vec<LodItem>, distance: f32, reach: f32) {
         reach,
         draw: LodDraw::Cull,
     });
+}
+
+/// The generated nodes that become draw items: what [`apply`] appends and
+/// [`apply_with_masks`] counts. A node that draws nothing (no model, no
+/// level, no authored proxy) is skipped here, once.
+fn drawn(products: &Products) -> impl Iterator<Item = &GenNode> {
+    products.nodes.iter().filter(|n| {
+        let model = n.model.is_some_and(|i| i < products.models.len());
+        model || !n.lod.is_empty() || n.authored.is_some()
+    })
 }
 
 fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
@@ -829,6 +874,61 @@ pub(crate) fn resolve_scene(
     Ok((scene, resolved))
 }
 
+/// [`apply`], and what each item of the result draws as its mask: the id of
+/// a `TPNM` blob of the products (PC, Web), for
+/// [`Renderer::set_draw_mask`](trino_core::Renderer::set_draw_mask).
+pub fn apply_with_masks(resolved: &mut Resolved, products: &Products) -> Vec<Option<u32>> {
+    let mask =
+        |blob: usize| (products.blobs.get(blob)).and_then(|b| (b.format == "TPNM").then_some(b.id));
+    // By item, as the items are now.
+    let mut masks = vec![None; resolved.items.len()];
+    let mut dropped = vec![false; resolved.items.len()];
+    for (index, edit) in &products.edits {
+        let i = *index as usize;
+        match edit {
+            Edit::Mask { blob } if i < masks.len() => masks[i] = mask(*blob),
+            Edit::Drop if i < dropped.len() => dropped[i] = true,
+            _ => {}
+        }
+    }
+    let mut gone = dropped.iter();
+    masks.retain(|_| gone.next() != Some(&true));
+    apply(resolved, products);
+    // The generated nodes follow the items, as `apply` appended them.
+    masks.extend(drawn(products).map(|n| n.blob.and_then(mask)));
+    masks
+}
+
+/// The `PNTM` chunk: (node, mask blob) of every painted node, ascending by
+/// node.
+fn mask_chunk(resolved: &Resolved, masks: &[Option<u32>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let exported = resolved
+        .items
+        .iter()
+        .zip(masks)
+        .filter(|(i, _)| i.exported());
+    for (node, (_, mask)) in exported.enumerate() {
+        if let Some(blob) = mask {
+            out.extend_from_slice(&(node as u32).to_le_bytes());
+            out.extend_from_slice(&blob.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// [`apply`], and the chunks its TSCN takes with it: the products' own, and
+/// `PNTM` where a node is painted.
+pub fn apply_chunked(resolved: &mut Resolved, products: &Products) -> Chunks {
+    let mut chunks = products.chunks.clone();
+    let masks = apply_with_masks(resolved, products);
+    let painted = mask_chunk(resolved, &masks);
+    if !painted.is_empty() {
+        chunks.insert(*b"PNTM", painted);
+    }
+    chunks
+}
+
 /// Apply the products and write the TSCN of a [`resolve_scene`].
 pub(crate) fn write_tscn(
     file: &str,
@@ -839,8 +939,8 @@ pub(crate) fn write_tscn(
     if let Some(p) = products.problems.first() {
         return Err(format!("scene `{file}`: {}", p.message));
     }
-    apply(resolved, products);
-    let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, resolved, &products.chunks);
+    let chunks = apply_chunked(resolved, products);
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(scene, resolved, &chunks);
     match warnings.first() {
         Some(w) => Err(format!("scene `{file}`: {w}")),
         None => Ok(blob),

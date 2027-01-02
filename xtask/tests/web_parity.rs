@@ -96,6 +96,7 @@ fn frame(r: &mut PcRenderer, name: &str) -> Vec<u8> {
         "linear_sky" => castle64::linear_sky::linear_sky_frame(r),
         "scene_lights" => showcase::lanterns::frame(r),
         "surface_maps" => castle64::surface_maps::surface_maps_frame(r).unwrap(),
+        "parallax" => castle64::parallax::parallax_frame(r).unwrap(),
         other => panic!("no frame {other}"),
     }
     r.read_offscreen()
@@ -117,6 +118,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
         "linear_sky",
         "scene_lights",
         "surface_maps",
+        "parallax",
     ] {
         let golden = root.join("tests/golden/web").join(format!("{name}.png"));
         let (w, h, want) = read_png(&golden).unwrap();

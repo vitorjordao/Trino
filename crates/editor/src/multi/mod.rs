@@ -25,6 +25,7 @@ mod tests;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use trino_scene::art::{FoliageArea, FoliageDef};
 use trino_scene::prefab::{BlockOverride, TransformOverride};
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
@@ -646,11 +647,21 @@ fn defaults(e: &Entity) -> [Entity; 2] {
     new.camera = e.camera.map(|_| Default::default());
     new.character = e.character.as_ref().map(|_| Default::default());
     new.outline = e.outline.as_ref().map(|_| OutlineComponent::default());
+    new.decal = e
+        .decal
+        .as_ref()
+        .map(|d| crate::dress::new_decal(&d.material));
     new.anim_graph = e.anim_graph.as_ref().map(|g| AnimGraphComponent {
         graph: g.graph.clone(),
         state: None,
         params: Default::default(),
         root_motion: true,
+    });
+    new.foliage = e.foliage.as_ref().map(|f| FoliageDef {
+        rules: f.rules.clone(),
+        area: FoliageArea::Box(FOLIAGE_BOX),
+        density: 1.0,
+        seed: None,
     });
     new.vis = e.vis.as_ref().map(|v| match v {
         VisComponent::Cell { .. } => cell(),
@@ -672,8 +683,22 @@ fn defaults(e: &Entity) -> [Entity; 2] {
         }
         l.shadow = c.shadow.map(|_| LampShadowDef::default());
     }
+    if let (Some(f), Some(l)) = (&e.foliage, &mut like.foliage) {
+        l.area = match &f.area {
+            FoliageArea::Box(_) => FoliageArea::Box(FOLIAGE_BOX),
+            FoliageArea::Mesh(m) => FoliageArea::Mesh(m.clone()),
+            FoliageArea::Map { file, .. } => FoliageArea::Map {
+                file: file.clone(),
+                size: FOLIAGE_MAP,
+            },
+        };
+    }
     [new, like]
 }
+
+/// The size of a new box of plants, and of a new density map.
+pub const FOLIAGE_BOX: [f32; 3] = [8.0, 2.0, 8.0];
+pub const FOLIAGE_MAP: [f32; 2] = [8.0, 8.0];
 
 /// A new collider of the shape `s` is.
 pub fn shape_like(s: &ShapeDef) -> ShapeDef {
@@ -705,7 +730,7 @@ pub fn portal(a: String, b: String) -> VisComponent {
 
 /// The fields that name something or say which one an entity is: a new one has
 /// none to be put back to, and a reset leaves them alone.
-const NO_DEFAULT: [&str; 13] = [
+const NO_DEFAULT: [&str; 17] = [
     "visible",
     "tags",
     "model.path",
@@ -719,6 +744,10 @@ const NO_DEFAULT: [&str; 13] = [
     "vis.b",
     "platforms",
     "anim_graph.graph",
+    "decal.material",
+    "foliage.rules",
+    "foliage.area.mesh",
+    "foliage.area.file",
 ];
 
 /// Whether [`reset`] can put the field at `at` of a component back.

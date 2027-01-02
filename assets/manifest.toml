@@ -10,6 +10,15 @@ version = 1
 [assets]
 licenses = ["CC0-1.0", "Apache-2.0"]
 
+# ---- the old street's pixels per meter (ADR 0120 §8) ----
+# Pixels per meter, taken from the old street: its repeating
+# textures are 1024 px (3DS 256, N64 64) over 2 to 3 m. It holds the street's
+# models alone: the older examples' 32 px tiles were not made for it.
+[art]
+texel_density = { pc = 430, n3ds = 104, n64 = 26 }
+groups = ["old_street"]
+tolerance = 0.25
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }
@@ -637,6 +646,61 @@ groups = ["selftest_level2"]
 file = "sounds/beep.wav"
 groups = ["selftest_level2"]
 
+# ---- plants (issue #374, ADR 0130) ----
+# The engine's original foliage, made by tools/blender/foliage_models.py.
+# Flat vertex colors, open leaves of a few triangles (drawn double-sided),
+# roots at the origin. In their own group and on the PC and Web only: nothing
+# loads them at boot, and no console bake changes.
+[groups.foliage]
+
+[models.foliage_grass]
+file = "models/foliage/grass.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "eight open blades" }
+
+[models.foliage_grass.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_fern]
+file = "models/foliage/fern.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders"], reason = "open leaflets on arched fronds" }
+
+[models.foliage_fern.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_ivy]
+file = "models/foliage/ivy.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaves lying flat" }
+
+[models.foliage_ivy.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
+[models.foliage_bush]
+file = "models/foliage/bush.glb"
+platforms = ["pc"]
+groups = ["foliage"]
+topology = { allow = ["open-borders", "islands"], reason = "open leaf cards over a closed core" }
+
+[models.foliage_bush.origin]
+kind = "original"
+tool = "tools/blender/foliage_models.py (Blender 5.2)"
+date = "2027-01-01"
+license = "CC0-1.0"
+
 # ---- scenes (editor scenes baked to TSCN, loaded at runtime) ----
 
 # Paths are relative to the project root. Games read them with
@@ -671,6 +735,10 @@ groups = ["selftest_physics"]
 # The consoles carry a `base` and an `expanded` copy (index.tsv's 4th column).
 [scenes.selftest-tier]
 file = "scenes/selftest-tier.scene.ron"
+
+# Painted masks (issue #372): two cards, one painted (selftest::painted_masks).
+[scenes.selftest-paint]
+file = "scenes/selftest-paint.scene.ron"
 
 # 32x32 grayscale tiles for textured 3D (tinted by vertex color/material).
 [sprites.tex_planks]
@@ -1096,6 +1164,61 @@ groups = ["lamplighter"]
 file = "sprites/lamplighter/mouth_o.png"
 formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]
+
+# ---- decals (issue #373) ----
+# The starter sheet: four marks, a strip each (tools/decal_sheet.py); and the
+# wall and scene the `decals` self-test step draws.
+[groups.decals]
+
+[sprites.decals]
+file = "sprites/decals.png"
+# One-bit alpha on the N64: a textured draw there is alpha tested, and an
+# `I8` mask's color is its coverage, so its faint texels would draw black.
+formats = { n64 = "CI4" }
+groups = ["decals"]
+
+[sprites.decals.origin]
+kind = "original"
+author = "Trino contributors"
+source = "tools/decal_sheet.py"
+license = "CC0-1.0"
+
+# The six starter marks (issue #373), a trim of one strip each
+# (assets/trims/decals.trim.ron). Drawn by tools/decal_marks.py; the consoles'
+# small copies are in assets/{n64,3ds}/sprites.
+[groups.decal_marks]
+
+[sprites.decal_marks]
+file = "sprites/decal_marks.png"
+# Soft alpha where a target blends it; one bit on the N64, which alpha tests.
+formats = { pc = "BC7", n64 = "CI4", 3ds = "RGBA4", web = "KTX2-UASTC" }
+mipmaps = true
+groups = ["decal_marks"]
+
+[sprites.decal_marks.origin]
+kind = "downloaded"
+author = "ambientCG (Lennart Demes); Trino contributors"
+source = "ambientCG Leaking003, Leaking007, Moss002 and Plaster001, https://ambientcg.com (recolored and cut), the rest drawn by tools/decal_marks.py"
+license = "CC0-1.0"
+
+[sprites.decal_marks_n]
+file = "sprites/decal_marks_n.png"
+kind = "normal"
+groups = ["decal_marks"]
+
+[sprites.decal_marks_n.origin]
+kind = "downloaded"
+author = "ambientCG (Lennart Demes); Trino contributors"
+source = "ambientCG Moss002, https://ambientcg.com, and tools/decal_marks.py"
+license = "CC0-1.0"
+
+[models.selftest_decal_wall]
+file = "models/proxies/decal-wall.prim.ron"
+groups = ["decals"]
+
+[scenes.selftest_decals]
+file = "scenes/selftest-decals.scene.ron"
+groups = ["decals"]
 
 # ---- the demo story (issue #380, ADR 0136): the lamplighter at dusk ----
 # Original art and a synthetic narrator painted and recorded by

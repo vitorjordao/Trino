@@ -8,6 +8,9 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
@@ -15,22 +18,44 @@ use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
 use crate::bake::{BakeReport, BakedEntry};
 use crate::manifest::Platform;
-use crate::stamp::bake_changed_and_stamp;
+use crate::stamp::bake_changed_until;
+
+/// The folders beside `assets/` a bake reads that a project may only make
+/// later: `paint/` with its first stroke, `kits/` with its first kit.
+const LATE: [&str; 2] = ["paint", "kits"];
 
 /// Watch `assets_root`, rebaking into `out_dir` on change. Returns a guard —
-/// dropping it stops watching. `on_change` runs on the watcher thread with
+/// dropping it stops watching, and a rebake under way ends after the assets
+/// it is at ([`Watch`]). `on_change` runs on the watcher thread with
 /// the IDs whose baked bytes changed (no-op rebakes are not reported).
 pub fn watch(
     assets_root: PathBuf,
     platform: Platform,
     out_dir: PathBuf,
     on_change: impl Fn(Vec<u32>) + Send + 'static,
-) -> Result<impl Sized, String> {
+) -> Result<Watch, String> {
     watch_project(assets_root, platform, out_dir, &[], move |changed| {
         if !changed.ids.is_empty() {
             on_change(changed.ids);
         }
     })
+}
+
+/// A watch under way ([`watch`], [`watch_project`]). Dropping it stops the
+/// watching and the rebake: a program that closes a project, or a test that
+/// removes its folder, would otherwise leave a whole bake running behind it
+/// (one that finds the baked files gone bakes every one of them again). It
+/// does not wait: an asset being baked is finished and recorded, no other is
+/// begun, and nothing more is reported.
+pub struct Watch {
+    stop: Arc<AtomicBool>,
+    _events: Box<dyn std::any::Any + Send>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What changed on disk ([`watch_project`]).
@@ -82,6 +107,7 @@ impl Seen {
                 e.compressed.as_ref(),
                 e.ktx2.as_ref(),
                 e.graded.as_ref(),
+                e.graded_3ds.as_ref(),
             ]
             .into_iter()
             .flatten()
@@ -147,7 +173,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     out_dir: PathBuf,
     also: &[PathBuf],
     on_change: F,
-) -> Result<impl Sized + use<F>, String> {
+) -> Result<Watch, String> {
     // Rebakes run later on the watcher thread: resolve relative paths now,
     // or a rebake after the process changes directory (the editor's
     // launcher opening another project) bakes the wrong project.
@@ -219,8 +245,21 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         }
     };
 
+    // A model's relief edges bake from a material.
+    let relieved = {
+        let manifest = watched_root.join("manifest.toml");
+        move || crate::Manifest::load(&manifest).is_ok_and(|m| m.has_relief_edges())
+    };
+
     let also_watched = also.clone();
+    let also_names: Vec<PathBuf> = also_watched
+        .iter()
+        .filter_map(|d| from_project(d))
+        .collect();
+    let (made, folders) = channel::<PathBuf>();
     let mut seen = Seen::new(&out_dir);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
     let mut debouncer = new_debouncer(
         Duration::from_millis(150),
         None,
@@ -235,8 +274,19 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
                     .flat_map(|e| &e.event.paths)
                     .collect();
-                let paths: Vec<(&PathBuf, Option<PathBuf>)> =
+                let mut paths: Vec<(&PathBuf, Option<PathBuf>)> =
                     paths.into_iter().map(|p| (p, from_project(p))).collect();
+                // The project's own folder is watched for the folders made
+                // later: its other entries are nothing to the bake.
+                paths.retain(|(p, rel)| {
+                    let Some(rel) = rel.as_ref().filter(|r| r.components().count() == 1) else {
+                        return true;
+                    };
+                    if LATE.iter().any(|d| rel == Path::new(d)) && p.is_dir() {
+                        let _ = made.send((*p).clone());
+                    }
+                    bakes.contains(rel) || also_names.contains(rel)
+                });
                 let mut ids = Vec::new();
                 // Read once a batch: a project's own bake writes a thousand
                 // files in one.
@@ -253,12 +303,13 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     if also.iter().any(|d| p.starts_with(d)) && !under(&bakes) {
                         return rel.as_ref().is_some_and(|r| scenes().contains(r));
                     }
-                    !under(&scene_inputs) || !scenes().is_empty()
+                    !under(&scene_inputs) || !scenes().is_empty() || relieved()
                 }) {
                     // The stamp follows every rebake, so the next start of a
                     // tool that asks (`bake_if_stale`) finds the baked folder
                     // current.
-                    match bake_changed_and_stamp(&assets_root, platform, &out_dir) {
+                    match bake_changed_until(&assets_root, platform, &out_dir, Some(&stopped)) {
+                        _ if stopped.load(Ordering::Relaxed) => return,
                         Ok(report) => ids = seen.changed(&report),
                         // A half-saved file can fail a bake; report and keep
                         // watching — the next save usually fixes it.
@@ -295,6 +346,10 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         .watch(&watched_root, RecursiveMode::Recursive)
         .map_err(|e| format!("failed to watch {}: {e}", watched_root.display()))?;
     if let Some(project) = watched_root.parent() {
+        // (One that cannot be watched costs only the late folders.)
+        if let Err(e) = debouncer.watch(project, RecursiveMode::NonRecursive) {
+            eprintln!("trino-assets: watch {}: {e}", project.display());
+        }
         for dir in [
             "scenes",
             "prefabs",
@@ -318,5 +373,26 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
             .map_err(|e| format!("failed to watch {}: {e}", d.display()))?;
     }
 
-    Ok(debouncer)
+    // A folder made later is followed from a thread of its own: the watcher
+    // cannot be asked from its callback. It ends with the watcher, whose
+    // callback holds the sender.
+    let debouncer = Arc::new(Mutex::new(debouncer));
+    let watcher = Arc::downgrade(&debouncer);
+    std::thread::spawn(move || {
+        for dir in folders {
+            let Some(watcher) = watcher.upgrade() else {
+                break;
+            };
+            let Ok(mut watcher) = watcher.lock() else {
+                break;
+            };
+            if let Err(e) = watcher.watch(&dir, RecursiveMode::Recursive) {
+                eprintln!("trino-assets: watch {}: {e}", dir.display());
+            }
+        }
+    });
+    Ok(Watch {
+        stop,
+        _events: Box::new(debouncer),
+    })
 }

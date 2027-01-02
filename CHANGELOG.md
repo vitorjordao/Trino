@@ -8,6 +8,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **Scenes exported to Rust are written again** (PC and Web, ADR 0128, GitHub #372):
+  `SceneNode` and `Entity` have one more field, `mask`. Run `cargo xtask scene export` again;
+  code that builds either by hand on the PC or the Web adds `mask: None`. The consoles' structs
+  are as before.
+
 - **A loop that waits for the warm-up hangs a browser** (Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
   moves only between the browser's tasks. A game that waits for it inside one frame, drawing or
@@ -88,9 +93,19 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
+- **`ShadowSettings` has two more fields, `cascades` and `cascade_split`, `QualitySettings` one,
+  `shadow_cascades`, and `PrecompileRequest` one, `cascades`** (ADR 0135). A literal that names every field
+  ends in `..` a default now. A scene exported as Rust with `shadows` is written again with
+  `cargo xtask scene export`. The picture doesn't change.
 
 ### Changed
 
+- **A surface without a parallax costs what it did before parallax** (PC and Web,
+  [ADR 0122](docs/adr/0122-parallax-occlusion.md), GitHub #381): the march is in the shaders of
+  surfaces that have one alone, and its pipelines are built only once one is seen. A parallax
+  surface first drawn after a background warm-up draws flat for the frames until they are in.
+  After a blocking one its first frame compiles them (`PrecompileAtBoot::Blocking` too): call
+  `Renderer::surface` with a level's parallax surfaces at load, then warm up blocking.
 - **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
   tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
   reaches are left out of the ROM; no golden or ceiling moved.
@@ -336,16 +351,64 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `[products] merge_kb` caps the generated meshes of a scene. A scene without `static` bakes the same bytes as
   before. A static piece with
   nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
+- **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
+  GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
+  editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
+  entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
+  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
+  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
+- **Relief edges: a model's outline broken by its stones** ([ADR 0124](docs/adr/0124-relief-that-breaks-the-outline.md),
+  GitHub #368). `relief_edges = { material = "materials/stone", width = 0.25, divisions = 6, angle = 40 }`
+  on a `[models.*]` entry has the bake cut a strip along the model's sharp edges and push it in by
+  the material's height (`maps.height`, `relief_mm`): mesh data, so shadows, ambient occlusion and
+  picking see it. The middle of a face stays flat (that is parallax's), kit borders and `snap.*`
+  sockets stay put, levels of detail are cut without it, and a console has no strip unless
+  `divisions` names it (`n64`, `3ds`); the PC's console profiles draw the console's. `model inspect`
+  and the editor (Model › Relief edges) count the triangles, and `model inspect` says when a closed
+  piece with no `snap.*` socket would leave a groove. A project without the key bakes the same
+  bytes. Tools that build `ModelDecl` or `ModelOptions` field by field
+  have new fields (`relief_edges`, `relief_source`, `relief`).
+- **Parallax occlusion mapping** (PC and Web, [ADR 0122](docs/adr/0122-parallax-occlusion.md),
+  GitHub #366): `parallax: (depth_mm: 40)` in a material gives a wall its depth from the height map or
+  the layers: joints hide behind stones, and at the Ultra preset the stones shade them. It fades with the
+  distance, can write its depth (`write_depth: true`) so that what stands on the ground sits in it, and
+  `TRINO_VIEW=steps` shows its cost per pixel. A surface without `parallax` draws what it drew. Medium
+  preset: one shift; High: the march; consoles draw the surface flat.
+- **Projected decals** ([ADR 0129](docs/adr/0129-projected-decals.md), GitHub #373).
+  `decal: Some((material: "materials/x", size: (w, h, d)))` on an entity cuts the material onto the
+  `static` models inside that box when the scene is resolved: one mesh for each order, material and
+  cell, on every target, with no projection at run time. A `decal: true` material dropped on a wall
+  in the editor makes the entity. Decals born while the game runs and decals on moving things are
+  not there, and a door's leaf (`leaf:<portal>`) receives none. A scene without `decal` bakes the
+  same bytes, but for an entity with `shadow: (unshadowed: true)`, whose mark the bake now keeps.
+  Six marks come with it (leak, damp foot, soot, crack, moss, paint wear; `materials/decal-*`,
+  group `decal_marks`): 1024 px wide with soft alpha and normal maps on the PC and the Web, small
+  copies on the consoles. The Inspector's platform budgets count the decals.
+  `assets check` and `scene check` say when a decal's texture is in a group the scene does
+  not load (it would draw white); dropping a decal material adds the group to `requires`.
 - **Illustrated story scenes** ([ADR 0136](docs/adr/0136-story-scenes.md), GitHub #380):
   `stories/<name>.story.ron` with panels of layers, a camera, a caption, a voice and music, played by
   `trino_core::story::StoryPlayer` on every target, also over the load of a level. `cargo xtask story
   check|shot|play` and the editor's Story tab. A game that plays none pays no story code on the console.
 - **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
-
+- **Sun shadow cascades** (PC and Web, [ADR 0135](docs/adr/0135-sun-shadow-cascades.md), GitHub #379):
+  `ShadowSettings::cascades` (2 to 4, or 0 for the quality preset's) splits the sun's map by view depth, so a
+  shadow is sharp next to the camera and the far buildings still cast. The maps are kept while they hold,
+  and above Low a moving caster is drawn over the kept depth of the still ones.
+  In a scene, `environment.shadows.cascades`, which a baked scene carries too (TSCN v28, written only for a
+  scene that sets it: an older engine refuses that blob). The default of 1 draws as before; a preset caps the count
+  (Low 1). Consoles keep their blobs and planar shadows.
+- **An impostor takes a material** (GitHub #376, ADR 0132 §7): `material` and `materials` in an
+  `*.impostor.ron`, `--material` on `cargo xtask impostor new`. A material edited, moved to another submesh
+  or naming a texture no `[sprites.*]` declares is told.
+- **A `Surface maps` row on the graphics page** (GitHub #365): `GraphicsOptions` has one more row on the PC
+  and the Web, so its panel is a line taller there. The consoles' page is as it was.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
-  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the
+  says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short, and
+  holds the kit's `texel_density` (by the PC's pictures: a run without `pc` says it was not) and `trims`; the
   editor's Kit tab snaps parts by socket. In a scene, `run` lays a wall along a path and `loosen` takes parts
   off the ruler by a seed. `kits/old_town.kit.ron` is an original kit of 18 parts (CC0).
 - **Trim sheets** ([ADR 0125](docs/adr/0125-trim-sheets.md), GitHub #369): `assets/trims/<layout>.trim.ron`
@@ -355,11 +418,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Texel density and a texture budget** ([ADR 0120](docs/adr/0120-texel-density.md), GitHub #363): `[art]` in
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
-  texture with its mip levels.
+  texture with its mip levels. The layers a material file names are measured too, and `[art] groups` holds the
+  target to those asset groups' models (the engine's own holds the old street alone).
+- **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
+  grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
+  [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.
 - **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
   [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
   and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`
-  lays one on a scene's path, which `cargo xtask scene path` prints).
+  lays one on a scene's path, which `cargo xtask scene path` prints). `blender arch-smoke` holds two
+  aged pieces to `kit check`, and the engine's tests read its exports (own normals, baked normal maps).
 - **Debug views: what a surface is made of** (GitHub #362, [ADR 0119](docs/adr/0119-debug-views.md)).
   `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
   with no display, and View › Surface view in the editor with the value under the pointer. A game that
@@ -385,6 +453,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the PC and the Web), blended across a doorway. The scene player opens doors by nearness and by
   A, once their rooms' asset groups are loaded, the editor previews them open and wraps a selection in a cell, `scene check` refuses rooms
   that leave a gap at their doorway, and `assets check` budgets a street one house at a time.
+- **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
+  `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
+  elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

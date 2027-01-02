@@ -24,7 +24,7 @@ use super::{
     Edit, GenModel, GenNode, Input, Kind, MeshSource, Products, Request, StageReport, Stages,
     gen_name, groups_for, held_by, key, proxy,
 };
-use crate::model::MeshData;
+use crate::model::{MeshData, lost_section};
 use crate::simplify::SOCKET;
 
 /// How far a cluster reaches, per target (design §7.5): small enough that
@@ -179,7 +179,18 @@ fn texture_blends(req: &Request<'_>, id: u32, seen: &mut BTreeMap<u32, bool>) ->
 pub(super) struct Source {
     pub(super) bytes: Vec<u8>,
     pub(super) data: MeshData,
+    /// It has a section a joined mesh would lose ([`MERGEABLE`]).
+    pub(super) extra: bool,
 }
+
+/// The TMDL sections a joined mesh keeps or can do without: the bounds are
+/// made again, a skeleton keeps a model apart before this, and no entity with
+/// a toon surface is taken. A list of what is allowed, so that a section a
+/// later format adds (palette surfaces, leaf flutter) keeps its model as it is
+/// until merge learns to carry it.
+const MERGEABLE: [&[u8]; 7] = [
+    b"BNDS", b"SUBM", b"TXUV", b"TXID", b"SLOT", b"MRKR", b"TOON",
+];
 
 #[derive(Default)]
 pub(super) struct Sources(BTreeMap<String, Option<Source>>);
@@ -189,7 +200,8 @@ impl Sources {
         self.0.entry(name.to_string()).or_insert_with(|| {
             let bytes = req.meshes.tmdl(name)?.into_owned();
             let data = MeshData::from_tmdl(&bytes).ok()?;
-            Some(Source { bytes, data })
+            let extra = lost_section(&bytes, &MERGEABLE).is_some();
+            Some(Source { bytes, data, extra })
         });
     }
 
@@ -603,6 +615,9 @@ fn parts_of(
     if Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.joint_count() > 0) {
         return Err("has a skeleton");
     }
+    if source.extra {
+        return Err("has mesh data a merged mesh would lose");
+    }
     // (A caster casts its whole model, whatever submesh it draws.)
     let one_of_many =
         item.surfaces.is_empty() && item.params.submesh != 0 && source.data.submeshes.len() >= 2;
@@ -705,6 +720,9 @@ fn parts_of(
                     let Some(level) = sources.get(name) else {
                         return Err("has a level that does not bake");
                     };
+                    if level.extra {
+                        return Err("has a level with mesh data a merged mesh would lose");
+                    }
                     // A level of the bake keeps the model's submeshes; a level
                     // of another model draws whole, with the entity's params.
                     let lsub = if *own {
@@ -1438,12 +1456,22 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     // Draws the candidates make as they are.
     let mut before = 0u32;
     let mut tris_in = 0u64;
+    let edited: BTreeSet<u32> = out.edits.iter().map(|(i, _)| *i).collect();
     for (i, item) in resolved.items.iter().enumerate() {
         let Some(art) = &item.art else { continue };
         if !art.fixed || item.model.is_none() {
             continue;
         }
         candidates += 1;
+        // A burned decal or a painted mask of an earlier stage is on the item
+        // itself: merging would lose it.
+        if edited.contains(&(i as u32)) {
+            *alone
+                .entry("has a burned decal or a painted mask of its own")
+                .or_default() += 1;
+            before += 1;
+            continue;
+        }
         match parts_of(item, i as u32, req, &mut sources, &mut textures, &lamps) {
             Ok(found) => {
                 before += found.len() as u32;

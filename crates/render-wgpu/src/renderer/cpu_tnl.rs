@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use super::sway::{self, Sway};
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
@@ -69,7 +70,7 @@ impl JobKind {
 }
 
 /// One recorded CPU draw.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CpuJob {
     pub kind: JobKind,
     pub model: u32,
@@ -88,6 +89,8 @@ pub struct CpuJob {
     pub whole: bool,
     /// The swell a liquid's vertices ride.
     pub swell: Option<trino_core::water::WaveSet>,
+    /// The wind that moves its vertices.
+    pub sway: Option<Sway>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
     /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
@@ -96,6 +99,9 @@ pub struct CpuJob {
     /// (`Renderer::set_alpha_cutoff`, ADR 0085), or to the other level of a
     /// change of detail (ADR 0132).
     pub cutoff: Option<Cut>,
+    /// A painted instance's vertex colors, in place of the mesh's
+    /// (issue #372).
+    pub mask: Option<std::sync::Arc<[[u8; 4]]>>,
     /// A debug view is on, and asks for the surfaces too ([`ChunkOut::view`]).
     pub view: Option<ViewNote>,
 }
@@ -330,6 +336,10 @@ fn run_job(
         return TnlStats::default();
     };
     let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = match &job.mask {
+        Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+        None => mesh,
+    };
     let mesh = poses.attach(mesh, job.model, job.params.anim);
     if let JobKind::HullOutline { outline, linear } = job.kind {
         let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
@@ -349,8 +359,10 @@ fn run_job(
         }
         return stats;
     }
-    // Stretched or mirrored: from here on a still mesh in the world.
-    let mut job = *job;
+    // Stretched or mirrored: from here on a still mesh in the world. (What
+    // sways keeps the root its own matrix gives it.)
+    let root = sway::root_of(&job.matrix);
+    let mut job = job.clone();
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
@@ -367,9 +379,11 @@ fn run_job(
         mesh
     };
     let job = &job;
-    let mesh = match &job.swell {
-        Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
-        None => mesh,
+    // (A liquid never sways, so one buffer does for both.)
+    let mesh = match (&job.swell, &job.sway) {
+        (Some(waves), _) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
+        (None, Some(sway)) => sway.mesh(mesh, &job.matrix, root, &mut scratch.lifted),
+        (None, None) => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];
     // A multiply draw fades to white in the fog, by its alpha (the linear
@@ -1011,9 +1025,11 @@ mod tests {
                     painted: false,
                     whole: false,
                     swell: None,
+                    sway: None,
                     offset: [0, 0],
                     back_faces: false,
                     cutoff: None,
+                    mask: None,
                     view: None,
                 }
             })
@@ -1059,9 +1075,11 @@ mod tests {
             painted: false,
             whole: false,
             swell: None,
+            sway: None,
             offset: [0, 0],
             back_faces: false,
             cutoff: None,
+            mask: None,
             view: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

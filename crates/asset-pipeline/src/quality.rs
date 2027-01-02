@@ -65,6 +65,9 @@ pub struct PresetDecl {
     pub ao: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadows: Option<String>,
+    /// Most cascades of the sun's map, 1 to 4 (ADR 0135).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_cascades: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post: Option<String>,
     /// The maps of surfaces (issue #365).
@@ -74,6 +77,8 @@ pub struct PresetDecl {
     pub lod_bias: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub particle_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foliage_density: Option<f32>,
     /// `default` / `point` / `bilinear`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub texture_filter: Option<String>,
@@ -119,10 +124,12 @@ impl PresetDecl {
             msaa: Some(q.msaa),
             ao: Some(q.ao.key().into()),
             shadows: Some(q.shadows.key().into()),
+            shadow_cascades: Some(q.shadow_cascades),
             post: Some(q.post.key().into()),
             surface: Some(q.surface.key().into()),
             lod_bias: Some(q.lod_bias),
             particle_scale: Some(q.particle_scale),
+            foliage_density: Some(q.foliage_density),
             texture_filter: Some(trino_core::quality::filter_key(q.texture_filter).into()),
             anisotropy: Some(q.anisotropy),
             sharpen: Some(q.sharpen),
@@ -144,10 +151,12 @@ impl PresetDecl {
             msaa: keep(&full.msaa, &b.msaa),
             ao: keep(&full.ao, &b.ao),
             shadows: keep(&full.shadows, &b.shadows),
+            shadow_cascades: keep(&full.shadow_cascades, &b.shadow_cascades),
             post: keep(&full.post, &b.post),
             surface: keep(&full.surface, &b.surface),
             lod_bias: keep(&full.lod_bias, &b.lod_bias),
             particle_scale: keep(&full.particle_scale, &b.particle_scale),
+            foliage_density: keep(&full.foliage_density, &b.foliage_density),
             texture_filter: keep(&full.texture_filter, &b.texture_filter),
             anisotropy: keep(&full.anisotropy, &b.anisotropy),
             sharpen: keep(&full.sharpen, &b.sharpen),
@@ -208,6 +217,12 @@ impl PresetDecl {
         if let Some(v) = &self.shadows {
             q.shadows = ShadowSetting::ALL[level("shadows", v)?];
         }
+        if let Some(v) = self.shadow_cascades {
+            if !(1..=4).contains(&v) {
+                return Err(format!("shadow_cascades {v} (1 to 4)"));
+            }
+            q.shadow_cascades = v;
+        }
         if let Some(v) = &self.post {
             q.post = PostSetting::ALL[level("post", v)?];
         }
@@ -219,6 +234,9 @@ impl PresetDecl {
         }
         if let Some(v) = self.particle_scale {
             q.particle_scale = range("particle_scale", v, 0.1, 4.0)?;
+        }
+        if let Some(v) = self.foliage_density {
+            q.foliage_density = range("foliage_density", v, 0.0, 1.0)?;
         }
         if let Some(v) = &self.texture_filter {
             q.texture_filter = trino_core::quality::parse_filter(v)

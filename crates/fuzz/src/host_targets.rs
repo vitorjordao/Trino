@@ -175,6 +175,29 @@ pub fn t3au(data: &[u8]) {
     }
 }
 
+/// A `.tpnt` paint file: what parses writes back to the same paint, and
+/// carries to its own mesh and back without loss.
+pub fn tpnt(data: &[u8]) {
+    use trino_asset_pipeline::paint::{Paint, PaintMesh, transfer};
+    let Ok(paint) = Paint::parse(data) else {
+        return;
+    };
+    let mut trimmed = paint.clone();
+    trimmed.trim();
+    let written = Paint::parse(&paint.write()).expect("a written paint parses");
+    assert_eq!(written, trimmed);
+    // (Nearest-point questions cost by the triangle and the vertex.)
+    if paint.vertices() <= 256 && paint.indices.len() <= 768 {
+        let mesh = PaintMesh {
+            positions: paint.positions.clone(),
+            normals: vec![[0.0, 1.0, 0.0]; paint.vertices()],
+            indices: paint.indices.clone(),
+        };
+        let (carried, _) = transfer(&trimmed, &mesh);
+        keep(carried.write().len());
+    }
+}
+
 /// Scenes and prefabs, the editor's biggest RON files (split out of `ron`
 /// in issue #121: each full-document parse of a 20 KB scene costs ~1 ms,
 /// and `ron` paid six of them per input). A scene the editor writes back
@@ -193,11 +216,16 @@ pub fn ron_scene(data: &[u8]) {
 
 /// Every other RON format an agent or the editor writes: materials, UI
 /// screens, string tables, achievements and its lock, palettes, physics
-/// layers, trim layouts, animation graphs (scenes and prefabs: [`ron_scene`]).
+/// layers, foliage rules, trim layouts, animation graphs (scenes and prefabs:
+/// [`ron_scene`]).
 pub fn ron(data: &[u8]) {
     use trino_scene as s;
     let Some(t) = text(data) else { return };
-    keep(s::material::MaterialDef::from_ron(t).is_ok());
+    if let Ok(m) = s::material::MaterialDef::from_ron(t) {
+        // What it checks and what the renderer and a baked scene read of it.
+        keep(m.problems().len());
+        keep(m.surface().map(|s| trino_core::Surface::unpack(&s.pack())));
+    }
     if let Ok(screen) = s::ui::ScreenDef::from_ron(t) {
         keep(s::ui::validate(&screen).len());
     }
@@ -206,6 +234,7 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    keep(s::foliage::FoliageRules::from_ron(t).is_ok());
     // A kit, and each of its runs along a path with a turn and a climb.
     if let Ok(kit) = s::kit::Kit::from_ron(t) {
         let points = [

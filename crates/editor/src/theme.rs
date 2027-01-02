@@ -849,6 +849,7 @@ impl Drag<'_> {
 impl<'a> Slider<'a> {
     forward!(
         suffix(text: impl ToString),
+        text(text: impl Into<egui::WidgetText>),
         max_decimals(n: usize),
         step_by(step: f64),
         logarithmic(on: bool),

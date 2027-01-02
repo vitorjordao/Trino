@@ -478,7 +478,9 @@ shipping a 3D game first**, then by cost:
 `static` pieces are baked into clusters where the decision by platform says so, and `proxy` replaces a
 building from its distance with one mesh of what can be seen of it.
 
-Follow-ups: `proxy` on the old street (#361: its pieces are `static` and `merge: Never`, with no
+Follow-ups: a palette's asset group (S, #367: `[palettes.<name>]` takes no `groups`, so its arrays
+load with every game on the manifest; the old street's door and window walls would save 12 draws);
+`proxy` on the old street (#361: its pieces are `static` and `merge: Never`, with no
 proxy), with its times in Azahar; N64 cells that split a cluster near the camera (the bake cannot know
 the near plane);
 the merge's call count knows neither the camera nor the foliage generated after it; mirrored meshes drawn inside out by the consoles' T&L (merging keeps it);

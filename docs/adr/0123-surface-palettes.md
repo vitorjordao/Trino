@@ -260,6 +260,16 @@ three-surface palette took 2.1 ms more than the same eight with one texture (two
 gave a time). The one-surface palette: not measured, the timer queries of its windows were
 discarded.
 
+**On a street that already draws instances** (the old street, 2027-01-02,
+[table](../OLD_STREET.md#a-surface-palette-and-painted-masks-measured-and-left-out-367-372)):
+a palette saved up to 36 of 296 draws and at most 0.5 ms of CPU, and added GPU time where it
+covered the picture (0.4 to 0.6 ms with the upper walls on it). Draws do not fall per house
+there: a part's copies are one call already, so what a palette merges is a part's material
+ranges and its tints. It was not adopted.
+
+A palette has no `groups`: it is in the boot group, so every game that shares the manifest
+loads its arrays.
+
 ## Changes of level
 
 A palette draw dissolves in a change of level of detail as any opaque draw does (ADR 0132),

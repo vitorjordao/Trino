@@ -544,6 +544,45 @@ Not for the kit. The corner stone is 36 small blocks, so the strip multiplies it
 At three divisions the foundation corner passes the 16-bit index limit (72,405 vertices), and the
 garden wall's stone range would take the dressed sheet's height.
 
+### A surface palette and painted masks, measured and left out (#367, #372)
+
+The street wears neither. Both were tried on 2027-01-02 and taken out. A palette
+(`_ENTRY` per face, one draw a part, the plaster's color as `palette_tint`) trades draw
+calls for time in every pixel it covers, and the street's frame is the GPU's.
+
+Measured on the same Radeon at 1920x1080 High, one binary over both contents, alternated in
+both orders (4 or 6 rounds, the median of the paired differences; GPU clock 1.0 to 1.3 GHz):
+
+| On the palette | `street` | `wall` | `threshold` | `inside` | Draws at the four |
+|---|---|---|---|---|---|
+| nothing (GPU ms) | 19.2 | 16.52 | 16.09 | 15.56 | 296 / 210 / 146 / 367 |
+| upper walls, gables, beams | +0.62 | +0.39 | +0.47 | -0.18 | 260 / 172 / 128 / 319 |
+| gables and beams only | +0.19 | +0.28 | +0.02 | -0.05 | 281 / 195 / 141 / 348 |
+| every stone wall and the foundations | +0.02 | -0.19 | +0.34 | +1.33 | 278 / 193 / 144 / 332 |
+| stone walls without openings | +0.14 | +0.01 | +0.12 | +0.76 | 292 / 206 / 144 / 358 |
+| foundations | +0.12 | -0.02 | +0.18 | -0.01 | 294 / 208 / 146 / 362 |
+| stone walls with a door or a window | +0.14 | +0.03 | +0.01 | +0.62 | 284 / 199 / 146 / 346 |
+
+- The limit is 16.6 ms at `wall`, `threshold` and `inside`, and 0.2 ms more at `street`.
+  The upper walls break it at `street` (+0.62) and at `wall` (16.95), which has 0.1 ms to
+  give.
+- The CPU gains at most 0.5 ms (the upper walls at `wall`), and it is not what limits a
+  frame here. Equal parts already draw as instanced calls.
+- **The door and window walls are inside the limit and still left out.** They buy 12 draws
+  at `street` (284 of 300) and cost:
+  - 0.6 ms at `inside`, whose picture does not change by a byte (why was not looked into);
+  - 10 MiB of textures, 14.6 to 24.6 MiB: the other parts still wear the originals;
+  - 10.5 MB of layers (the PC's bake) in the boot group of every game on the engine's
+    assets, because a palette has no `groups`;
+  - house A's two parts as second models, since its stone is marched;
+  - the stone's occlusion baked into a second color picture: a palette has no occlusion
+    map, and without it the walls drew flat.
+- **Painted masks** (`auto_masks`) stay on the GPU only on a palette part (else 13 ms of
+  CPU, ADR 0128), and each painted copy is a draw. Occlusion on the upper walls took
+  `street` to 322 draws, over the 300. Ground damp and occlusion on the door and window
+  walls took it from 284 to 291 and changed about 5 pixels of the picture. The foundations,
+  58 of them, were not painted.
+
 ### Draws
 
 286 at `street` of the 300 asked (`inside` 361: the room and the street through its door) before the
@@ -642,7 +681,8 @@ The vertex colors of the ground are its three weights mixed to one color; `soil(
 |---|---|
 | #365 surface maps | Every set had a normal, a roughness, an occlusion and a height map, and no material could read them: stone and cobbles were flat in the light. The materials read them since #365. |
 | #366 parallax | At `wall`'s grazing angle the joints between stones had no depth. House A's stone marches since #366 ([above](#parallax-on-house-as-stone-366)). |
-| #367 palettes | One texture per material range, so the street asks for 12 textures, and a wall with a window for several draws. Dressed stone is the plaster's texture under a tint. The five plaster colors are five materials, and the houses can't share a prefab, because `materials` belongs to the entity and a prefab's override has no such field. Layers cannot be written in a material file yet (#188). |
+| #367 palettes | One texture per material range, so the street asks for 12 textures, and a wall with a window for several draws. Dressed stone is the plaster's texture under a tint. The five plaster colors are five materials, and the houses can't share a prefab, because `materials` belongs to the entity and a prefab's override has no such field. Layers cannot be written in a material file yet (#188). A palette was tried on the walls since and left out: it costs GPU time, which the street does not have ([measured](#a-surface-palette-and-painted-masks-measured-and-left-out-367-372)). |
+| #372 painted masks | Left out with the palette: on another model a painted copy is drawn on the CPU, and on either it is a draw of its own ([measured](#a-surface-palette-and-painted-masks-measured-and-left-out-367-372)). |
 | #368 relief | The stones that stand out of the wall and the tiles' edges are geometry placed by hand: a stone wall with one window is 2,746 triangles. Each such stone needs a patch of the texture that holds one stone, found by eye. |
 | #369 trims | Dressed corners, arches and sills had no strip to wear. They wear a trim sheet since #369. |
 | #370 kits | The prefabs were written by a script: 1,000 entities nobody would place by hand, with the curve, the lean and the hairline overlaps in `along()` and `pose_on_slope()`, and no check that two parts met. The walls, kerbs and houses are kit parts and runs since #370. |

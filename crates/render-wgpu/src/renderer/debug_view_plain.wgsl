@@ -19,5 +19,8 @@ fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead 
     r.uv = in.uv;
     r.stretch = 1.0;
     r.steps = 0u;
+    let texels = vec2<f32>(textureDimensions(t_sprite));
+    r.grid = vec4<f32>(dpdx(in.uv * texels), dpdy(in.uv * texels));
+    r.textured = texels.x * texels.y > 1.5;
     return r;
 }

@@ -35,6 +35,30 @@ const TRI: &str = include_str!("debug_view_tri.wgsl");
 const MESH: &str = include_str!("debug_view_mesh.wgsl");
 const PLAIN: &str = include_str!("debug_view_plain.wgsl");
 const MAPS: &str = include_str!("debug_view_maps.wgsl");
+const PALETTE: &str = include_str!("debug_view_palette.wgsl");
+const DEEP: &str = include_str!("debug_view_deep.wgsl");
+
+/// What a draw's textures are, which decides the module that reads them and
+/// its textures' layout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Read {
+    /// A texture, its layers, its detail.
+    Plain,
+    /// A surface's maps besides (`TexKey::has_maps`).
+    Maps,
+    /// A palette's surfaces (`palette.wgsl`).
+    Palette,
+}
+
+impl Read {
+    pub(super) fn of(texture: Option<TexKey>) -> Read {
+        match texture {
+            Some(t) if t.palette != 0 => Read::Palette,
+            Some(t) if t.has_maps() => Read::Maps,
+            _ => Read::Plain,
+        }
+    }
+}
 
 /// The first alpha a blended draw shows in a view: a tenth.
 const SHOWS: u8 = 26;
@@ -83,7 +107,7 @@ pub struct ViewTri {
     world: [Vec3; 3],
     normal: [Vec3; 3],
     base: [Color; 3],
-    raw: [[u8; 4]; 3],
+    pub raw: [[u8; 4]; 3],
     tag: u32,
     /// Under the linear light, whose shader multiplies it in; else white.
     tint: Color,
@@ -92,6 +116,8 @@ pub struct ViewTri {
     /// [`ViewNote::shows`].
     shows: u8,
     what: What,
+    /// A palette draw's number (`pal_flat` in `palette.wgsl`); 0 else.
+    pub flat: u32,
 }
 
 /// What a triangle is to the views.
@@ -119,6 +145,7 @@ impl ViewTri {
             eye: Vec3::ZERO,
             shows: SHOWS,
             what: What::Surface,
+            flat: 0,
         }
     }
 
@@ -235,6 +262,7 @@ struct ViewVertex {
     tex: [u16; 2],
     tint: [u8; 4],
     eye: [f32; 3],
+    flat: u32,
 }
 
 impl ViewVertex {
@@ -251,6 +279,7 @@ impl ViewVertex {
         tex: [0; 2],
         tint: [255; 4],
         eye: [0.0; 3],
+        flat: 0,
     };
 
     /// Of a vertex the batches did not push: a shadow's.
@@ -482,6 +511,7 @@ impl Views {
                 tex,
                 tint: [t.tint.r, t.tint.g, t.tint.b, 255],
                 eye: [t.eye.x, t.eye.y, t.eye.z],
+                flat: t.flat,
             });
         }
     }
@@ -540,9 +570,8 @@ struct PipeKey {
     view: DebugView,
     /// The GPU T&L's meshes; else the CPU's triangles.
     mesh: bool,
-    /// Its surface has maps (`TexKey::has_maps`): a larger group of textures
-    /// and a module that reads them.
-    maps: bool,
+    /// What its textures are.
+    read: Read,
     /// An opaque draw of a surface that writes the depth of what it shows.
     deep: bool,
     faces: Faces,
@@ -558,10 +587,10 @@ struct ViewGpu {
     verts: wgpu::Buffer,
     tags: wgpu::Buffer,
     pipes: HashMap<PipeKey, wgpu::RenderPipeline>,
-    /// The module of a view on each path, without maps and with them.
-    modules: HashMap<(DebugView, bool, bool), wgpu::ShaderModule>,
-    /// By `PipeKey::maps`, the CPU path's layout and the GPU path's.
-    layouts: [[wgpu::PipelineLayout; 2]; 2],
+    /// The module of a view on each path, for each kind of textures.
+    modules: HashMap<(DebugView, bool, Read), wgpu::ShaderModule>,
+    /// By `PipeKey::read`, the CPU path's layout and the GPU path's.
+    layouts: [[wgpu::PipelineLayout; 2]; 3],
     show: wgpu::RenderPipeline,
     show_bgl: wgpu::BindGroupLayout,
     show_params: wgpu::Buffer,
@@ -569,20 +598,61 @@ struct ViewGpu {
     ao: Option<ao::AoPass>,
 }
 
-/// The module that draws `view` on a path, of draws with maps or without.
-pub(crate) fn wgsl(view: DebugView, mesh: bool, maps: bool, webgl2: bool) -> String {
-    let (base, path) = if mesh {
-        (gpu_tnl::MESH_WATER_WGSL, MESH)
+/// The GPU path's vertex stage of a palette draw: its stream at location 15
+/// (`SurfVertex`), as `surface.rs` takes it for the lit frame.
+fn palette_mesh() -> String {
+    let mut source = MESH.to_string();
+    for (from, to) in [
+        (
+            "@builtin(vertex_index) index: u32) -> ViewVary {",
+            "@builtin(vertex_index) index: u32, @location(15) corner: vec2<u32>) -> ViewVary {",
+        ),
+        (
+            "out.raw = vec4<f32>(v.color) / 255.0;",
+            "out.raw = pal_weights(corner);",
+        ),
+        (
+            "out.tex = vec2<f32>(m.out.params.y, 0.0);",
+            "out.tex = vec2<f32>(pal_flat(corner.x, inst.palette.x), 0.0);",
+        ),
+    ] {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        source = source.replace(from, to);
+    }
+    source
+}
+
+/// The CPU path's of a palette draw: its number is the triangle's.
+fn palette_tri() -> String {
+    let from = "out.tex = vec2<f32>(f32(in.tex.y), f32(in.tex.x));";
+    assert_eq!(TRI.matches(from).count(), 1, "{from}");
+    TRI.replace(from, "out.tex = vec2<f32>(f32(in.flat), f32(in.tex.x));")
+}
+
+/// The module that draws `view` on a path, of draws that `read` so.
+pub(crate) fn wgsl(view: DebugView, mesh: bool, read: Read, webgl2: bool) -> String {
+    let base = if mesh {
+        gpu_tnl::MESH_WATER_WGSL
     } else {
-        (super::SCENE_WGSL, TRI)
+        super::SCENE_WGSL
+    };
+    let path = match (mesh, read) {
+        (true, Read::Palette) => palette_mesh(),
+        (true, _) => MESH.to_string(),
+        (false, Read::Palette) => palette_tri(),
+        (false, _) => TRI.to_string(),
     };
     let number = view as u32;
-    let (surf, read) = if maps {
-        (surface::WGSL, MAPS)
-    } else {
-        ("", PLAIN)
+    // (What marches can write the depth of what it shows.)
+    // (A view of maps reads a ground's slots too: one module for both, which
+    // only a developer's views pay for.)
+    let (surf, read, deep) = match read {
+        Read::Plain => (String::new(), PLAIN, ""),
+        Read::Maps => (surface::ground_wgsl(), MAPS, DEEP),
+        Read::Palette => (surface::PALETTE_WGSL.to_string(), PALETTE, DEEP),
     };
-    let source = format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}");
+    let source =
+        format!("{base}\n{surf}\nconst VIEW: u32 = {number}u;\n{COMMON}\n{path}\n{read}\n{deep}");
     if webgl2 {
         depth_as_float(&source)
     } else {
@@ -666,6 +736,7 @@ impl ViewGpu {
         let [globals, textures, lights, water] = groups;
         let tnl = gpu_tnl::tnl_bgl(device);
         let mapped = surface::surf_bgl(device);
+        let palettes = surface::pal_bgl(device);
         let layout = |label, textures, third| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -673,7 +744,7 @@ impl ViewGpu {
                 immediate_size: 0,
             })
         };
-        let layouts = [textures, &mapped].map(|textures| {
+        let layouts = [textures, &mapped, &palettes].map(|textures| {
             [
                 layout("trino-view-tri-layout", textures, lights),
                 layout("trino-view-mesh-layout", textures, &tnl),
@@ -819,9 +890,9 @@ impl ViewGpu {
         if self.pipes.contains_key(&key) {
             return;
         }
-        let which = (key.view, key.mesh, key.maps);
+        let which = (key.view, key.mesh, key.read);
         let module = self.modules.entry(which).or_insert_with(|| {
-            let source = wgsl(key.view, key.mesh, key.maps, webgl2);
+            let source = wgsl(key.view, key.mesh, key.read, webgl2);
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("debug_view.wgsl"),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -839,6 +910,7 @@ impl ViewGpu {
             8 => Uint16x2,
             9 => Unorm8x4,
             10 => Float32x3,
+            11 => Uint32,
         ];
         let tri_buffers = [wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<ViewVertex>() as u64,
@@ -868,7 +940,7 @@ impl ViewGpu {
             ),
             Role::Holes => ("fs_view", None, wgpu::ColorWrites::empty(), true),
         };
-        // (Those of `debug_view_maps.wgsl`, which have the march.)
+        // (Those of `debug_view_deep.wgsl`, beside what marches.)
         let entry = match (key.deep, entry) {
             (true, "fs_view") => "fs_view_deep",
             (true, _) => "fs_view_count_deep",
@@ -879,7 +951,7 @@ impl ViewGpu {
                 device,
                 wgpu::RenderPipelineDescriptor {
                     label: Some("trino-view-pipeline"),
-                    layout: Some(&self.layouts[key.maps as usize][key.mesh as usize]),
+                    layout: Some(&self.layouts[key.read as usize][key.mesh as usize]),
                     vertex: wgpu::VertexState {
                         module,
                         entry_point: Some("vs_view"),
@@ -910,7 +982,9 @@ impl ViewGpu {
                 },
             )
         };
-        let built = if key.mesh {
+        let built = if key.mesh && key.read == Read::Palette {
+            describe(&gpu_tnl::view_palette_buffers())
+        } else if key.mesh {
             describe(&gpu_tnl::VIEW_BUFFERS)
         } else {
             describe(&tri_buffers)
@@ -1163,7 +1237,7 @@ impl PcRenderer {
                         let key = PipeKey {
                             view,
                             mesh: false,
-                            maps: texture.is_some_and(|t| t.has_maps()),
+                            read: Read::of(*texture),
                             deep,
                             faces: Faces::Both,
                             role,
@@ -1186,7 +1260,7 @@ impl PcRenderer {
                             let key = PipeKey {
                                 view,
                                 mesh: true,
-                                maps: b.maps,
+                                read: b.read,
                                 deep,
                                 faces: b.faces,
                                 role,

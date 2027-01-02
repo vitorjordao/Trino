@@ -17,7 +17,9 @@
 //!         slots: [
 //!             (texture: "sprites/cracks", scale: 0.5),
 //!             (texture: "sprites/sand", turn: 0.1, blend: Height(sharpness: 0.8)),
+//!             (texture: "sprites/moss", projection: Triplanar(tile_m: 2.0)),
 //!         ],
+//!         waterline: true,
 //!     ),
 //! )
 //! ```
@@ -26,7 +28,7 @@
 //! material's own `gloss` and `metal`, and load none of these pictures.
 
 use serde::{Deserialize, Serialize};
-use trino_core::layers::MAX_LAYERS;
+use trino_core::layers::MAX_SLOTS;
 use trino_core::surface_set::NO_MAP;
 use trino_core::{LayerBlend, Parallax, SpriteId, SurfaceLayer, SurfaceLayers, SurfaceMaps};
 
@@ -330,6 +332,36 @@ impl LayerBlendDef {
     }
 }
 
+/// Mirror of [`trino_core::Projection`]: where a slot's picture lies.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub enum ProjectionDef {
+    /// On the mesh's UVs.
+    #[default]
+    Uv,
+    /// Seen from above, one repeat every `tile_m` metres.
+    World { tile_m: f32 },
+    /// Seen from three sides, one repeat every `tile_m` metres.
+    Triplanar { tile_m: f32 },
+}
+
+impl ProjectionDef {
+    /// `World` and `Triplanar`'s metres per repeat.
+    pub const TILE_RANGE: (f32, f32) = (1.0 / 128.0, 256.0);
+
+    pub(crate) fn is_uv(&self) -> bool {
+        *self == ProjectionDef::Uv
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProjectionDef::Uv => "UVs",
+            ProjectionDef::World { .. } => "From above",
+            ProjectionDef::Triplanar { .. } => "Triplanar",
+        }
+    }
+}
+
 /// Mirror of [`trino_core::SurfaceLayer`]: one picture over the base.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -344,6 +376,11 @@ pub struct LayerDef {
     pub turn: f32,
     #[serde(default)]
     pub blend: LayerBlendDef,
+    /// The mesh's UVs (the default), or the world: `World(tile_m: 2.0)` from
+    /// above, `Triplanar(tile_m: 2.0)` from three sides. A projected slot's
+    /// size is `tile_m`, not `scale`.
+    #[serde(default, skip_serializing_if = "ProjectionDef::is_uv")]
+    pub projection: ProjectionDef,
 }
 
 impl Default for LayerDef {
@@ -353,6 +390,7 @@ impl Default for LayerDef {
             scale: 1.0,
             turn: 0.0,
             blend: LayerBlendDef::Overlay,
+            projection: ProjectionDef::Uv,
         }
     }
 }
@@ -362,8 +400,8 @@ impl Default for LayerDef {
 #[serde(deny_unknown_fields)]
 pub struct LayersDef {
     /// The control picture: its red, green and blue weigh the first, second
-    /// and third slot; its alpha says where `untile` shows. Empty: every slot
-    /// at full weight.
+    /// and third slot; its alpha says where `untile` shows, or without
+    /// `untile` weighs the fourth. Empty: every slot at full weight.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mask: String,
     /// How many repeats of the base the control spans.
@@ -378,6 +416,10 @@ pub struct LayersDef {
     /// How far height 1 stands over height 0, in millimetres, for the light.
     #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
     pub relief_mm: u8,
+    /// Darken and shine below the waterline the game sets
+    /// (`Renderer::set_waterline`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub waterline: bool,
     #[serde(default)]
     pub slots: Vec<LayerDef>,
 }
@@ -390,6 +432,7 @@ impl Default for LayersDef {
             untile: false,
             vertex_weights: false,
             relief_mm: 0,
+            waterline: false,
             slots: Vec::new(),
         }
     }
@@ -413,12 +456,21 @@ impl LayersDef {
             relief_mm: self.relief_mm,
             untile: self.untile,
             vertex_weights: self.vertex_weights,
+            wets: self.waterline,
             ..SurfaceLayers::new(sprite(&self.mask), self.mask_repeats)
         };
-        let slots = self.slots.iter().take(MAX_LAYERS).enumerate();
+        let slots = self.slots.iter().take(MAX_SLOTS).enumerate();
         for (i, s) in slots.filter(|(_, s)| !s.texture.is_empty()) {
             let layer = SurfaceLayer::new(SpriteId::from_path(&s.texture), s.scale, s.blend.core());
-            out = out.with(i, layer.turned(s.turn));
+            let layer = layer.turned(s.turn);
+            out = out.with(
+                i,
+                match s.projection {
+                    ProjectionDef::Uv => layer,
+                    ProjectionDef::World { tile_m } => layer.world(tile_m),
+                    ProjectionDef::Triplanar { tile_m } => layer.triplanar(tile_m),
+                },
+            );
         }
         out
     }
@@ -426,13 +478,13 @@ impl LayersDef {
     /// What is out of range or does nothing, if anything (`scene check`).
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.slots.len() > MAX_LAYERS {
+        if self.slots.len() > MAX_SLOTS {
             out.push(format!(
-                "layers.slots has {} entries: at most {MAX_LAYERS}",
+                "layers.slots has {} entries: at most {MAX_SLOTS}",
                 self.slots.len()
             ));
         }
-        if self.slots.is_empty() && !self.untile {
+        if self.slots.is_empty() && !self.untile && !self.waterline {
             out.push("layers without slots or untile: nothing lies over the base".into());
         }
         if self.untile && self.mask.is_empty() {
@@ -452,6 +504,32 @@ impl LayersDef {
             let name = |what: &str| format!("layers.slots[{i}].{what}");
             within(&mut out, &name("scale"), s.scale, Self::SCALE_RANGE);
             within(&mut out, &name("turn"), s.turn, (-1.0, 1.0));
+            if let ProjectionDef::World { tile_m } | ProjectionDef::Triplanar { tile_m } =
+                s.projection
+            {
+                within(
+                    &mut out,
+                    &name("projection tile_m"),
+                    tile_m,
+                    ProjectionDef::TILE_RANGE,
+                );
+                // (The set keeps repeats per metre in steps of 1/256.)
+                let (lo, hi) = ProjectionDef::TILE_RANGE;
+                let kept = 256.0 / (256.0 / tile_m).round().max(1.0);
+                if (lo..=hi).contains(&tile_m) && (kept - tile_m).abs() > tile_m * 0.01 {
+                    out.push(format!(
+                        "{} {tile_m} is drawn as {kept:.2}: repeats per metre are kept in \
+                         steps of 1/256",
+                        name("projection tile_m")
+                    ));
+                }
+                if s.scale != 1.0 {
+                    out.push(format!(
+                        "{} with a projection: tile_m says the size",
+                        name("scale")
+                    ));
+                }
+            }
             if let LayerBlendDef::Height { sharpness } = s.blend {
                 within(&mut out, &name("blend sharpness"), sharpness, (0.0, 1.0));
             }

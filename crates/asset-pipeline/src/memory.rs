@@ -352,6 +352,14 @@ pub fn plan_of_the_rest(
             texture(&logical)?,
         );
     }
+    // A surface palette's arrays (issue #367): the PC and the Web hold them.
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        for name in manifest.palettes.keys() {
+            let logical = format!("surfaces/{name}");
+            let bytes = crate::palette::texture_bytes(assets_root, &manifest, platform, &logical)?;
+            add(&logical, "palette", MemoryCategory::Textures, bytes);
+        }
+    }
     for (name, decl) in &manifest.fonts {
         let logical = format!("fonts/{name}");
         add(
@@ -393,10 +401,11 @@ pub fn plan_of_the_rest(
     };
     let models: Vec<_> = manifest.models.iter().filter(|(_, d)| here(d)).collect();
     let sources = crate::model::ModelSources::new(&manifest, models.iter().map(|(n, _)| &***n));
+    let palettes = crate::palette::PaletteMemo::default();
     for (name, decl) in models {
         let logical = format!("models/{name}");
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let opts = decl.options_for(platform, name);
+        let opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
         let (blob, lod_error) = sources
             .bake(&manifest, name, &source, &opts)
             .map_err(|e| format!("`{logical}`: {e}"))?;

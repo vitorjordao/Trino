@@ -133,6 +133,11 @@ less to walk), the grazing view 4.26 and 4.03 ms. The same wall flat with the pa
   puts it in the paint's alpha, only on a draw whose surface marches (no layer of one reads it;
   elsewhere it is a painted liquid's border). A surface without a parallax links none of
   it. The core's `march` and `self_shadow` take the share as an argument.
+- **A palette draw and a ground** have that alpha taken (the occlusion, the fourth slot's
+  weight), so neither carries the share there. A ground with a fourth slot does not march. A
+  palette's strip is said per triangle, in bit 23 of its flat number: a triangle whose corners
+  leave the march less than half on average does not march, the others march whole. The ramp
+  across the band is a hard step on a palette model.
 - **The base tier** (one shift) uses it too. The N64 and the 3DS have no march.
 - **Copies of the mesh** keep it: static merging (ADR 0134; a part without it marches whole) and
   burned or painted decals (ADR 0136). A proxy has no march and leaves it behind.

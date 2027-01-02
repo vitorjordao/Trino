@@ -754,18 +754,27 @@ fn bake_in(
         }
         models.push((logical, id, decl));
     }
+    // One read of each surface palette, however many models name it.
+    let palettes = crate::palette::PaletteMemo::default();
     let names = models.iter().filter_map(|m| m.0.strip_prefix("models/"));
     let sources = crate::model::ModelSources::new(&manifest, names);
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
         let name = logical.strip_prefix("models/").unwrap_or(&logical);
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
+        // The palette's textures: a console's colors are their means, and
+        // so are the PC's console twin's (issue #367).
+        let palette = decl.palette.as_deref();
+        let twin = platform == Platform::Pc && opts.console_grading;
+        let sprites = palette
+            .map(|p| crate::palette::sprite_files(assets_root, &manifest, p))
+            .unwrap_or_default();
         let inputs = || {
             let mut files = model_inputs(assets_root, platform, &decl.file)?;
             if let (Some(edges), Some(source)) = (&decl.relief_edges, &decl.relief_source) {
                 files.extend(source.inputs(platform, &edges.material)?);
                 // The consoles' twins read the height as theirs.
-                if platform == Platform::Pc && opts.console_grading {
+                if twin {
                     for p in [Platform::N64, Platform::N3ds] {
                         files.extend(source.inputs(p, &edges.material)?);
                     }
@@ -773,6 +782,13 @@ fn bake_in(
             }
             if let Some((by, file)) = lut {
                 files.extend(chain(assets_root, by, file)?);
+            }
+            if let Some(p) = palette {
+                files.extend(crate::palette::inputs(assets_root, &manifest, platform, p)?);
+                if twin {
+                    let n64 = Platform::N64;
+                    files.extend(crate::palette::inputs(assets_root, &manifest, n64, p)?);
+                }
             }
             Some(files)
         };
@@ -782,22 +798,24 @@ fn bake_in(
             lods: None,
             ..(*decl).clone()
         };
-        let made = session.unit(&key, &(settings, lut), inputs, || {
+        let made = session.unit(&key, &(settings, lut, sprites), inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
-            let mut model_opts = decl.options_for(platform, name);
+            let mut model_opts =
+                manifest.model_options(assets_root, platform, name, decl, &palettes)?;
             model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
             let (blob, lod_error) = sources.bake(&manifest, name, &source, &model_opts)?;
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // What the PC's console profiles draw instead: the consoles'
-            // graded colors (issue #64; the PC itself grades the frame) and
+            // graded colors (issue #64) and a palette's mean colors (issue
+            // #367), both of which the PC itself does when it draws, and
             // their relief strip (issue #368), each console's where they
             // differ.
             let (mut graded, mut graded_3ds) = (None, None);
-            if platform == Platform::Pc && opts.console_grading {
+            if twin {
                 let lut = match &decl.grading {
                     Some(g) => Some(manifest.lut_blob(assets_root, Platform::N64, g)?),
                     None => None,
@@ -806,21 +824,25 @@ fn bake_in(
                 // (A level is cut without the strip, whatever the console.)
                 let level = decl.generated.is_some();
                 let own_3ds = !level && n3ds != n64;
-                let mut twin = |strip, suffix: &str| -> Result<String, String> {
+                let mut cut = |strip, suffix: &str| -> Result<String, String> {
                     let mut twin_opts = decl.options_for(platform, name);
                     twin_opts.grading = lut.clone();
                     twin_opts.relief = strip;
-                    let (twin, _) = sources.bake(&manifest, name, &source, &twin_opts)?;
+                    twin_opts.palette = manifest
+                        .palette_bake(assets_root, Platform::N64, decl, &palettes)
+                        .map_err(|e| format!("`{logical}`: {e}"))?;
+                    let (mesh, _) = sources.bake(&manifest, name, &source, &twin_opts)?;
                     let file = format!("{id:08x}.{suffix}.model");
-                    changed |= session.write(&file, &twin)?;
+                    changed |= session.write(&file, &mesh)?;
                     Ok(file)
                 };
-                if lut.is_some() || own_3ds || (!level && n64 != model_opts.relief) {
-                    graded = Some(twin(n64, "graded")?);
+                let colored = lut.is_some() || decl.palette.is_some();
+                if colored || own_3ds || (!level && n64 != model_opts.relief) {
+                    graded = Some(cut(n64, "graded")?);
                 }
                 // (Never alone: a bundle tells the two apart by their order.)
                 if own_3ds {
-                    graded_3ds = Some(twin(n3ds, "3ds")?);
+                    graded_3ds = Some(cut(n3ds, "3ds")?);
                 }
             }
             let entry = BakedEntry {
@@ -1115,6 +1137,25 @@ fn bake_in(
             })();
             match result {
                 Ok(entry) => report.entries.push(entry),
+                Err(e) => errors.push(e),
+            }
+        }
+    }
+
+    // Surface palettes (issue #367): the `TPAL` table and the layers of its
+    // two texture arrays, for the PC and the Web. A console's models hold
+    // the colors.
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        for (name, decl) in &manifest.palettes {
+            let logical = format!("surfaces/{name}");
+            match bake_palette(
+                session,
+                (assets_root, platform, threads),
+                &manifest,
+                (&logical, decl),
+                &mut by_id,
+            ) {
+                Ok(entries) => report.entries.extend(entries),
                 Err(e) => errors.push(e),
             }
         }
@@ -1528,6 +1569,79 @@ fn bake_texture(
         }
     }
     Ok(t)
+}
+
+/// A blob the bake wrote: every loader gives it by its handle.
+fn blob_entry(logical: String, file: String, format: &str, changed: bool) -> BakedEntry {
+    BakedEntry {
+        id: asset_id(&logical),
+        logical,
+        kind: "blob",
+        file,
+        format: format.into(),
+        preview_3ds: None,
+        n64_format: None,
+        compressed: None,
+        ktx2: None,
+        graded: None,
+        graded_3ds: None,
+        changed,
+        groups: Vec::new(),
+        follows: None,
+        of: None,
+    }
+}
+
+/// One `[palettes.*]`: its layers (`TBCS` or KTX2) and its `TPAL`.
+fn bake_palette(
+    session: &Session,
+    (assets_root, platform, threads): (&Path, Platform, u32),
+    manifest: &Manifest,
+    (logical, decl): (&str, &crate::manifest::PaletteDecl),
+    by_id: &mut BTreeMap<u32, String>,
+) -> Result<Vec<BakedEntry>, String> {
+    use crate::palette;
+    let inputs = || palette::inputs(assets_root, manifest, platform, logical);
+    let settings = (
+        &decl.file,
+        palette::sprite_files(assets_root, manifest, logical),
+    );
+    let (def, _) = palette::load_def(assets_root, manifest, logical)?;
+    let indices: Vec<u8> = def.by_index().into_iter().map(|e| e.index).collect();
+    let layers = ["color", "maps"].into_iter().flat_map(|a| {
+        let indices = indices.iter();
+        indices.map(move |&i| palette::layer_name(logical, a, i))
+    });
+    let dirt = def.dirt.as_ref().map(|_| palette::dirt_name(logical));
+    for name in std::iter::once(logical.to_string())
+        .chain(layers)
+        .chain(dirt)
+    {
+        if let Some(other) = by_id.insert(asset_id(&name), name.clone())
+            && other != name
+        {
+            return Err(format!("hash collision between `{other}` and `{name}`"));
+        }
+    }
+    let unit = session.unit(logical, &settings, inputs, || {
+        let how = (platform, threads);
+        let blobs = palette::bake_blobs(assets_root, manifest, how, logical, &def)?;
+        let mut entries = Vec::with_capacity(blobs.len());
+        for b in blobs {
+            let file = format!("{:08x}.blob", asset_id(&b.logical));
+            let changed = session.write(&file, &b.bytes)?;
+            entries.push(blob_entry(b.logical, file, b.format, changed));
+        }
+        Ok(UnitBake {
+            entries,
+            bounds: None,
+            submeshes: 0,
+            lod_error: None,
+            tris: 0,
+            extra: Vec::new(),
+        })
+    })?;
+    Ok(unit.entries)
 }
 
 pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {

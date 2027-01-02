@@ -385,14 +385,18 @@ fn platform_models(
     target: Target,
 ) -> BTreeMap<String, Vec<u8>> {
     let platform = trino_asset_pipeline::Platform::of(target);
+    // One read of each surface palette, however many models name it.
+    let palettes = trino_asset_pipeline::palette::PaletteMemo::default();
     manifest
         .models
         .iter()
         .filter(|(_, d)| d.bakes_for(target))
         .filter_map(|(name, d)| {
             let src = trino_asset_pipeline::resolve_source(assets, platform, &d.file).ok()?;
-            let blob =
-                trino_asset_pipeline::bake_model(&src, &d.options_for(platform, name)).ok()?;
+            let opts = manifest
+                .model_options(assets, platform, name, d, &palettes)
+                .ok()?;
+            let blob = trino_asset_pipeline::bake_model(&src, &opts).ok()?;
             Some((format!("models/{name}"), blob))
         })
         .collect()

@@ -10,10 +10,11 @@ use trino_core::scene::{
     TSCN_DOORS_TAG, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
     TSCN_ENV_PROPS_BYTES, TSCN_ENV_SETS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
     TSCN_FOLIAGE_VERSION, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_LODS_VERSION,
-    TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
-    node_surface, node_surfaces, node_surfaces_with_cutoff, node_surfaces_with_sets, node_toon,
+    TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PAINT_VERSION, TSCN_PALETTE_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACE_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
+    TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material,
+    node_cutoff, node_liquid, node_surface, node_surfaces, node_surfaces_with_cutoff,
+    node_surfaces_with_sets, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -628,7 +629,13 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
     }
     if let Some(section) = &sets {
-        version = TSCN_SURFACE_VERSION;
+        version = match set_table
+            .iter()
+            .any(trino_core::Surface::needs_palette_version)
+        {
+            true => TSCN_PALETTE_VERSION,
+            false => TSCN_SURFACE_VERSION,
+        };
         let at = strings.len() as u32;
         strings.extend_from_slice(section);
         out[sets_at..sets_at + 4].copy_from_slice(&at.to_le_bytes());

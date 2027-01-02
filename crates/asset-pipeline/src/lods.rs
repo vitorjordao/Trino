@@ -76,11 +76,19 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
     let source = master(crate::Platform::Pc)?;
     let names = of_it.iter().map(|(n, ..)| n.as_str()).chain([name]);
     let sources = ModelSources::new(&manifest, names);
-    let (full, _) = sources.bake(&manifest, name, &source, &decl.options())?;
+    // A palette model's levels keep its surfaces' borders, as its bake does.
+    let memo = crate::palette::PaletteMemo::default();
+    let palette =
+        |d: &crate::manifest::ModelDecl, mut o: crate::model::ModelOptions, on: crate::Platform| {
+            o.palette = manifest.palette_bake(assets_root, on, d, &memo)?;
+            Ok::<_, String>(o)
+        };
+    let pc_options = |d: &crate::manifest::ModelDecl| palette(d, d.options(), crate::Platform::Pc);
+    let (full, _) = sources.bake(&manifest, name, &source, &pc_options(decl)?)?;
     let bounds = tmdl_bounds(&full).ok_or_else(|| format!("models/{name} has no box"))?;
     let threads = crate::par::default_threads();
     let baked = crate::par::map_ordered(threads, &of_it, |(n, d, _)| {
-        sources.bake(&manifest, n, &source, &d.options())
+        sources.bake(&manifest, n, &source, &pc_options(d)?)
     });
     let mut out = Vec::with_capacity(of_it.len());
     for ((level, _, asked), blob) in of_it.iter().zip(baked) {
@@ -114,7 +122,8 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
         };
         let sources = ModelSources::new(&manifest, of_it.iter().map(|(n, ..)| n.as_str()));
         let baked = crate::par::map_ordered(threads, &of_it, |(n, d, _)| {
-            sources.bake(&manifest, n, &own, &d.options_for(platform, n))
+            let options = palette(d, d.options_for(platform, n), platform)?;
+            sources.bake(&manifest, n, &own, &options)
         });
         for (level, made) in out.iter_mut().zip(baked) {
             if let Some(error) = made?.1 {

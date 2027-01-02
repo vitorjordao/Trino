@@ -342,7 +342,8 @@ impl PcRenderer {
                     .filter(|m| m.texture() != s.view.texture());
                 view_bytes(&s.view) + mips.map_or(0, view_bytes)
             })
-            .sum();
+            .sum::<u64>()
+            + self.palettes.bytes();
         VideoMemory {
             targets,
             textures,

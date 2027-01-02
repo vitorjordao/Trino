@@ -42,6 +42,7 @@ mod net;
 mod old_street;
 mod package;
 mod paint;
+mod palette;
 mod particles;
 mod pc_goldens;
 mod perf;
@@ -336,6 +337,8 @@ commands:
                        the values that changed, as a Markdown table for a PR
   impostor check [name..] | list [--json]
                        spot missing or stale impostors (model changed)
+  palette list|check [--json]                surface palettes of the project (issue #367)
+  palette inspect <surfaces/x> [--platform pc|web] [--json]
   texture inspect <sprites/x|fonts/x> [--platform pc|n64|3ds] [--json]
                        format and why (auto's candidates), bytes, PSNR vs the
                        master and TMEM / 3DS texture-memory share per platform
@@ -819,6 +822,10 @@ fn main() -> ExitCode {
             // The selected project's scenes, prefabs, materials and manifest
             // (the engine's own when no project is selected).
             scene::run(&project.root, &rest)
+        }
+        (Some("palette"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            palette::run(&project.root, &rest)
         }
         (Some("kit"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

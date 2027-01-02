@@ -243,6 +243,29 @@ pub fn read_sprite_mips(blob: &[u8]) -> Result<(u32, u32, &[u8], Option<MipAlpha
     Ok((w, h, px, chain))
 }
 
+/// Where a KTX2 texture goes on this GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureTarget {
+    Bc,
+    Etc2,
+    Astc,
+    Rgba8,
+}
+
+/// Where the file `ktx2` goes on a GPU whose best is `target`, and is it a
+/// data map (its file says linear or normal). ETC2's color blocks would bend
+/// a data map's directions (issue #365): a phone with ASTC, whose blocks
+/// UASTC's are, takes those, and one without the texels as they are.
+pub fn ktx2_target(ktx2: &[u8], target: TextureTarget, astc: bool) -> (TextureTarget, bool) {
+    let data = !trino_core::mip::ktx2_mip_alpha(ktx2).is_color();
+    let target = match target {
+        TextureTarget::Etc2 if data && astc => TextureTarget::Astc,
+        TextureTarget::Etc2 if data => TextureTarget::Rgba8,
+        t => t,
+    };
+    (target, data)
+}
+
 /// The chain to make for a KTX2 texture decoded to RGBA8 (a browser with
 /// none of the block formats), from how many levels the file holds.
 pub fn ktx2_chain(ktx2: &[u8], levels: usize) -> Option<MipAlpha> {
@@ -274,6 +297,35 @@ mod tests {
         let mut v4 = pack;
         v4[4] = 4;
         assert!(parse(&v4).unwrap_err().contains("version"));
+    }
+
+    /// A normal or packed map, a palette's included (they are baked with a
+    /// linear chain), never becomes ETC color blocks (issue #365).
+    #[test]
+    fn a_data_map_never_takes_etc_blocks() {
+        use TextureTarget::{Astc, Bc, Etc2, Rgba8};
+        use trino_asset_pipeline::texture::Ktx2Mode;
+        use trino_asset_pipeline::texture::ktx2::encode_mipmapped;
+        let rgba = [90u8; 16 * 16 * 4];
+        let file = |alpha| {
+            encode_mipmapped(Ktx2Mode::Uastc, 16, 16, &rgba, alpha)
+                .unwrap()
+                .ktx2
+        };
+        for alpha in [MipAlpha::Linear, MipAlpha::Normal] {
+            let map = file(alpha);
+            assert_eq!(ktx2_target(&map, Etc2, true), (Astc, true));
+            assert_eq!(ktx2_target(&map, Etc2, false), (Rgba8, true));
+            for target in [Bc, Astc, Rgba8] {
+                assert_eq!(ktx2_target(&map, target, false), (target, true));
+            }
+        }
+        for alpha in [MipAlpha::Opacity, MipAlpha::Data] {
+            let color = file(alpha);
+            for target in [Bc, Etc2, Astc, Rgba8] {
+                assert_eq!(ktx2_target(&color, target, true), (target, false));
+            }
+        }
     }
 
     #[test]

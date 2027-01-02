@@ -4,6 +4,7 @@
 
 fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead {
     // (A view shows the march whole: its vertex stage has no weight.)
+    ground_weight = paint.a;
     let p = surf_pixel(in.uv, in.world, in.normal, vec4<f32>(paint.rgb, 1.0), in.eye, vec3<f32>(0.0));
     var r: ViewRead;
     r.color = p.surf.rgb;
@@ -16,28 +17,8 @@ fn view_read(in: ViewVary, paint: vec4<f32>, scale: f32, mode: u32) -> ViewRead 
     r.uv = p.uv;
     r.stretch = 1.0 + surf_lift.x / max(surf_lift.y, 1e-6);
     r.steps = surf_steps;
+    let texels = vec2<f32>(textureDimensions(t_sprite));
+    r.grid = vec4<f32>(dpdx(in.uv * texels), dpdy(in.uv * texels));
+    r.textured = texels.x * texels.y > 1.5;
     return r;
-}
-
-// A surface that writes the depth of what it shows (a parallax's
-// `write_depth`) writes it under a view too: what stands in it is hidden, and
-// counted, as in the lit frame.
-struct ViewDeep {
-    @location(0) value: vec4<f32>,
-    @builtin(frag_depth) depth: f32,
-};
-
-@fragment
-fn fs_view_deep(in: ViewVary) -> ViewDeep {
-    let s = view_surface(in);
-    if view_cuts(in, s) {
-        discard;
-    }
-    return ViewDeep(vec4<f32>(view_value(s), 1.0), surf_depth(in.clip.z));
-}
-
-@fragment
-fn fs_view_count_deep(in: ViewVary) -> ViewDeep {
-    let s = view_surface(in);
-    return ViewDeep(vec4<f32>(1.0, 0.0, 0.0, 1.0), surf_depth(in.clip.z));
 }

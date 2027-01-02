@@ -75,6 +75,8 @@ mod input;
 #[cfg(target_arch = "wasm32")]
 pub mod js;
 #[cfg(target_arch = "wasm32")]
+mod palette;
+#[cfg(target_arch = "wasm32")]
 mod platform;
 #[cfg(target_arch = "wasm32")]
 mod quality;
@@ -100,4 +102,4 @@ pub use runtime::{
     Flow, Query, WebConfig, WebHost, fail, fetch, install_panic_hook, run, run_game,
 };
 #[cfg(target_arch = "wasm32")]
-pub use trino_render_wgpu::{PcRenderer, SimProfile, WebBackend};
+pub use trino_render_wgpu::{PaletteArray, PcRenderer, SimProfile, WebBackend};

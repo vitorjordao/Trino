@@ -108,7 +108,9 @@ fn a_scene_without_the_fields_wants_no_products() {
     let files = trino_asset_pipeline::scene_check::scene_files(&root);
     assert!(!files.is_empty());
     for file in files {
-        if file.ends_with("scenes/selftest-decals.scene.ron") {
+        // (These have decals, and the street static pieces too.)
+        let with = ["selftest-decals.scene.ron", "old-street.scene.ron"];
+        if with.iter().any(|f| file.ends_with(f)) {
             continue;
         }
         let scene = Scene::load(&file).unwrap();

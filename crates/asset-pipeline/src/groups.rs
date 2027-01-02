@@ -194,6 +194,7 @@ impl Manifest {
         add("particles", self.particles.keys().collect());
         add("scenes", self.scenes.keys().collect());
         add("luts", self.luts.keys().collect());
+        add("surfaces", self.palettes.keys().collect());
         out
     }
 

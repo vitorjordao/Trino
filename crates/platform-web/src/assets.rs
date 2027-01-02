@@ -30,14 +30,7 @@ const TF_BC7_RGBA: u32 = 6;
 const TF_ASTC_4X4: u32 = 10;
 const TF_RGBA32: u32 = 13;
 
-/// Where a KTX2 texture goes on this GPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextureTarget {
-    Bc,
-    Etc2,
-    Astc,
-    Rgba8,
-}
+pub use crate::pack::TextureTarget;
 
 impl TextureTarget {
     /// The best target `renderer` samples.
@@ -117,6 +110,7 @@ pub(crate) fn load(
         bytes: pack_bytes.len() as u64,
         ..LoadReport::default()
     };
+    let blobs = crate::palette::blobs(&entries);
     for e in entries {
         match e.kind {
             Kind::Sprite => {
@@ -184,6 +178,7 @@ pub(crate) fn load(
             }
         }
     }
+    crate::palette::upload(renderer, &blobs, target)?;
     Ok(r)
 }
 
@@ -204,7 +199,9 @@ pub(crate) fn put_back(
     renderer: &mut PcRenderer,
     target: TextureTarget,
 ) -> Result<(), String> {
-    for e in pack::parse(pack_bytes)? {
+    let entries = pack::parse(pack_bytes)?;
+    let blobs = crate::palette::blobs(&entries);
+    for e in entries {
         match e.kind {
             Kind::Sprite => upload_tspr(renderer, SpriteId(e.id), e.bytes)?,
             Kind::SpriteKtx2 => {
@@ -220,6 +217,7 @@ pub(crate) fn put_back(
             _ => {}
         }
     }
+    crate::palette::upload(renderer, &blobs, target)?;
     Ok(())
 }
 
@@ -241,38 +239,34 @@ pub(crate) fn upload_tspr(
     Ok(())
 }
 
-/// Transcode one KTX2 texture for `target` and upload it: `true` when it
-/// went up block-compressed, `false` when decoded to RGBA8. A KTX2 with a
-/// mipmap chain (Bongo-Kart #178) goes up with every level; decoded to
-/// RGBA8, its chain is made again from level 0.
-pub(crate) fn upload_ktx2(
+/// One KTX2 texture transcoded: level 0 and any mips after it, blocks of
+/// `format` or RGBA8 (`None`).
+pub(crate) struct Transcoded {
+    pub width: u32,
+    pub height: u32,
+    pub alpha: bool,
+    pub format: Option<CompressedFormat>,
+    pub levels: Vec<Vec<u8>>,
+}
+
+/// Transcode one KTX2 texture for `target` (a data map: for the target
+/// [`pack::ktx2_target`] gives, and the surface pipelines asked for).
+pub(crate) fn transcode_ktx2(
     renderer: &mut PcRenderer,
     id: SpriteId,
     ktx2: &[u8],
     target: TextureTarget,
-) -> Result<bool, String> {
+) -> Result<Transcoded, String> {
     if !crate::js::trino_basis_ready() {
         return Err("a KTX2 texture, but the Basis transcoder isn't loaded".into());
     }
     let uastc = ktx2.get(44) == Some(&0); // supercompression none = UASTC
     let alpha_hint = ktx2_has_alpha(ktx2);
-    // ETC2's color blocks would bend a data map's directions (issue #365): a
-    // phone with ASTC, whose blocks UASTC's are, takes those, and one without
-    // the texels as they are.
-    let data = !trino_core::mip::ktx2_mip_alpha(ktx2).is_color();
-    if data {
+    let astc = renderer.supports_compressed(CompressedFormat::Astc4x4);
+    let (target, data_map) = pack::ktx2_target(ktx2, target, astc);
+    if data_map {
         renderer.note_data_map();
     }
-    let target = match target {
-        TextureTarget::Etc2 if data => {
-            if renderer.supports_compressed(CompressedFormat::Astc4x4) {
-                TextureTarget::Astc
-            } else {
-                TextureTarget::Rgba8
-            }
-        }
-        t => t,
-    };
     let (tf, format) = match (target, uastc, alpha_hint) {
         (TextureTarget::Bc, true, _) => (TF_BC7_RGBA, Some(CompressedFormat::Bc7)),
         (TextureTarget::Bc, false, false) => (TF_BC1_RGB, Some(CompressedFormat::Bc1)),
@@ -284,32 +278,43 @@ pub(crate) fn upload_ktx2(
     };
     let out = crate::js::trino_transcode_ktx2(ktx2, tf)
         .map_err(|e| format!("sprite {:08x}: KTX2: {e:?}", id.0))?;
-    let w = out.get(0).as_f64().unwrap_or(0.0) as u32;
-    let h = out.get(1).as_f64().unwrap_or(0.0) as u32;
-    let alpha = out.get(2).as_bool().unwrap_or(true);
-    let data = js_sys::Uint8Array::new(&out.get(3)).to_vec();
     // Levels 1.. follow level 0 in the answer (one entry for one level).
-    let more: Vec<Vec<u8>> = (4..out.length())
-        .map(|i| js_sys::Uint8Array::new(&out.get(i)).to_vec())
-        .collect();
-    if let Some(format) = format {
-        let mut levels: Vec<&[u8]> = vec![&data];
-        levels.extend(more.iter().map(|l| &l[..]));
-        if renderer.upload_sprite_compressed_levels(id, w, h, format, &levels, Some(alpha.into())) {
+    let mut levels = vec![js_sys::Uint8Array::new(&out.get(3)).to_vec()];
+    levels.extend((4..out.length()).map(|i| js_sys::Uint8Array::new(&out.get(i)).to_vec()));
+    Ok(Transcoded {
+        width: out.get(0).as_f64().unwrap_or(0.0) as u32,
+        height: out.get(1).as_f64().unwrap_or(0.0) as u32,
+        alpha: out.get(2).as_bool().unwrap_or(true),
+        format,
+        levels,
+    })
+}
+
+/// Transcode one KTX2 texture for `target` and upload it: `true` when it
+/// went up block-compressed, `false` when decoded to RGBA8. A KTX2 with a
+/// mipmap chain (Bongo-Kart #178) goes up with every level; decoded to
+/// RGBA8, its chain is made again from level 0.
+pub(crate) fn upload_ktx2(
+    renderer: &mut PcRenderer,
+    id: SpriteId,
+    ktx2: &[u8],
+    target: TextureTarget,
+) -> Result<bool, String> {
+    let mut t = transcode_ktx2(renderer, id, ktx2, target)?;
+    let (w, h, count) = (t.width, t.height, t.levels.len());
+    if let Some(format) = t.format {
+        let levels: Vec<&[u8]> = t.levels.iter().map(|l| &l[..]).collect();
+        let alpha = Some(t.alpha.into());
+        if renderer.upload_sprite_compressed_levels(id, w, h, format, &levels, alpha) {
             return Ok(true);
         }
-    }
-    let rgba = if format.is_some() {
         // The device refused the format after all: decode instead.
-        let out = crate::js::trino_transcode_ktx2(ktx2, TF_RGBA32)
-            .map_err(|e| format!("sprite {:08x}: KTX2: {e:?}", id.0))?;
-        js_sys::Uint8Array::new(&out.get(3)).to_vec()
-    } else {
-        data
-    };
-    match pack::ktx2_chain(ktx2, 1 + more.len()) {
-        Some(alpha) => renderer.upload_sprite_mipmapped_with(id, w, h, &rgba, alpha),
-        None => renderer.upload_sprite(id, w, h, &rgba),
+        t = transcode_ktx2(renderer, id, ktx2, TextureTarget::Rgba8)?;
+    }
+    let rgba = &t.levels[0];
+    match pack::ktx2_chain(ktx2, count) {
+        Some(alpha) => renderer.upload_sprite_mipmapped_with(id, w, h, rgba, alpha),
+        None => renderer.upload_sprite(id, w, h, rgba),
     }
     Ok(false)
 }

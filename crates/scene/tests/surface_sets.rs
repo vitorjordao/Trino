@@ -8,7 +8,8 @@ use trino_core::surface_set::SURFACE_SET_BYTES;
 use trino_core::{LayerBlend, SpriteId, Surface, SurfaceMaps};
 use trino_scene::{
     DetailDef, Entity, LayerBlendDef, LayerDef, LayersDef, Library, LodDef, MapsDef, MaterialDef,
-    ModelComponent, ParallaxDef, Scene, ShadingDef, Target, bake, codegen, resolve_for,
+    ModelComponent, PaletteUse, ParallaxDef, ProjectionDef, Scene, ShadingDef, Target, bake,
+    codegen, resolve_for,
 };
 
 const WALL: &str = r#"(
@@ -380,6 +381,35 @@ fn a_parallax_reads_writes_bakes_and_says_what_is_wrong() {
         ..m.clone()
     };
     says(&unlit, "parallax does nothing under shading Unlit");
+    // The march reads three slots by the mesh's UVs (issue #367).
+    let layered = |slots: Vec<LayerDef>| MaterialDef {
+        layers: Some(LayersDef {
+            slots,
+            ..LayersDef::default()
+        }),
+        ..with(d)
+    };
+    let slot = || LayerDef {
+        texture: "sprites/moss".into(),
+        ..LayerDef::default()
+    };
+    let flat = LayerDef {
+        projection: ProjectionDef::World { tile_m: 2.0 },
+        ..slot()
+    };
+    let refused = "parallax with a fourth or a projected layer slot";
+    says(&layered(vec![slot(), slot(), slot(), slot()]), refused);
+    says(&layered(vec![flat]), refused);
+    assert_eq!(layered(vec![slot(); 3]).problems(), Vec::<String>::new());
+    // A palette marches its own heights.
+    let palette = MaterialDef {
+        maps: None,
+        palette: Some(PaletteUse {
+            set: "surfaces/town".into(),
+        }),
+        ..with(d)
+    };
+    assert_eq!(palette.problems(), Vec::<String>::new());
 }
 
 #[test]
@@ -579,4 +609,77 @@ fn exported_code_holds_the_same_sets() {
     }
     let (code, _) = codegen::to_rust_for(&s, &bare, Target::Pc);
     assert!(!code.contains("surface_sets"), "{code}");
+}
+
+/// Issue #188: a file's fourth slot, projections and waterline are the set
+/// built in code, and come back from a baked scene as they were written.
+#[test]
+fn a_files_ground_layers_are_the_set_built_in_code() {
+    use trino_core::{SurfaceLayer, SurfaceLayers};
+    const FLOOR: &str = r#"(
+        version: 1,
+        texture: Some("sprites/stone"),
+        layers: (
+            mask: "sprites/floor_ctl",
+            mask_repeats: 4.0,
+            vertex_weights: true,
+            waterline: true,
+            slots: [
+                (texture: "sprites/moss", blend: Multiply, projection: World(tile_m: 2.0)),
+                (texture: "sprites/rock", blend: Multiply, projection: Triplanar(tile_m: 3.0)),
+                (texture: ""),
+                (texture: "sprites/sand", blend: Multiply),
+            ],
+        ),
+    )"#;
+    let def = MaterialDef::from_ron(FLOOR).expect("the floor's file");
+    let layer = |texture: &str, scale| {
+        SurfaceLayer::new(SpriteId::from_path(texture), scale, LayerBlend::Multiply)
+    };
+    let scale = def.layers.as_ref().expect("layers").slots[0].scale;
+    let mut want = SurfaceLayers::new(SpriteId::from_path("sprites/floor_ctl"), 4.0)
+        .with(0, layer("sprites/moss", scale).world(2.0))
+        .with(1, layer("sprites/rock", scale).triplanar(3.0))
+        .with(3, layer("sprites/sand", scale))
+        .wetting();
+    want.vertex_weights = true;
+    assert_eq!(def.layers.as_ref().expect("layers").core(), want);
+
+    let mut lib = Library::default();
+    lib.materials.insert("materials/floor".into(), def.clone());
+    let mut s = Scene::new("floor");
+    s.entities = vec![Entity::new("floor").with_model(ModelComponent {
+        material: Some("materials/floor".into()),
+        ..ModelComponent::new("models/floor")
+    })];
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+    let read = scene.node(0).surface(scene.surface_sets());
+    assert_eq!(read, def.surface());
+    assert_eq!(read.and_then(|s| s.layers), Some(want));
+}
+
+/// A tile too large to keep exactly is said, with what is drawn instead
+/// (issue #188).
+#[test]
+fn a_tile_kept_coarser_than_written_is_said() {
+    let said = |tile_m: f32| {
+        let text = format!(
+            r#"(version: 1, texture: Some("sprites/stone"), layers: (slots: [
+                (texture: "sprites/moss", projection: World(tile_m: {tile_m:?})),
+            ]))"#
+        );
+        let def = MaterialDef::from_ron(&text).expect("the file");
+        def.layers.expect("layers").problems().join("\n")
+    };
+    assert_eq!(said(2.0), "");
+    assert_eq!(said(3.0), "");
+    assert!(said(100.0).contains("is drawn as 85.33"), "{}", said(100.0));
+    assert!(
+        said(200.0).contains("is drawn as 256.00"),
+        "{}",
+        said(200.0)
+    );
 }

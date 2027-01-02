@@ -178,6 +178,25 @@ impl Profile {
                 }
             }
         }
+        for (name, d) in &m.models {
+            if let Some(p) = &d.palette {
+                needs.push((format!("models/{name}"), p.clone()));
+            }
+        }
+        // A palette has no group, so it is in every package: its textures
+        // must be too.
+        for (name, decl) in &m.palettes {
+            // A file that doesn't read or parse is the bake's to report.
+            let def = std::fs::read_to_string(assets_root.join(&decl.file))
+                .ok()
+                .and_then(|t| trino_scene::palette::PaletteDef::from_ron(&t).ok());
+            if let Some(def) = def {
+                let me = format!("surfaces/{name}");
+                for sprite in def.entry_sprites().chain(def.dirt.as_deref()) {
+                    needs.push((me.clone(), sprite.to_string()));
+                }
+            }
+        }
         for (name, d) in &m.sprites {
             for n in d.cvd_icon.iter().chain(&d.grading) {
                 needs.push((format!("sprites/{name}"), n.clone()));

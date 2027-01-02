@@ -49,10 +49,12 @@ pub fn bake(
         .collect();
     let sources = ModelSources::new(manifest, models.iter().map(|(n, ..)| n.as_str()));
     let threads = crate::par::default_threads();
+    // One read of each surface palette: a console's colors are its means.
+    let palettes = crate::palette::PaletteMemo::default();
     let baked = crate::par::map_ordered(threads, &models, |(name, decl, _)| {
         let made = || {
             let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-            let mut opts = decl.options_for(platform, name);
+            let mut opts = manifest.model_options(assets_root, platform, name, decl, &palettes)?;
             // A `grading` LUT is baked into its colors here (issue #64).
             opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;

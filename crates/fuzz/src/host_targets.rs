@@ -234,6 +234,7 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    keep(s::palette::PaletteDef::from_ron(t).is_ok());
     keep(s::foliage::FoliageRules::from_ron(t).is_ok());
     // A kit, and each of its runs along a path with a turn and a climb.
     if let Ok(kit) = s::kit::Kit::from_ron(t) {

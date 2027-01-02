@@ -293,7 +293,10 @@ fn check_one(
     issues.extend(missing_assets(
         &def,
         &|path: &str| match path.split_once('/') {
-            Some(("sprites", name)) => manifest.sprites.contains_key(name),
+            // A `palette_only` sprite is not baked: nothing can draw it.
+            Some(("sprites", name)) => {
+                manifest.sprites.contains_key(name) && !manifest.is_palette_only(path)
+            }
             Some(("models", name)) => manifest.models.contains_key(name),
             _ => false,
         },

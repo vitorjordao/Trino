@@ -821,6 +821,15 @@ preview's own and is not written to the material.
   2026-10-30). Budget line queries need exact prefixes (`"3DS {tris} tris"`), since the
   texture line also starts with "3DS".
 
+## Surface palettes (issue #367)
+
+- Assets › Materials › surfaces: `panels/palette.rs` shows the file's surfaces (pictures
+  decoded from the baked layers), its tint groups and a ball with every surface
+  (`Thumbnailer::palette`). Read only: the `.palette.ron` is edited as text.
+- Inspector › Model › Palette tints writes `palette_tint` on the entity.
+- A renderer in the editor needs the palettes uploaded (`Project::upload_palettes`): a new
+  view that draws scenes goes through `upload_all` / `upload_some`.
+
 ## Hardware tiers (issue #54, ADR 0020)
 
 - Game view picker: **+Pak** after N64 and **New** after 3DS (accessible names "N64 +

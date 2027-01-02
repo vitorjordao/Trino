@@ -2341,6 +2341,24 @@ since #122.
     `tests/common/surface_ref.rs`), `crates/{core,scene}/tests/surface_set{,s}.rs`,
     `crates/asset-pipeline/tests/data_textures.rs`.
 
+- **Surface palettes and ground layers (2027-01-01, ADR 0123, issues #367 and #188, `add-asset`
+  › Surface palettes):** one material, and the vertex chooses among up to 16 surfaces.
+  - **Files:** `assets/surfaces/<name>.palette.ron` (`[palettes.<name>]`, sprites with
+    `palette_only = true`), `palette = "surfaces/<name>"` on `[models.*]`, `palette: (set:)` in
+    a material, `palette_tint: [(tint:, color:)]` on a model in a scene or in a prefab override
+    (the whole list). A `*.palette.ron` edited outside reaches the open editor and the scene
+    player (`Library::reload_file`). Vertices: `_ENTRY`,
+    `_DIRT`, `_OCCL`, `_WET`, `_SURF` or `COLOR_1` (`surf = "color1"`) → TMDL `SURF`.
+  - **PC and Web:** `trino_core::palette` is the reference; `renderer/palette.rs` + `palette.wgsl`
+    (two texture arrays, height blend, tint sets of `ModelParams::palette`, location 15 per
+    corner). The host uploads with `trino_runner_pc::upload_palettes`.
+  - **Consoles:** mean colors in the vertex colors, `SLOT` = tint group, no new runtime code.
+  - **#188:** a fourth slot, world and triplanar slots, `waterline: true` +
+    `Renderer::set_waterline`; `layers::shade` is the reference.
+  - **Tools:** `cargo xtask palette check|inspect|list [--json]`, `model inspect`, `scene check`,
+    Assets › Materials (a palette's surfaces and ball), Inspector › Model › Palette tints.
+  - Tests: `crates/platform-pc/tests/{palette,layers2}.rs`, `crates/core/tests/palette.rs`,
+    `crates/asset-pipeline/tests/palette_bake.rs`, the `surface palette` self-test step.
 - **Parallax occlusion (2027-01-01, ADR 0122, issue #366, `add-asset` › Maps and layers):**
   `parallax: (depth_mm, steps, fade, shadow, write_depth)` on a material with `maps.height` or
   `layers`: the textures are read where the view ray meets the height. PC native and Web; the
@@ -2517,6 +2535,11 @@ since #122.
   holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
   keys are refused.
 
+- **Surface palettes, the asset side (2027-01, ADR 0123, #367):** `assets/surfaces/
+  <name>.palette.ron` (`[palettes.<name>]`) bakes a `TPAL` table and two arrays of layers on
+  the PC and the Web; `[models.x] palette` bakes TMDL `SURF` (entry, dirt, occlusion) there
+  and, on the consoles and the PC's console profiles, mean vertex colors with the entry's
+  tint group as the color slot. The PC and Web shade the surfaces per pixel (ADR 0123).
 - **Foliage, first part (issue #374, ADR 0130):** plants placed by rules, and wind.
   - **Rules and scatter (`trino_scene::foliage`):** `assets/foliage/<name>.foliage.ron`
     (species, `keep_off`, margin, seed); `cargo xtask foliage check [--json]`. `scatter`
@@ -2901,6 +2924,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A manifest option a console bake reads from another file must be in that unit's inputs**
+  (ADR 0123): a palette's means are baked into the model's vertex colors, so the model's
+  bake record lists the palette's RON and textures, or a changed texture leaves the console
+  colors old. Get a model's options from `Manifest::model_options` (one `PaletteMemo` per run), never
+  `ModelDecl::options_for` alone, wherever a model is baked (xtask's N64
+  and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
 - **A proxy is a node with no model until its level** (ADR 0134): a loop over `DrawItem`s or
   nodes that skips `model.is_none()` also skips the building seen from afar. Skip only when
   `lod` is empty too.
@@ -4472,6 +4501,10 @@ cargo test --workspace
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
   any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
   measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
+- **A palette draw is a variant of the surface pipeline family, not of layer sets.** What
+  ensures or warms that family asks for `palettes` too: `ensure_surface` once ran only with
+  layer sets, and a game with a palette and none drew nothing, with no wgpu error
+  (`platform-pc/tests/palette.rs` draws without one).
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120): `bytes`, `levels` and
   `memory_bytes` come from the format's choice (`texture::Choice`), so a new reader counts nothing itself;
   it agrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
@@ -4636,6 +4669,11 @@ cargo test --workspace
 - **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
   of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
   included. A test compares with pictures drawn, and a renderer dropped, before the second one.
+- **A shader pays for all it links, taken or not** (ADR 0122, #381): the parallax march behind a
+  uniform branch took every mapped surface from 1330 to 4474 instructions and a wave per SIMD
+  (2 ms of an iGPU's frame). What a surface doesn't use goes in another variant
+  (`surface::Relief`, and `surface::Fill` for a ground's slots and a palette); compare
+  `RADV_DEBUG=shaderstats` of a scene that doesn't use a feature.
 - **A shader pays for all it links, taken or not, and a uniform branch does not help** (ADR 0122,
   #381): the parallax march behind one took every mapped surface from 1330 to 4474 instructions and
   cost a wave per SIMD (4 to 3): 2 ms of an iGPU's frame. What a surface doesn't use goes in

@@ -62,7 +62,7 @@ impl Platform for Held<'_> {
     }
     fn load_group(&mut self, group: GroupId) -> LoadState {
         if self.held(group) {
-            return LoadState::Loading;
+            return LoadState::Loading { progress: 0 };
         }
         self.platform.load_group(group)
     }
@@ -71,7 +71,7 @@ impl Platform for Held<'_> {
     }
     fn group_state(&self, group: GroupId) -> LoadState {
         if self.held(group) {
-            return LoadState::Loading;
+            return LoadState::Loading { progress: 0 };
         }
         self.platform.group_state(group)
     }

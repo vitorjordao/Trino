@@ -62,5 +62,5 @@ fn a_run_over_a_mesh_ground_bakes() {
     let assets = root.join("assets");
     bake_scene_for(&assets, "scenes/street.scene.ron", Platform::Pc).unwrap();
     let report = bake_all(&assets, Platform::Pc, &root.join("out")).unwrap();
-    assert!(report.entries.iter().any(|e| e.kind == "scene"));
+    assert!(report.entries.iter().any(|e| e.logical.contains("street")));
 }

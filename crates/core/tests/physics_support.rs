@@ -12,7 +12,7 @@ use trino_core::{Mat34, Vec3};
 fn supports(tri: [Vec3; 3], min: (f32, f32), max: (f32, f32)) -> (f32, f32) {
     let mut bytes = vec![0u8; tcol_bytes(3, 1)];
     let mut order = [0u32; 1];
-    let n = write_tcol(&tri, &[[0, 1, 2]], &mut order, &mut bytes).unwrap();
+    let n = write_tcol(&tri, &[[0, 2, 1]], &mut order, &mut bytes).unwrap();
     let mesh = MeshInstance::new(MeshCollider::parse(&bytes[..n]).unwrap(), Mat34::IDENTITY);
     let foot = Box3::new(V3::new(min.0, -1.0, min.1), V3::new(max.0, 2.0, max.1));
     let float = mesh.support(&foot, 2.0, 0.5).expect("a floor").height;

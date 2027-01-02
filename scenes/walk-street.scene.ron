@@ -6,7 +6,7 @@
 // `examples/old-street/src/walk_gen.rs` is this scene exported; regenerate it with
 // `cargo xtask scene export scenes/walk-street.scene.ron examples/old-street/src/walk_gen.rs`.
 (
-    version: 15,
+    version: 11,
     name: "walk-street",
     environment: (
         clear: (168, 192, 218),
